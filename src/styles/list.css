@@ -1,0 +1,126 @@
+.list { position: absolute; inset: 0; }
+.list[data-motion="forward"] .rows { animation: from-right var(--t-move) var(--ease); }
+.list[data-motion="back"] .rows { animation: from-left var(--t-move) var(--ease); }
+.list .scroller { overflow: hidden auto; }
+.list[data-mode="list"] .scroller { overflow: auto hidden; }
+/* 글자를 받는 칸. 한글도 목록에서 바로 칠 수 있게 늘 포커스를 갖는다. */
+.typed { position: absolute; top: 50%; left: 50%; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+
+.rows { position: relative; }
+.strip { position: absolute; inset: 0 16px auto; display: grid; }
+.list[data-settle] .strip { transition: transform var(--t-move) var(--ease); }
+.list[data-mode="list"] .strip { inset: 0 auto auto 0; }
+
+/* ── 열 제목 ─────────────────────────────────────────────── */
+
+.columns {
+  position: sticky;
+  z-index: 3;
+  top: 0;
+  display: grid;
+  grid-template-columns: var(--cols);
+  height: calc(var(--h-control) + 8px);
+  margin: 0 16px;
+  padding: 8px 8px 0;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: var(--f-12);
+}
+.column { position: relative; display: flex; min-width: 0; }
+.column > button:first-child { display: flex; flex: 1; align-items: center; gap: var(--s-4); min-width: 0; border-radius: var(--radius-xs); }
+.column[data-end] > button:first-child { justify-content: flex-end; }
+.column[aria-sort] { color: var(--text-primary); }
+.column-grip { position: absolute; z-index: 1; top: 4px; bottom: 4px; left: -10px; width: 9px; cursor: col-resize; }
+.column-grip::after { content: ""; position: absolute; inset: 4px 4px 4px auto; width: 1px; background: var(--border); opacity: 0; transition: opacity var(--t-hover); }
+.columns:hover .column-grip::after { opacity: 1; }
+
+/* ── 줄 ──────────────────────────────────────────────────── */
+
+.group { display: flex; align-items: flex-end; height: var(--h-control); padding: 0 8px 4px; color: var(--text-secondary); font-size: var(--f-11); }
+
+.row {
+  position: relative;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+}
+.row :is(svg, img) { flex: none; color: var(--text-secondary); }
+.grip { display: flex; align-items: center; align-self: stretch; gap: var(--s-8); min-width: 0; }
+.row:hover { background: var(--bg-hover); }
+.row[aria-selected="true"] { background: var(--accent-soft); }
+.row[aria-selected="true"] :is(svg, .cell) { color: var(--text-primary); }
+.list[data-keys] .row[data-cursor]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--accent);
+  border-radius: inherit;
+  pointer-events: none;
+}
+.row[data-cut] > :not(.check) { opacity: 0.5; }
+.row[data-hidden] :is(.name, svg, img) { opacity: 0.6; }
+.cell { min-width: 0; padding-right: var(--s-12); overflow: hidden; color: var(--text-secondary); font-size: var(--f-12); text-overflow: ellipsis; white-space: nowrap; }
+.cell[data-end] { padding-right: 0; text-align: right; }
+
+.row .check { opacity: 0; }
+.row:hover .check, .row[aria-selected="true"] .check { opacity: 1; }
+
+.list[data-mode="details"] .row {
+  display: grid;
+  grid-template-columns: var(--cols);
+  align-items: center;
+  height: var(--row);
+  padding: 0 8px;
+}
+.first { display: flex; align-items: center; gap: var(--s-8); min-width: 0; padding-right: var(--s-12); }
+.list[data-mode="list"] .row, .list[data-mode="small"] .row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  height: var(--row);
+  padding: 0 8px;
+}
+
+.list[data-mode="tiles"] .row, .list[data-mode="content"] .row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-12);
+  height: var(--row);
+  padding: 0 8px;
+}
+.lines { display: grid; flex: 1; min-width: 0; line-height: 1.4; }
+.lines .cell { padding: 0; }
+/* 이름의 글자만 잡힌다. 그 옆의 빈 곳에서는 끌어서 여러 개를 고른다. */
+.lines > .grip:not(:has(> .rename)) { justify-self: start; max-width: 100%; }
+.list[data-mode="content"] .aside { flex: none; text-align: right; }
+.list[data-mode="content"] .strip + .strip { border: 0; }
+
+.list:is([data-mode="medium"], [data-mode="large"], [data-mode="extraLarge"]) .row {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-8);
+  height: var(--row);
+  padding: var(--s-12) var(--s-8) var(--s-8);
+}
+.list:is([data-mode="medium"], [data-mode="large"], [data-mode="extraLarge"]) .check { position: absolute; top: 8px; left: 8px; }
+.row .pic { display: grid; place-items: center; }
+.label { max-width: 100%; overflow: hidden; line-height: 1.4; text-align: center; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+
+.rename { min-width: 0; width: 100%; height: calc(4px + 2rem); padding: 0 4px; border-radius: var(--radius-xs); }
+.grip:has(> .rename) { flex: 1; }
+.grip > .rename { margin: 0 -5px; }
+.rename-note {
+  position: absolute;
+  z-index: 6;
+  top: calc(100% + 4px);
+  left: 32px;
+  max-width: calc(100% - 40px);
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--danger);
+  color: var(--on-accent);
+  font-size: var(--f-12);
+  white-space: normal;
+}
+
+.marquee { position: absolute; z-index: 4; border: 1px solid var(--accent); border-radius: var(--radius-xs); background: var(--accent-soft); pointer-events: none; }

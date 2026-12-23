@@ -1,0 +1,177 @@
+/** 시험마다 빈 집 폴더와 새 설정으로 앱을 띄운다. 파일은 진짜로 만들고 옮긴다. */
+
+import { test as base, type BrowserContext, type Locator, type Page } from '@playwright/test';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { connect, type Core } from './shim';
+
+/** 속도를 잴 때는 `E2E_BUILD=release`로 배포용 빌드를 쓴다. */
+const HOST = join(import.meta.dirname, '../src-tauri/target', process.env.E2E_BUILD ?? 'debug', 'examples/e2e');
+
+type Listener = (event: string, payload: unknown) => void;
+
+/** 창만 가짜인 진짜 핵심 */
+class Host implements Core {
+  private readonly process: ChildProcessWithoutNullStreams;
+  private readonly waiting = new Map<number, { resolve: (value: unknown) => void; reject: (error: unknown) => void }>();
+  private readonly listeners = new Map<string, Listener[]>();
+  private next = 1;
+  readonly windows: string[] = [];
+  errors = '';
+
+  constructor(home: string) {
+    this.process = spawn(HOST, [join(home, '.app')], {
+      env: { ...process.env, HOME: home, XDG_DATA_HOME: join(home, '.local/share'), RUST_BACKTRACE: '1', TZ: 'Asia/Seoul' },
+    });
+    this.process.stderr.on('data', (text) => void (this.errors += text));
+    createInterface({ input: this.process.stdout }).on('line', (line) => {
+      const said = JSON.parse(line) as { id?: number; ok?: unknown; error?: unknown; opened?: string; window?: string; event?: string; payload?: unknown };
+      if (said.opened) this.windows.push(said.opened);
+      else if (said.id !== undefined) {
+        const waiting = this.waiting.get(said.id)!;
+        this.waiting.delete(said.id);
+        if ('error' in said) waiting.reject(said.error);
+        else waiting.resolve(said.ok);
+      } else for (const listener of this.listeners.get(said.window!) ?? []) listener(said.event!, said.payload);
+    });
+  }
+
+  invoke(window: string, cmd: string, args: Record<string, unknown> = {}): Promise<unknown> {
+    const id = this.next++;
+    return new Promise((resolve, reject) => {
+      this.waiting.set(id, { resolve, reject });
+      this.process.stdin.write(`${JSON.stringify({ id, window, cmd, args })}\n`);
+    });
+  }
+
+  listen(window: string, handle: Listener) {
+    this.listeners.set(window, [...(this.listeners.get(window) ?? []), handle]);
+  }
+
+  async opened(count: number): Promise<string> {
+    for (let i = 0; i < 400 && this.windows.length < count; i++) await new Promise((done) => setTimeout(done, 10));
+    if (this.windows.length < count) throw new Error(`창이 열리지 않았습니다\n${this.errors}`);
+    return this.windows[count - 1]!;
+  }
+
+  stop(): Promise<void> {
+    return new Promise((done) => {
+      this.process.once('exit', () => done());
+      this.process.stdin.end();
+    });
+  }
+}
+
+export class App {
+  page!: Page;
+  problems: string[] = [];
+  private host!: Host;
+
+  constructor(private readonly context: BrowserContext, readonly home: string) {}
+
+  path = (...parts: string[]) => join(this.home, ...parts);
+
+  /** `{ '문서/가.txt': '내용', '빈 폴더/': '' }`처럼 한꺼번에 만든다. */
+  files(tree: Record<string, string | number>) {
+    for (const [name, content] of Object.entries(tree)) {
+      const path = this.path(name);
+      if (name.endsWith('/')) mkdirSync(path, { recursive: true });
+      else {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, typeof content === 'number' ? Buffer.alloc(content) : content);
+      }
+    }
+  }
+
+  has = (name: string) => existsSync(this.path(name));
+  /** 없으면 null. 바꾸는 동안에는 옛 파일이 휴지통으로 가고 새 파일이 들어온다. */
+  read = (name: string) => (this.has(name) ? readFileSync(this.path(name), 'utf8') : null);
+
+  async start() {
+    this.host = new Host(this.home);
+    this.page = await this.open(1);
+  }
+
+  /** 앱을 끄고 다시 켠다. */
+  async restart() {
+    await this.page.waitForTimeout(700);
+    await this.stop();
+    await this.start();
+  }
+
+  async stop() {
+    for (const page of this.context.pages()) await page.close();
+    await this.host.stop();
+  }
+
+  /** `count`번째로 열린 창 */
+  async open(count: number): Promise<Page> {
+    const label = await this.host.opened(count);
+    const page = await this.context.newPage();
+    page.on('pageerror', (error) => this.problems.push(String(error.stack ?? error)));
+    page.on('console', (message) => message.type() === 'error' && this.problems.push(message.text()));
+    await connect(page, this.host, label);
+    await page.goto('/');
+    await page.waitForSelector('.shell');
+    return page;
+  }
+
+  invoke = (cmd: string, args: Record<string, unknown> = {}, window = 'w1') => this.host.invoke(window, cmd, args);
+
+  /** 경로를 직접 입력해 연다. */
+  async go(path: string, page = this.page) {
+    await page.keyboard.press('Control+l');
+    const input = page.getByLabel('경로 입력');
+    await input.fill(path);
+    await input.press('Enter');
+    await input.waitFor({ state: 'detached' });
+  }
+
+  /** 목록이 나온 다음에 모두 고른다. */
+  async all(page = this.page) {
+    await page.locator('.row').first().waitFor();
+    await page.keyboard.press('Control+a');
+  }
+
+  row = (name: string, page = this.page): Locator => page.locator('.row').filter({ has: page.locator(`[data-tip="${name}"]`) });
+  names = (page = this.page) => page.locator('.row').evaluateAll((rows) => rows.map((row) => row.querySelector('[data-tip]')?.getAttribute('data-tip')));
+  selected = (page = this.page) => page.locator('.row[aria-selected="true"]').evaluateAll((rows) => rows.map((row) => row.querySelector('[data-tip]')?.getAttribute('data-tip')));
+  sides = (page = this.page) => page.locator('.side-item .cut').allTextContents();
+  menu = (label: string, page = this.page) => page.locator('.menu-item').filter({ hasText: label }).first();
+  side = (name: string, page = this.page) => page.locator('.side-item').filter({ hasText: name }).first();
+  toast = (page = this.page) => page.locator('.toast');
+
+  /** 끌어 놓기. 놓기 전에 `before`를 부른다. */
+  async drag(from: Locator, to: Locator | { x: number; y: number }, options: { keys?: string[]; button?: 'left' | 'right'; hold?: number; before?: () => Promise<void> } = {}) {
+    const { page } = this;
+    // 움직이는 중이면 멈출 때까지 기다린다.
+    await from.hover({ position: { x: 24, y: 10 } });
+    const start = (await from.boundingBox())!;
+    const box = 'x' in to ? { ...to, width: 0, height: 0 } : (await to.boundingBox())!;
+    await page.mouse.move(start.x + 24, start.y + start.height / 2);
+    await page.mouse.down({ button: options.button });
+    await page.mouse.move(start.x + 40, start.y + start.height / 2 + 4, { steps: 3 });
+    for (const key of options.keys ?? []) await page.keyboard.down(key);
+    await page.mouse.move(box.x + Math.min(box.width / 2, 60), box.y + box.height / 2, { steps: 6 });
+    if (options.hold) await page.waitForTimeout(options.hold);
+    await options.before?.();
+    await page.mouse.up({ button: options.button });
+    for (const key of options.keys ?? []) await page.keyboard.up(key);
+  }
+}
+
+export const test = base.extend<{ app: App }>({
+  app: async ({ context }, use, info) => {
+    const home = mkdtempSync('/tmp/explorer-');
+    const app = new App(context, home);
+    app.files({ 'Desktop/': '', 'Documents/': '', 'Downloads/': '' });
+    await use(app);
+    await app.stop().catch(() => {});
+    rmSync(home, { recursive: true, force: true });
+    if (app.problems.length && info.status === 'passed') throw new Error(`화면에서 오류가 났습니다\n${app.problems.join('\n')}`);
+  },
+});
+
+export { expect } from '@playwright/test';

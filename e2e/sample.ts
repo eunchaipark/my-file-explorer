@@ -1,0 +1,174 @@
+/** 시안에 나오는 폴더와 파일. 눈으로 비교하고 겹침을 검사할 때 쓴다. */
+
+import type { AppError, Boot, Disk, Entry, FolderView, Location, Settings } from '../src/bindings/core';
+import type { Core } from './shim';
+
+const KB = 1024;
+const MB = 1024 * KB;
+const GB = 1024 * MB;
+
+/** 시안의 시각. 브라우저의 시계도 여기에 맞춘다. */
+export const NOW = new Date(2026, 11, 22, 16, 30).getTime();
+const day = (days: number, hour = 12, minute = 20) => new Date(2026, 11, 22 - days, hour, minute).getTime();
+const ago = (minutes: number) => NOW - minutes * 60_000;
+
+const HOME = 'C:\\Users\\minji';
+const SITE = `${HOME}\\Projects\\홈페이지 리뉴얼`;
+const PHONE = `${HOME}\\CrossDevice\\민지의 S24`;
+
+const file = (dir: string, name: string, size: number, modified: number, more: Partial<Entry> = {}): Entry => ({
+  name, path: `${dir}\\${name}`, isDir: false, size, modified, created: day(1, 17, 8), hidden: false, system: false,
+  readOnly: false, isLink: false, ...more,
+});
+const dir = (parent: string, name: string, modified: number, more: Partial<Entry> = {}) => file(parent, name, 0, modified, { isDir: true, ...more });
+
+export const LONG = '2026년 4분기 고객 만족도 설문 조사 결과 정리본과 부서별 의견 모음 (최종 검토 완료, 대표님 확인본)';
+
+const FILES: Record<string, Entry[]> = {
+  'C:': [dir('C:', 'Program Files', day(20)), dir('C:', 'Users', day(40)), dir('C:', 'Windows', day(3))],
+  'D:': [dir('D:', '영상 원본', day(2)), dir('D:', '백업', day(60))],
+  'D:\\백업': [file('D:\\백업', '설치.exe', 3 * MB, day(4)), file('D:\\백업', '계산기.lnk', 1 * KB, day(5), { isLink: true })],
+  'C:\\Users': [dir('C:\\Users', 'minji', day(1)), dir('C:\\Users', 'Public', day(400))],
+  [HOME]: ['Desktop', 'Documents', 'Downloads', 'Music', 'Pictures', 'Projects', 'Videos'].map((name) => dir(HOME, name, day(1))),
+  [`${HOME}\\Desktop`]: [file(`${HOME}\\Desktop`, '회의 메모.txt', 2 * KB, day(0, 14)), file(`${HOME}\\Desktop`, '화면 기록 12월 21일.mov', 84 * MB, day(1, 15))],
+  [PHONE]: [dir(PHONE, 'DCIM', day(0)), dir(PHONE, 'Download', day(6)), dir(PHONE, 'Music', day(90))],
+  // 네트워크 전체, 컴퓨터, 공유 폴더
+  '': [dir('\\', 'NAS', 0), dir('\\', 'LIVINGROOM-PC', 0)],
+  '\\\\NAS': [dir('\\\\NAS', '백업', 0), dir('\\\\NAS', '가족 사진', 0)],
+  '\\\\NAS\\가족 사진': [dir('\\\\NAS\\가족 사진', '2026', day(3)), file('\\\\NAS\\가족 사진', '제주 바다.jpg', 5.2 * MB, day(3))],
+  '\\\\wsl.localhost': [dir('\\\\wsl.localhost', 'Ubuntu', 0)],
+  '\\\\wsl.localhost\\Ubuntu': ['etc', 'home', 'usr'].map((name) => dir('\\\\wsl.localhost\\Ubuntu', name, day(30))),
+  [`${HOME}\\Projects`]: [dir(`${HOME}\\Projects`, '홈페이지 리뉴얼', ago(12)), dir(`${HOME}\\Projects`, '블로그', day(5))],
+  [SITE]: [
+    dir(SITE, '사진 원본', day(3)), dir(SITE, '코드', day(0)),
+    file(SITE, '기획안.docx', 207 * KB, ago(12)), file(SITE, '발표 자료.pptx', 13.5 * MB, day(2)),
+    file(SITE, '소개 문구.md', 2.4 * KB, day(0, 13)), file(SITE, '일정.xlsx', 35 * KB, day(1, 16)),
+    file(SITE, '첫 화면 시안.png', 3.4 * MB, day(0, 15)),
+  ],
+  [`${SITE}\\사진 원본`]: [],
+  [`${HOME}\\Downloads`]: [
+    file(`${HOME}\\Downloads`, '강의 1편.mp4', 1.2 * GB, day(13)), file(`${HOME}\\Downloads`, '강의 2편.mp4', 1.4 * GB, day(13)),
+    file(`${HOME}\\Downloads`, '글꼴 모음.zip', 36.2 * MB, day(3)), file(`${HOME}\\Downloads`, '매장 정면.jpg', 7.1 * MB, day(0, 14, 2)),
+    file(`${HOME}\\Downloads`, '작업대.jpg', 6.6 * MB, day(0, 14, 2)), file(`${HOME}\\Downloads`, '진열장.jpg', 6.9 * MB, day(0, 14, 3)),
+    file(`${HOME}\\Downloads`, '설치 안내.pdf', 879 * KB, day(8)), file(`${HOME}\\Downloads`, 'Q4 고객 설문 결과.csv', 625 * KB, ago(50)),
+  ],
+  [`${HOME}\\Documents`]: [
+    dir(`${HOME}\\Documents`, LONG, day(500)),
+    file(`${HOME}\\Documents`, `${LONG}.xlsx`, 1023.9 * MB, new Date(2024, 10, 28, 22, 58).getTime()),
+    file(`${HOME}\\Documents`, `${LONG.replaceAll(' ', '_')}.presentation.pptx`, 999.9 * GB, new Date(2025, 11, 31, 22, 58).getTime()),
+    file(`${HOME}\\Documents`, `${'a'.repeat(180)}.txt`, 0, day(0, 10, 58)),
+    file(`${HOME}\\Documents`, '제주 일정.hwp', 88 * KB, day(4)), file(`${HOME}\\Documents`, '2026 연말 정산.xlsx', 41 * KB, day(0)),
+    ...Array.from({ length: 60 }, (_, i) => file(`${HOME}\\Documents`, `회의록 ${i + 1}.docx`, (i * 7 + 20) * KB, day(i + 9))),
+  ],
+};
+
+const DISKS: Disk[] = [
+  { path: 'C:\\', name: '로컬 디스크 (C:)', kind: 'fixed', total: 494.4 * GB, free: 187.3 * GB, ready: true },
+  { path: 'D:\\', name: '작업 SSD (D:)', kind: 'removable', total: 1000.9 * GB * 1.0231, free: 82.4 * GB, ready: true },
+];
+
+const LOCATIONS: Location[] = [
+  { kind: 'phone', name: '민지의 S24', path: PHONE },
+  { kind: 'network', name: '네트워크', path: '\\\\' },
+  { kind: 'linux', name: 'Linux', path: '\\\\wsl.localhost' },
+];
+
+const KNOWN = [
+  { path: `${HOME}\\Desktop`, name: '바탕화면' }, { path: `${HOME}\\Downloads`, name: '다운로드' }, { path: `${HOME}\\Documents`, name: '문서' },
+  { path: `${HOME}\\Pictures`, name: '사진' }, { path: `${HOME}\\Music`, name: '음악' }, { path: `${HOME}\\Videos`, name: '동영상' },
+];
+
+const VIEW: FolderView = {
+  mode: 'details', sort: 'name', descending: false, group: null,
+  columns: [
+    { key: 'modified', width: 156, visible: true }, { key: 'created', width: 156, visible: false },
+    { key: 'kind', width: 100, visible: true }, { key: 'size', width: 80, visible: true },
+  ],
+};
+
+const SETTINGS: Settings = {
+  showHidden: false, showProtected: false, showExtensions: true, showCheckboxes: false, singleClick: false, compact: false,
+  rightPanel: true, startFolder: null, restoreWindows: true, defaultView: VIEW,
+  sidebar: [{ id: 'favorites', collapsed: false, hidden: false }, { id: 'places', collapsed: false, hidden: false }],
+};
+
+const favorite = (id: number, path: string, name: string) => ({ id, path, name, renamed: false, isDir: true });
+const recent = (folder: string, name: string, time: number) => ({ path: `${folder}\\${name}`, name, folder, time, size: 10 * KB });
+const key = (path: string) => path.replace(/\\+$/, '');
+const NAMES: Record<string, string> = { docx: '워드', xlsx: '엑셀', csv: '엑셀', pptx: 'PowerPoint', hwp: '한글', txt: '메모장', md: '메모장' };
+
+type Answers = Record<string, (args: never) => unknown>;
+
+export function sample(change: Partial<Boot> = {}, answers: Answers = {}): Core & { boot: Boot; emit: (payload: unknown) => void } {
+  const listeners: ((event: string, payload: unknown) => void)[] = [];
+  const boot: Boot = {
+    window: 'w1', onWindows: true, settings: SETTINGS, defaults: SETTINGS, folderViews: {}, home: HOME,
+    // 처음부터 있는 여섯 개와 직접 등록한 것
+    favorites: [
+      ...KNOWN.map(({ path, name }, i) => favorite(i + 1, path, name)),
+      favorite(7, SITE, '홈페이지 리뉴얼'), favorite(8, 'D:\\영상 원본', '영상 원본'), favorite(9, `${HOME}\\Pictures\\제주 2026`, '제주 2026'),
+    ],
+    disks: DISKS, locations: LOCATIONS, known: KNOWN,
+    jobs: [], history: { undo: null, redo: null }, clipboard: { paths: [], cut: false }, textScale: 1, tabs: null, ...change,
+  };
+  const emit = (payload: unknown) => listeners.forEach((handle) => handle('core', payload));
+  const problem = (code: AppError['code'], path: string): AppError => ({ code, message: '', path, program: null });
+  const known = (path: string) => Object.values(FILES).flat().find((entry) => entry.path === path);
+  const answer: Answers = {
+    boot: () => boot,
+    list_dir: ({ path }: { path: string }) => {
+      const found = FILES[key(path)];
+      if (!found) throw problem('notFound', path);
+      return found;
+    },
+    entry: ({ path }: { path: string }) => {
+      const found = known(path);
+      if (!found) throw problem('notFound', path);
+      return found;
+    },
+    resolve: ({ text }: { text: string }) => (FILES[key(text)] ? { kind: 'folder', path: text } : { kind: 'missing', path: text }),
+    complete: ({ text }: { text: string }) => {
+      const at = text.lastIndexOf('\\');
+      return (FILES[key(text.slice(0, at))] ?? []).filter((e) => e.isDir && e.name.toLowerCase().startsWith(text.slice(at + 1).toLowerCase())).map((e) => e.path);
+    },
+    frequent_folders: () => [
+      { path: SITE, name: '홈페이지 리뉴얼', favorite: true, missing: false, newFiles: 3, lastChanged: ago(12) },
+      { path: `${HOME}\\Downloads`, name: '다운로드', favorite: true, missing: false, newFiles: 1, lastChanged: ago(50) },
+      { path: `${HOME}\\Documents`, name: '문서', favorite: true, missing: false, newFiles: 0, lastChanged: day(1, 17) },
+      { path: `${HOME}\\Projects\\블로그`, name: '블로그', favorite: false, missing: false, newFiles: 0, lastChanged: day(5) },
+    ],
+    recent_files: () => [
+      recent(SITE, '기획안.docx', ago(12)), recent(`${HOME}\\Downloads`, 'Q4 고객 설문 결과.csv', ago(50)),
+      recent(SITE, '첫 화면 시안.png', day(0, 15)), recent(`${HOME}\\Desktop`, '회의 메모.txt', day(0, 14)),
+      recent(SITE, '소개 문구.md', day(0, 13)), recent(`${HOME}\\Documents`, '2026 연말 정산.xlsx', day(0, 12)),
+      recent(SITE, '일정.xlsx', day(1, 16)), recent(`${HOME}\\Desktop`, '화면 기록 12월 21일.mov', day(1, 15)),
+      recent(`${HOME}\\Downloads`, '프로젝트 자료.zip', day(1, 12)), recent(SITE, '발표 자료.pptx', day(2)),
+      recent(`${HOME}\\Pictures`, '가족 사진.jpg', day(2, 11)), recent(`${HOME}\\Downloads`, '글꼴 모음.zip', day(3)),
+      recent(`${HOME}\\Documents`, '제주 일정.hwp', day(4)), recent(`${HOME}\\Documents`, `${LONG}.xlsx`, day(700)),
+    ],
+    trash_entries: () => [
+      { id: 't1', name: '지난 시안.png', originalFolder: SITE, deleted: ago(30), isDir: false, size: 2 * MB },
+      { id: 't2', name: `${LONG}.docx`, originalFolder: `${HOME}\\Documents`, deleted: day(9), isDir: false, size: 1.2 * MB },
+      { id: 't3', name: '옛 폴더', originalFolder: 'D:\\백업', deleted: day(20), isDir: true, size: 0 },
+    ],
+    programs: ({ path }: { path: string }) => {
+      const name = NAMES[path.split('.').at(-1)!];
+      return { default: name ? { id: name, name } : null, others: [{ id: 'n', name: '메모장' }, { id: 'v', name: 'Visual Studio Code' }] };
+    },
+    move_targets: () => ['D:\\백업', `${SITE}\\코드`],
+    new_templates: () => [{ ext: '.txt', name: '텍스트 문서' }, { ext: '.hwp', name: '한글 문서' }, { ext: '.docx', name: 'Microsoft Word 문서' }],
+    excluded_folders: () => [`${HOME}\\Documents\\비공개`],
+    shortcut_target: () => null,
+    drop_tab: () => 'left',
+    modifiers: () => ({ ctrl: false, shift: false, alt: false, rightButton: false }),
+    ...answers,
+  };
+  return {
+    boot,
+    emit,
+    listen: (_, handle) => void listeners.push(handle),
+    invoke: async (_, cmd, args) => answer[cmd]?.(args as never) ?? null,
+  };
+}
+
+export { HOME, PHONE, SITE };

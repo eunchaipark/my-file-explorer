@@ -1,0 +1,336 @@
+//! Windows가 아닌 곳에서 개발하고 테스트할 때 쓰는 최소한의 구현.
+//! Windows 메뉴처럼 대신할 것이 없는 기능은 `Unsupported`를 돌려준다.
+
+use super::{Elevated, Flags, Modifiers};
+use crate::{
+    error::{AppError, ErrorCode, Result},
+    model::{Clipboard, Disk, DiskKind, KnownFolder, Location, NewTemplate, Program, Programs, ShortcutTarget},
+    ops::Volume,
+    paths,
+};
+use parking_lot::Mutex;
+use std::{
+    ffi::CString,
+    fs::{self, File, Metadata},
+    io::{self, Read, Write},
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+pub const NAME: &str = "other";
+pub const SHORTCUT_EXT: &str = "";
+
+pub fn flags(name: &str, meta: &Metadata) -> Flags {
+    Flags { hidden: name.starts_with('.'), system: false, read_only: meta.permissions().readonly() }
+}
+
+pub fn expand(text: &str) -> PathBuf {
+    let text = text.trim().trim_matches('"').trim();
+    let home = std::env::var("HOME").unwrap_or_default();
+    let path = match text.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{home}{rest}"),
+        _ => text.to_string(),
+    };
+    paths::normalize(Path::new(&path))
+}
+
+pub fn known_folders() -> Vec<KnownFolder> {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    [
+        ("Desktop", "바탕화면"),
+        ("Downloads", "다운로드"),
+        ("Documents", "문서"),
+        ("Pictures", "사진"),
+        ("Music", "음악"),
+        ("Videos", "동영상"),
+    ]
+    .into_iter()
+    .map(|(dir, name)| KnownFolder { path: paths::display(&home.join(dir)), name: name.into() })
+    .filter(|folder| Path::new(&folder.path).is_dir())
+    .collect()
+}
+
+/// 휴대폰, 네트워크, Linux는 Windows에만 있다.
+pub fn locations() -> Vec<Location> {
+    Vec::new()
+}
+
+pub fn network(_server: &str, _found: &mut dyn FnMut(String) -> bool) -> Result<()> {
+    windows_only()
+}
+
+// ── 디스크 ────────────────────────────────────────────────────
+
+pub fn disks() -> Vec<Disk> {
+    let Ok(disks) = sysinfo::Disks::new_with_refreshed_list() else { return Vec::new() };
+    let mut out: Vec<Disk> = disks
+        .iter()
+        .filter(|d| d.total_space() > 0 && !d.mount_point().starts_with("/etc"))
+        .map(|d| Disk {
+            path: paths::display(d.mount_point()),
+            name: match d.mount_point() {
+                p if p == Path::new("/") => "로컬 디스크 (/)".to_string(),
+                p => format!("{} ({})", paths::file_name(p), p.display()),
+            },
+            kind: if d.is_removable() { DiskKind::Removable } else { DiskKind::Fixed },
+            total: d.total_space(),
+            free: d.available_space(),
+            ready: true,
+        })
+        .collect();
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out.dedup_by(|a, b| a.path == b.path);
+    out
+}
+
+/// 디스크가 연결되거나 빠졌는지 가볍게 보는 값
+pub fn disk_signature() -> u64 {
+    fs::read("/proc/mounts").map_or(0, |text| text.len() as u64)
+}
+
+pub fn volume_of(path: &Path) -> Volume {
+    let mut at = path.ancestors().find(|p| p.exists()).unwrap_or(path).to_path_buf();
+    let device = |p: &Path| fs::metadata(p).map(|m| m.dev()).ok();
+    let id = device(&at);
+    while let Some(parent) = at.parent().filter(|p| device(p) == id) {
+        at = parent.to_path_buf();
+    }
+    Volume { root: at, id: format!("{id:?}") }
+}
+
+pub fn volume_alive(volume: &Volume) -> bool {
+    fs::metadata(&volume.root).is_ok_and(|m| format!("{:?}", Some(m.dev())) == volume.id)
+}
+
+pub fn is_connected(_path: &Path) -> bool {
+    true
+}
+
+/// 다른 운영체제는 폴더를 지켜보고 있어도 디스크를 꺼내 준다.
+pub fn is_ejectable(_path: &Path) -> bool {
+    false
+}
+
+pub fn responds(_path: &Path) -> bool {
+    true
+}
+
+// ── 파일 ──────────────────────────────────────────────────────
+
+/// 이미 있는 파일에는 쓰지 않는다.
+pub fn copy_file(from: &Path, to: &Path, progress: &mut dyn FnMut(u64) -> bool) -> io::Result<()> {
+    let mut source = File::open(from)?;
+    let meta = source.metadata()?;
+    let mut target = File::options().write(true).create_new(true).open(to)?;
+    let mut buffer = vec![0; 1 << 20];
+    let mut done = 0;
+    loop {
+        let read = source.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        target.write_all(&buffer[..read])?;
+        done += read as u64;
+        if !progress(done) {
+            return Err(io::Error::from(io::ErrorKind::Interrupted));
+        }
+    }
+    target.set_permissions(meta.permissions())?;
+    if let Ok(modified) = meta.modified() {
+        let _ = target.set_modified(modified);
+    }
+    Ok(())
+}
+
+pub fn copy_link(from: &Path, to: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(fs::read_link(from)?, to)
+}
+
+pub fn flush(path: &Path) -> io::Result<()> {
+    File::open(path)?.sync_all()
+}
+
+pub struct UncachedReader(File, Vec<u8>);
+
+impl UncachedReader {
+    pub fn open(path: &Path) -> io::Result<Self> {
+        Ok(Self(File::open(path)?, vec![0; 1 << 20]))
+    }
+
+    /// 다음 조각. 끝이면 비어 있다.
+    pub fn next_block(&mut self) -> io::Result<&[u8]> {
+        let read = self.0.read(&mut self.1)?;
+        Ok(&self.1[..read])
+    }
+}
+
+/// 같은 이름이 있으면 실패한다.
+pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(io::Error::other);
+    let (from, to) = (c(from)?, c(to)?);
+    let done = unsafe {
+        libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE)
+    };
+    if done == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+pub fn remove_file(path: &Path) -> io::Result<()> {
+    fs::remove_file(path)
+}
+
+pub fn remove_dir(path: &Path) -> io::Result<()> {
+    fs::remove_dir(path)
+}
+
+pub fn create_dir_like(_from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir(to)
+}
+
+pub fn copy_times(from: &Path, to: &Path) -> io::Result<()> {
+    File::open(to)?.set_modified(fs::metadata(from)?.modified()?)
+}
+
+pub fn trash_code(_code: i32) -> ErrorCode {
+    ErrorCode::Other
+}
+
+pub fn programs_using(_paths: &[&Path]) -> Vec<String> {
+    Vec::new()
+}
+
+// ── 바로 가기와 새로 만들기 ───────────────────────────────────
+
+pub fn create_shortcut(target: &Path, link: &Path) -> Result<()> {
+    Ok(std::os::unix::fs::symlink(target, link)?)
+}
+
+pub fn new_shortcut(_dir: &Path) -> Result<()> {
+    windows_only()
+}
+
+pub fn shortcut_target(_path: &Path) -> Option<ShortcutTarget> {
+    None
+}
+
+pub fn new_templates() -> Vec<NewTemplate> {
+    vec![NewTemplate { ext: ".txt".into(), name: "텍스트 문서".into() }]
+}
+
+pub fn create_from_template(_ext: &str, to: &Path) -> Result<()> {
+    Ok(File::options().write(true).create_new(true).open(to).map(drop)?)
+}
+
+// ── 프로그램 ──────────────────────────────────────────────────
+
+/// 운영체제가 기억하는 최근 파일과 연 시각
+pub fn recent_files() -> Vec<(PathBuf, i64)> {
+    Vec::new()
+}
+
+pub fn open(path: &Path) -> Result<()> {
+    Ok(Command::new("xdg-open").arg(path).spawn().map(drop)?)
+}
+
+pub fn programs(_path: &Path) -> Programs {
+    Programs { default: None, others: Vec::<Program>::new() }
+}
+
+pub fn open_with(path: &Path, _program: &str) -> Result<()> {
+    open(path)
+}
+
+fn windows_only<T>() -> Result<T> {
+    Err(AppError::unsupported("Windows에서만 쓸 수 있습니다"))
+}
+
+pub fn choose_program(_path: &Path, _owner: isize) -> Result<()> {
+    windows_only()
+}
+
+pub fn run_as_admin(_path: &Path) -> Result<()> {
+    windows_only()
+}
+
+pub fn open_terminal(_dir: &Path) -> Result<()> {
+    windows_only()
+}
+
+pub fn open_in_explorer(_path: &Path) -> Result<()> {
+    windows_only()
+}
+
+pub fn show_properties(_paths: &[PathBuf], _owner: isize) -> Result<()> {
+    windows_only()
+}
+
+pub fn show_menu(_paths: &[PathBuf], _background: bool, _owner: isize, _x: i32, _y: i32) -> Result<()> {
+    windows_only()
+}
+
+pub fn icon(_path: &Path, _size: u32) -> Result<Vec<u8>> {
+    windows_only()
+}
+
+pub fn elevated(_op: &Elevated, _owner: isize) -> Result<()> {
+    windows_only()
+}
+
+pub fn empty_trash() -> Result<()> {
+    super::purge(super::trash_items()?)
+}
+
+pub fn trash_info(item: &trash::TrashItem) -> (bool, u64) {
+    match trash::os_limited::metadata(item).map(|m| m.size) {
+        Ok(trash::TrashItemSize::Bytes(size)) => (false, size),
+        Ok(trash::TrashItemSize::Entries(_)) => (true, 0),
+        Err(_) => (false, 0),
+    }
+}
+
+// ── 클립보드와 끌어 놓기 ──────────────────────────────────────
+
+static CLIPBOARD: Mutex<Option<Clipboard>> = Mutex::new(None);
+
+pub fn set_clipboard(paths: &[PathBuf], cut: bool) -> Result<()> {
+    *CLIPBOARD.lock() = Some(Clipboard { paths: paths.iter().map(|p| paths::display(p)).collect(), cut });
+    Ok(())
+}
+
+pub fn clipboard() -> Option<Clipboard> {
+    CLIPBOARD.lock().clone()
+}
+
+pub fn clear_clipboard() {
+    *CLIPBOARD.lock() = None;
+}
+
+/// 클립보드가 바뀌면 달라지는 값
+pub fn clipboard_signature() -> u32 {
+    CLIPBOARD.lock().as_ref().map_or(0, |c| c.paths.len() as u32 * 2 + u32::from(c.cut))
+}
+
+pub fn drag_out(_paths: &[PathBuf], _owner: isize) -> Result<()> {
+    windows_only()
+}
+
+pub fn modifiers() -> Modifiers {
+    Modifiers::default()
+}
+
+// ── 창 ────────────────────────────────────────────────────────
+
+pub fn quiet() {}
+
+pub fn alert(title: &str, text: &str) {
+    eprintln!("{title}: {text}");
+}
+
+pub fn text_scale() -> f64 {
+    1.0
+}
+
+/// 화면의 이 자리에서 맨 위에 보이는 창
+pub fn window_at(_x: i32, _y: i32) -> Option<isize> {
+    None
+}

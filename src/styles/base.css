@@ -1,0 +1,174 @@
+*, *::before, *::after { box-sizing: border-box; margin: 0; }
+
+html {
+  font-size: calc(10px * var(--ts, 1));
+  -webkit-text-size-adjust: none;
+}
+
+body {
+  height: 100vh;
+  overflow: hidden;
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font: 400 var(--f-13)/1.5 var(--font);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  cursor: default;
+}
+
+#root { height: 100%; }
+
+button, input {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+
+button {
+  border: 0;
+  padding: 0;
+  background: none;
+  text-align: inherit;
+}
+
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+svg { flex: none; display: block; }
+
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: var(--radius-full);
+  background: var(--bg-active) content-box;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--text-tertiary) content-box; }
+::-webkit-scrollbar-corner { background: none; }
+
+/* 넘치는 글자는 언제나 …로 끝난다. */
+.cut { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+/* 파일 이름은 가운데를 줄여 확장자를 남긴다. */
+.name { display: flex; min-width: 0; white-space: pre; }
+.name-head { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.name-tail { flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+
+.icon-button {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  transition: background var(--t-hover);
+}
+.icon-button:hover:not(:disabled) { background: var(--bg-hover); }
+.icon-button:active:not(:disabled) { background: var(--bg-active); }
+.icon-button:disabled { opacity: 0.4; }
+.icon-button[data-small] { width: 24px; height: 24px; }
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-8);
+  min-height: var(--h-control);
+  max-width: 100%;
+  padding: var(--s-4) var(--s-12);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  font-weight: 500;
+  text-align: center;
+  transition: background var(--t-hover), opacity var(--t-hover);
+}
+.button:hover:not(:disabled) { background: color-mix(in srgb, var(--bg-subtle), var(--text-primary) 5%); }
+.button:active:not(:disabled) { background: color-mix(in srgb, var(--bg-subtle), var(--text-primary) 9%); }
+.button:disabled { opacity: 0.4; }
+.button[data-kind="primary"] { background: var(--accent); color: var(--on-accent); }
+.button[data-kind="primary"]:hover:not(:disabled) { background: color-mix(in srgb, var(--accent), black 6%); }
+.button[data-kind="danger"] { background: var(--danger); color: var(--on-accent); }
+.button[data-kind="danger"]:hover:not(:disabled) { background: color-mix(in srgb, var(--danger), black 6%); }
+.button[data-kind="plain"] { background: none; color: var(--text-secondary); }
+.button[data-kind="plain"]:hover:not(:disabled) { background: var(--bg-hover); }
+.button:focus-visible { outline-offset: 2px; }
+
+.field {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: var(--h-control);
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  user-select: text;
+  cursor: text;
+  transition: border-color var(--t-hover), box-shadow var(--t-hover);
+}
+.field::placeholder { color: var(--text-tertiary); }
+.field:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.field[aria-invalid="true"] { border-color: var(--danger); box-shadow: none; }
+
+.check {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--text-tertiary);
+  border-radius: var(--radius-xs);
+  background: var(--bg-surface);
+  color: transparent;
+}
+.check[data-state="checked"], .check[data-state="indeterminate"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* 고르는 버튼을 한데 묶은 것 */
+.segmented {
+  display: inline-flex;
+  flex: none;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+.segmented button {
+  display: grid;
+  place-items: center;
+  min-width: 32px;
+  min-height: calc(var(--h-control) - 4px);
+  padding: 0 var(--s-8);
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transition: background var(--t-hover), color var(--t-hover);
+}
+.segmented button[aria-pressed="true"], .segmented button[data-state="on"] {
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+  color: var(--text-primary);
+}
+
+.bar { height: 8px; overflow: hidden; border-radius: var(--radius-full); background: var(--bg-track); }
+.bar > i { display: block; height: 100%; border-radius: inherit; background: var(--text-secondary); }
+.bar[data-level="low"] > i { background: var(--warning); }
+.bar[data-level="full"] > i { background: var(--danger); }
+
+.level { flex: none; font-size: var(--f-12); }
+.level[data-level="low"] { color: var(--warning); }
+.level[data-level="full"] { color: var(--danger); }
+
+/* 놓을 수 있는 곳만 색이 바뀐다. */
+[data-over] { background: var(--accent-soft) !important; }
+
+@keyframes from-right { from { opacity: 0; transform: translateX(4px); } }
+@keyframes from-left { from { opacity: 0; transform: translateX(-4px); } }
+@keyframes from-below { from { opacity: 0; transform: translateY(4px) scale(0.98); } }
+@keyframes appear { from { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0s !important; transition-duration: 0s !important; }
+}

@@ -1,0 +1,636 @@
+//! 파일 작업 엔진을 실제 파일로 확인한다.
+//!
+//! 임시 폴더 바로 아래의 폴더 하나를 디스크 하나로 본다(`C`, `D`).
+//! 폴더를 치워 두면 케이블을 뺀 것과 같다.
+
+use super::*;
+use crate::{
+    error::ErrorCode,
+    model::{ConflictChoice, CoreEvent, Decision, Job, JobPhase},
+    paths, platform,
+    store::Store,
+    watch::DirWatcher,
+};
+use parking_lot::Mutex;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
+    thread,
+    time::{Duration, Instant},
+};
+
+struct FakeDisks(PathBuf);
+
+impl Volumes for FakeDisks {
+    fn of(&self, path: &Path) -> Volume {
+        let first = path.strip_prefix(&self.0).ok().and_then(|p| p.components().next());
+        let root = first.map_or(self.0.clone(), |c| self.0.join(c));
+        Volume { id: root.display().to_string(), root }
+    }
+
+    fn alive(&self, volume: &Volume) -> bool {
+        volume.root.is_dir()
+    }
+}
+
+struct Lab {
+    _tmp: tempfile::TempDir,
+    root: PathBuf,
+    engine: Arc<Engine>,
+    store: Arc<Store>,
+    events: Arc<Mutex<Vec<CoreEvent>>>,
+}
+
+/// 테스트가 진짜 휴지통을 건드리지 않게 한다.
+fn private_trash() {
+    static ONCE: OnceLock<tempfile::TempDir> = OnceLock::new();
+    ONCE.get_or_init(|| {
+        let dir = tempfile::tempdir().unwrap();
+        if cfg!(not(windows)) {
+            // 이 프로세스의 다른 스레드가 환경 변수를 읽기 전에 한 번만 바꾼다.
+            unsafe { std::env::set_var("XDG_DATA_HOME", dir.path()) };
+        }
+        dir
+    });
+}
+
+impl Lab {
+    fn new() -> Self {
+        private_trash();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let root = PathBuf::from(paths::display(&root));
+        for disk in ["C", "D", "E", "F"] {
+            fs::create_dir(root.join(disk)).unwrap();
+        }
+        let store = Arc::new(Store::in_memory().unwrap());
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let log = events.clone();
+        let engine = Engine::new(
+            store.clone(),
+            Arc::new(FakeDisks(root.clone())),
+            Arc::new(DirWatcher::new(|_| {})),
+            Arc::new(move |event| log.lock().push(event)),
+        );
+        Self { _tmp: tmp, root, engine, store, events }
+    }
+
+    fn path(&self, path: &str) -> PathBuf {
+        path.split('/').fold(self.root.clone(), |dir, part| dir.join(part))
+    }
+
+    fn write(&self, path: &str, text: &str) -> PathBuf {
+        let path = self.path(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        path
+    }
+
+    fn read(&self, path: &str) -> Option<String> {
+        fs::read_to_string(self.path(path)).ok()
+    }
+
+    /// 아래의 모든 파일과 폴더. 폴더는 `/`로 끝난다.
+    fn tree(&self, dir: &str) -> Vec<String> {
+        fn walk(base: &Path, dir: &Path, out: &mut Vec<String>) {
+            for item in fs::read_dir(dir).unwrap().flatten() {
+                let path = item.path();
+                let name = path.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/");
+                if path.is_dir() {
+                    out.push(format!("{name}/"));
+                    walk(base, &path, out);
+                } else {
+                    out.push(name);
+                }
+            }
+        }
+        let base = self.path(dir);
+        let mut out = Vec::new();
+        walk(&base, &base, &mut out);
+        out.sort();
+        out
+    }
+
+    fn copy(&self, from: &[&str], to: &str) -> u64 {
+        self.engine.transfer("main", Mode::Copy, from.iter().map(|p| self.path(p)).collect(), self.path(to))
+    }
+
+    fn move_(&self, from: &[&str], to: &str) -> u64 {
+        self.engine.transfer("main", Mode::Move, from.iter().map(|p| self.path(p)).collect(), self.path(to))
+    }
+
+    fn until(&self, id: u64, what: &str, ready: impl Fn(&Job) -> bool) -> Job {
+        let started = Instant::now();
+        loop {
+            let job = self.engine.jobs().into_iter().find(|j| j.id == id).unwrap();
+            if ready(&job) {
+                return job;
+            }
+            assert!(started.elapsed() < Duration::from_secs(10), "{what}: {job:?}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn done(&self, id: u64) -> Job {
+        let job = self.engine.wait(id);
+        assert_eq!(job.phase, JobPhase::Done);
+        assert!(job.failures.is_empty(), "{:?}", job.failures);
+        job
+    }
+
+    fn answer(&self, id: u64, choice: ConflictChoice) -> Job {
+        let job = self.until(id, "묻기를 기다림", |j| j.phase == JobPhase::NeedsDecision);
+        self.engine.decide(id, job.conflicts.iter().map(|c| Decision { id: c.id, choice }).collect());
+        job
+    }
+
+    fn undo(&self) {
+        let id = self.engine.undo("main").expect("되돌릴 일이 없음");
+        self.done(id);
+    }
+
+    fn redo(&self) {
+        let id = self.engine.redo("main").expect("다시 할 일이 없음");
+        self.done(id);
+    }
+}
+
+#[test]
+fn copies_a_folder_with_everything_inside() {
+    let lab = Lab::new();
+    lab.write("C/사진/제주/1.jpg", "하나");
+    lab.write("C/사진/메모.txt", "메모");
+    fs::create_dir(lab.path("C/사진/빈 폴더")).unwrap();
+    let old = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    fs::File::options().write(true).open(lab.path("C/사진/메모.txt")).unwrap().set_modified(old).unwrap();
+
+    lab.done(lab.copy(&["C/사진"], "D"));
+    assert_eq!(lab.tree("D"), ["사진/", "사진/메모.txt", "사진/빈 폴더/", "사진/제주/", "사진/제주/1.jpg"]);
+    assert_eq!(lab.tree("C"), lab.tree("D"));
+    assert_eq!(fs::metadata(lab.path("D/사진/메모.txt")).unwrap().modified().unwrap(), old);
+}
+
+#[test]
+fn moves_within_a_disk_and_to_another_disk() {
+    let lab = Lab::new();
+    lab.write("C/a/1.txt", "1");
+    lab.write("C/b.txt", "b");
+    fs::create_dir(lab.path("C/dst")).unwrap();
+    lab.done(lab.move_(&["C/a", "C/b.txt"], "C/dst"));
+    assert_eq!(lab.tree("C"), ["dst/", "dst/a/", "dst/a/1.txt", "dst/b.txt"]);
+    lab.done(lab.move_(&["C/dst"], "D"));
+    assert!(lab.tree("C").is_empty());
+    assert_eq!(lab.read("D/dst/a/1.txt").unwrap(), "1");
+}
+
+#[test]
+fn never_overwrites_without_asking() {
+    for mode in [Mode::Copy, Mode::Move] {
+        for dst in ["C/dst", "D/dst"] {
+            let lab = Lab::new();
+            lab.write("C/src/a.txt", "새 것");
+            lab.write(&format!("{dst}/a.txt"), "예전 것");
+            let id = lab.engine.transfer("main", mode, vec![lab.path("C/src/a.txt")], lab.path(dst));
+            let job = lab.until(id, "묻기", |j| j.phase == JobPhase::NeedsDecision);
+            assert_eq!(job.conflicts.len(), 1);
+            assert!(job.conflicts[0].can_replace);
+            // 답하기 전에는 아무것도 바뀌지 않는다.
+            thread::sleep(Duration::from_millis(50));
+            assert_eq!(lab.read(&format!("{dst}/a.txt")).unwrap(), "예전 것");
+            // 답에 빠진 항목은 건너뛴다.
+            lab.engine.decide(id, vec![]);
+            lab.done(id);
+            assert_eq!(lab.read(&format!("{dst}/a.txt")).unwrap(), "예전 것");
+            assert_eq!(lab.read("C/src/a.txt").unwrap(), "새 것");
+        }
+    }
+}
+
+#[test]
+fn replacing_keeps_the_old_file_in_the_trash_until_undo() {
+    if platform::on_wine() {
+        return;
+    }
+    for mode in [Mode::Copy, Mode::Move] {
+        for dst in ["C/dst", "D/dst"] {
+            let lab = Lab::new();
+            lab.write("C/src/a.txt", "새 것");
+            lab.write(&format!("{dst}/a.txt"), "예전 것");
+            let id = lab.engine.transfer("main", mode, vec![lab.path("C/src/a.txt")], lab.path(dst));
+            lab.answer(id, ConflictChoice::Replace);
+            lab.done(id);
+            assert_eq!(lab.read(&format!("{dst}/a.txt")).unwrap(), "새 것", "{mode:?} {dst}");
+            assert_eq!(lab.read("C/src/a.txt").is_some(), mode == Mode::Copy);
+            lab.undo();
+            assert_eq!(lab.read(&format!("{dst}/a.txt")).unwrap(), "예전 것", "{mode:?} {dst}");
+            assert_eq!(lab.read("C/src/a.txt").unwrap(), "새 것");
+            lab.redo();
+            assert_eq!(lab.read(&format!("{dst}/a.txt")).unwrap(), "새 것", "{mode:?} {dst}");
+        }
+    }
+}
+
+#[test]
+fn keeping_both_picks_a_free_name() {
+    let lab = Lab::new();
+    lab.write("C/a.txt", "새 것");
+    lab.write("D/a.txt", "1");
+    lab.write("D/a (2).txt", "2");
+    let id = lab.move_(&["C/a.txt"], "D");
+    lab.answer(id, ConflictChoice::KeepBoth);
+    lab.done(id);
+    assert_eq!(lab.tree("D"), ["a (2).txt", "a (3).txt", "a.txt"]);
+    assert_eq!(lab.read("D/a (3).txt").unwrap(), "새 것");
+    assert_eq!(lab.read("C/a.txt"), None);
+}
+
+#[test]
+fn folders_with_the_same_name_are_merged() {
+    for dst in ["C/dst", "D/dst"] {
+        let lab = Lab::new();
+        lab.write("C/src/앨범/새 사진.jpg", "새");
+        lab.write("C/src/앨범/안/깊은.jpg", "깊");
+        lab.write("C/src/앨범/겹침.jpg", "원본");
+        lab.write(&format!("{dst}/앨범/겹침.jpg"), "있던 것");
+        lab.write(&format!("{dst}/앨범/안/있던.jpg"), "있던 것");
+        let id = lab.move_(&["C/src/앨범"], dst);
+        let job = lab.answer(id, ConflictChoice::Skip);
+        assert_eq!(job.conflicts.len(), 1);
+        lab.done(id);
+        assert_eq!(
+            lab.tree(dst),
+            ["앨범/", "앨범/겹침.jpg", "앨범/새 사진.jpg", "앨범/안/", "앨범/안/깊은.jpg", "앨범/안/있던.jpg"]
+        );
+        // 건너뛴 파일만 원래 자리에 남는다.
+        assert_eq!(lab.tree("C/src"), ["앨범/", "앨범/겹침.jpg"]);
+        lab.undo();
+        assert_eq!(
+            lab.tree("C/src"),
+            ["앨범/", "앨범/겹침.jpg", "앨범/새 사진.jpg", "앨범/안/", "앨범/안/깊은.jpg"]
+        );
+        assert_eq!(lab.tree(dst), ["앨범/", "앨범/겹침.jpg", "앨범/안/", "앨범/안/있던.jpg"]);
+    }
+}
+
+#[test]
+fn a_file_cannot_replace_a_folder() {
+    let lab = Lab::new();
+    lab.write("C/자료", "파일");
+    lab.write("D/자료/안.txt", "폴더 안");
+    let id = lab.copy(&["C/자료"], "D");
+    let job = lab.answer(id, ConflictChoice::Replace);
+    assert!(!job.conflicts[0].can_replace);
+    lab.done(id);
+    assert_eq!(lab.read("D/자료/안.txt").unwrap(), "폴더 안");
+}
+
+#[test]
+fn pasting_into_the_same_folder_makes_a_copy() {
+    let lab = Lab::new();
+    lab.write("C/기획안.docx", "1");
+    lab.done(lab.copy(&["C/기획안.docx"], "C"));
+    lab.done(lab.copy(&["C/기획안.docx"], "C"));
+    assert_eq!(lab.tree("C"), ["기획안 - 복사본 (2).docx", "기획안 - 복사본.docx", "기획안.docx"]);
+    // 같은 자리로 옮기면 아무 일도 없다.
+    lab.done(lab.move_(&["C/기획안.docx"], "C"));
+    assert_eq!(lab.tree("C").len(), 3);
+}
+
+#[test]
+fn same_names_from_different_folders_are_both_kept() {
+    let lab = Lab::new();
+    lab.write("C/x/a.txt", "x");
+    lab.write("C/y/a.txt", "y");
+    lab.done(lab.copy(&["C/x/a.txt", "C/y/a.txt"], "D"));
+    assert_eq!(lab.tree("D"), ["a (2).txt", "a.txt"]);
+}
+
+#[test]
+fn a_folder_does_not_go_into_itself() {
+    let lab = Lab::new();
+    lab.write("C/a/b/1.txt", "1");
+    for id in [lab.move_(&["C/a"], "C/a/b"), lab.copy(&["C/a"], "C/a")] {
+        let job = lab.engine.wait(id);
+        assert_eq!(job.failures[0].error.code, ErrorCode::IntoItself);
+    }
+    assert_eq!(lab.tree("C"), ["a/", "a/b/", "a/b/1.txt"]);
+}
+
+#[test]
+fn undo_and_redo_walk_back_and_forth() {
+    if platform::on_wine() {
+        return;
+    }
+    let lab = Lab::new();
+    lab.write("C/a.txt", "a");
+    lab.done(lab.copy(&["C/a.txt"], "D"));
+    lab.done(lab.move_(&["D/a.txt"], "E"));
+    let renamed = lab.engine.rename(&lab.path("E/a.txt"), "b.txt", None).unwrap();
+    assert_eq!(renamed, lab.path("E/b.txt"));
+    assert_eq!(lab.engine.history().undo.as_deref(), Some("이름 변경"));
+    lab.undo();
+    assert_eq!(lab.tree("E"), ["a.txt"]);
+    lab.undo();
+    assert_eq!((lab.tree("D"), lab.tree("E")), (vec!["a.txt".to_string()], vec![]));
+    lab.undo();
+    assert!(lab.tree("D").is_empty());
+    assert_eq!(lab.engine.history().undo, None);
+    lab.redo();
+    lab.redo();
+    lab.redo();
+    assert_eq!(lab.read("E/b.txt").unwrap(), "a");
+    assert_eq!(lab.engine.history().redo, None);
+    // 새 일을 하면 다시 실행할 것은 사라진다.
+    lab.undo();
+    lab.engine.new_folder(&lab.path("C"), None).unwrap();
+    assert_eq!(lab.engine.history().redo, None);
+}
+
+#[test]
+fn undo_never_overwrites_a_newer_file() {
+    let lab = Lab::new();
+    lab.write("C/a.txt", "옮긴 것");
+    lab.done(lab.move_(&["C/a.txt"], "D"));
+    lab.write("C/a.txt", "새로 생긴 것");
+    let job = lab.engine.wait(lab.engine.undo("main").unwrap());
+    assert_eq!(job.failures[0].error.code, ErrorCode::AlreadyExists);
+    assert_eq!(lab.read("C/a.txt").unwrap(), "새로 생긴 것");
+    assert_eq!(lab.read("D/a.txt").unwrap(), "옮긴 것");
+}
+
+#[test]
+fn trashing_can_be_undone() {
+    if platform::on_wine() {
+        return;
+    }
+    let lab = Lab::new();
+    lab.write("C/폴더/안.txt", "안");
+    let file = lab.write("C/파일.txt", "파일");
+    lab.done(lab.engine.trash("main", vec![lab.path("C/폴더"), file]));
+    assert!(lab.tree("C").is_empty());
+    lab.undo();
+    assert_eq!(lab.tree("C"), ["파일.txt", "폴더/", "폴더/안.txt"]);
+    lab.redo();
+    assert!(lab.tree("C").is_empty());
+}
+
+#[test]
+fn deleting_reports_what_is_missing_and_removes_the_rest() {
+    let lab = Lab::new();
+    lab.write("C/a/1.txt", "1");
+    lab.write("C/a/b/2.txt", "2");
+    let id = lab.engine.delete("main", vec![lab.path("C/없음"), lab.path("C/a")]);
+    let job = lab.engine.wait(id);
+    assert_eq!((job.failures.len(), job.files_done), (1, 2));
+    assert_eq!(job.failures[0].error.code, ErrorCode::NotFound);
+    assert!(lab.tree("C").is_empty());
+}
+
+#[test]
+fn a_link_is_deleted_without_its_target() {
+    let lab = Lab::new();
+    lab.write("C/진짜/소중한 파일.txt", "소중");
+    fs::create_dir(lab.path("C/지울 폴더")).unwrap();
+    if !make_dir_link(&lab.path("C/진짜"), &lab.path("C/지울 폴더/링크")) {
+        return;
+    }
+    lab.done(lab.engine.delete("main", vec![lab.path("C/지울 폴더")]));
+    assert_eq!(lab.read("C/진짜/소중한 파일.txt").unwrap(), "소중");
+}
+
+fn make_dir_link(target: &Path, link: &Path) -> bool {
+    #[cfg(not(windows))]
+    let made = std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    let made = std::os::windows::fs::symlink_dir(target, link);
+    made.is_ok()
+}
+
+/// 멈춰 두고 볼 수 있을 만큼 큰 파일
+fn big(lab: &Lab, path: &str) -> PathBuf {
+    let path = lab.path(path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let file = fs::File::create(&path).unwrap();
+    file.set_len(600 << 20).unwrap();
+    path
+}
+
+#[test]
+fn unplugging_a_disk_keeps_the_original_and_resumes_when_it_returns() {
+    let lab = Lab::new();
+    big(&lab, "C/영상/강의.mp4");
+    lab.write("C/영상/자막.srt", "자막");
+    let id = lab.move_(&["C/영상"], "D");
+    lab.until(id, "복사 시작", |j| j.phase == JobPhase::Running && j.progress > 0.01);
+    lab.engine.pause(id, true);
+    lab.until(id, "멈춤", |j| j.phase == JobPhase::Paused);
+    // 케이블을 뺀다.
+    fs::rename(lab.path("D"), lab.path("뺀 디스크")).unwrap();
+    lab.engine.pause(id, false);
+    let job = lab.until(id, "끊김", |j| j.phase == JobPhase::Disconnected);
+    assert!(job.failures.is_empty());
+    assert_eq!(lab.tree("C"), ["영상/", "영상/강의.mp4", "영상/자막.srt"]);
+    // 다시 꽂는다.
+    fs::rename(lab.path("뺀 디스크"), lab.path("D")).unwrap();
+    lab.done(id);
+    assert!(lab.tree("C").is_empty());
+    assert_eq!(lab.tree("D"), ["영상/", "영상/강의.mp4", "영상/자막.srt"]);
+    assert_eq!(fs::metadata(lab.path("D/영상/강의.mp4")).unwrap().len(), 600 << 20);
+}
+
+#[test]
+fn copies_made_before_the_disk_was_pulled_are_checked_again() {
+    let lab = Lab::new();
+    lab.write("C/영상/1 자막.srt", "자막");
+    big(&lab, "C/영상/2 강의.mp4");
+    let id = lab.move_(&["C/영상"], "D");
+    lab.until(id, "큰 파일 복사", |j| j.phase == JobPhase::Running && j.files_done == 1 && j.progress > 0.01);
+    lab.engine.pause(id, true);
+    lab.until(id, "멈춤", |j| j.phase == JobPhase::Paused);
+    // 디스크를 갑자기 빼면 방금 쓴 내용이 사라질 수 있다.
+    fs::rename(lab.path("D"), lab.path("뺀 디스크")).unwrap();
+    fs::write(lab.path("뺀 디스크/영상/1 자막.srt"), "").unwrap();
+    lab.engine.pause(id, false);
+    lab.until(id, "끊김", |j| j.phase == JobPhase::Disconnected);
+    fs::rename(lab.path("뺀 디스크"), lab.path("D")).unwrap();
+    let job = lab.engine.wait(id);
+    assert_eq!(job.failures.len(), 1);
+    assert_eq!((job.failures[0].name.as_str(), job.failures[0].error.code), ("1 자막.srt", ErrorCode::VerifyFailed));
+    assert_eq!(lab.read("C/영상/1 자막.srt").unwrap(), "자막");
+    assert_eq!(lab.tree("C"), ["영상/", "영상/1 자막.srt"]);
+}
+
+#[test]
+fn cancelling_a_move_to_another_disk_leaves_everything_as_it_was() {
+    let lab = Lab::new();
+    lab.write("C/영상/1.txt", "1");
+    big(&lab, "C/영상/강의.mp4");
+    let before = lab.tree("C");
+    let id = lab.move_(&["C/영상"], "D");
+    lab.until(id, "복사 시작", |j| j.phase == JobPhase::Running && j.progress > 0.01);
+    lab.engine.cancel(id);
+    assert_eq!(lab.engine.wait(id).phase, JobPhase::Cancelled);
+    assert_eq!(lab.tree("C"), before);
+    assert!(lab.tree("D").is_empty(), "{:?}", lab.tree("D"));
+    assert_eq!(lab.engine.history().undo, None);
+}
+
+#[test]
+fn a_failed_file_stays_and_can_be_retried() {
+    let lab = Lab::new();
+    lab.write("C/묶음/1.txt", "1");
+    lab.write("C/묶음/2.txt", "2");
+    // 폴더가 있어야 할 자리에 파일이 있으면 그 안으로 옮길 수 없다.
+    lab.write("C/묶음/안/3.txt", "3");
+    let id = lab.move_(&["C/묶음"], "D");
+    lab.done(id);
+    lab.undo();
+    assert_eq!(lab.tree("C").len(), 5);
+
+    // 읽는 동안 사라진 파일은 실패로 모이고 나머지는 옮겨진다.
+    let lab = Lab::new();
+    lab.write("C/a.txt", "a");
+    let id = lab.move_(&["C/a.txt", "C/b.txt"], "D");
+    let job = lab.engine.wait(id);
+    assert_eq!(job.failures.len(), 1);
+    assert_eq!(job.failures[0].name, "b.txt");
+    assert_eq!(lab.tree("D"), ["a.txt"]);
+    lab.write("C/b.txt", "b");
+    lab.done(lab.engine.retry(id).unwrap());
+    assert_eq!(lab.tree("D"), ["a.txt", "b.txt"]);
+    assert!(lab.engine.retry(id).is_none());
+}
+
+#[test]
+fn work_on_the_same_disk_waits_but_other_disks_run_together() {
+    if platform::on_wine() {
+        return;
+    }
+    let lab = Lab::new();
+    big(&lab, "C/1.mp4");
+    big(&lab, "C/2.mp4");
+    big(&lab, "E/3.mp4");
+    let first = lab.copy(&["C/1.mp4"], "D");
+    lab.until(first, "시작", |j| j.phase == JobPhase::Running && j.progress > 0.0);
+    lab.engine.pause(first, true);
+    lab.until(first, "멈춤", |j| j.phase == JobPhase::Paused);
+    lab.engine.pause(first, false);
+    lab.until(first, "계속", |j| j.phase == JobPhase::Running);
+    let second = lab.copy(&["C/2.mp4"], "D");
+    let third = lab.copy(&["E/3.mp4"], "F");
+    lab.until(second, "줄 서기", |j| j.phase == JobPhase::Waiting);
+    lab.until(third, "함께 진행", |j| j.phase == JobPhase::Running || j.phase == JobPhase::Done);
+    // 자리만 바꾸는 이동은 기다리지 않는다.
+    lab.write("C/작은.txt", "작은");
+    fs::create_dir(lab.path("C/dst")).unwrap();
+    lab.done(lab.move_(&["C/작은.txt"], "C/dst"));
+    assert_ne!(lab.engine.jobs().iter().find(|j| j.id == second).unwrap().phase, JobPhase::Done);
+    for id in [first, second, third] {
+        lab.done(id);
+    }
+    // 겹쳐서 진행한 순간이 없어야 한다.
+    for event in lab.events.lock().iter() {
+        if let CoreEvent::Jobs(jobs) = event {
+            let running = jobs.iter().filter(|j| [first, second].contains(&j.id) && j.phase == JobPhase::Running);
+            assert!(running.count() <= 1);
+        }
+    }
+}
+
+#[test]
+fn unfinished_files_are_never_listed_under_their_own_name() {
+    if platform::on_wine() {
+        return;
+    }
+    let lab = Lab::new();
+    big(&lab, "C/강의.mp4");
+    let id = lab.copy(&["C/강의.mp4"], "D");
+    lab.until(id, "복사 시작", |j| j.phase == JobPhase::Running && j.progress > 0.01);
+    lab.engine.pause(id, true);
+    lab.until(id, "멈춤", |j| j.phase == JobPhase::Paused);
+    assert_eq!(lab.read("D/강의.mp4"), None);
+    let listed = crate::listing::list(&lab.path("D"), &|| false, &mut |_| {}).unwrap();
+    assert!(listed.is_empty());
+    assert_eq!(lab.tree("D").len(), 1);
+    lab.engine.cancel(id);
+    lab.engine.wait(id);
+    assert!(lab.tree("D").is_empty());
+}
+
+#[test]
+fn renames_check_the_new_name() {
+    if platform::on_wine() {
+        return;
+    }
+    let lab = Lab::new();
+    let a = lab.write("C/a.txt", "a");
+    lab.write("C/b.txt", "b");
+    assert_eq!(lab.engine.rename(&a, "b.txt", None).unwrap_err().code, ErrorCode::AlreadyExists);
+    assert_eq!(lab.engine.rename(&a, "a:b", None).unwrap_err().code, ErrorCode::InvalidName);
+    assert_eq!(lab.engine.rename(&a, "A.TXT", None).unwrap(), lab.path("C/A.TXT"));
+    assert_eq!(lab.tree("C"), ["A.TXT", "b.txt"]);
+}
+
+#[test]
+fn many_files_are_numbered_in_order() {
+    let lab = Lab::new();
+    let list: Vec<PathBuf> =
+        ["사진 (2).jpg", "c.png", "사진 (1).jpg"].iter().map(|n| lab.write(&format!("C/{n}"), n)).collect();
+    lab.write("C/사진 (3).png", "다른 파일");
+    let renamed = lab.engine.rename_many(&list, "사진").unwrap();
+    let names: Vec<_> = renamed.iter().map(|p| paths::file_name(p)).collect();
+    assert_eq!(names, ["사진 (1).jpg", "사진 (2).png", "사진 (3).jpg"]);
+    assert_eq!(lab.read("C/사진 (1).jpg").unwrap(), "사진 (2).jpg");
+    assert_eq!(lab.read("C/사진 (3).jpg").unwrap(), "사진 (1).jpg");
+    lab.undo();
+    assert_eq!(lab.read("C/사진 (2).jpg").unwrap(), "사진 (2).jpg");
+    assert_eq!(lab.read("C/c.png").unwrap(), "c.png");
+    assert_eq!(lab.tree("C").len(), 4);
+}
+
+#[test]
+fn favorites_follow_a_moved_folder_and_removal_can_be_undone() {
+    let lab = Lab::new();
+    fs::create_dir(lab.path("C/프로젝트")).unwrap();
+    lab.store.add_favorite(&lab.path("C/프로젝트"), true, Some("일"), None).unwrap();
+    lab.done(lab.move_(&["C/프로젝트"], "D"));
+    let favorite = lab.store.favorites().unwrap().remove(0);
+    assert_eq!((PathBuf::from(&favorite.path), favorite.name.as_str()), (lab.path("D/프로젝트"), "일"));
+    lab.engine.remove_favorite(favorite.id).unwrap();
+    assert!(lab.store.favorites().unwrap().is_empty());
+    assert!(lab.path("D/프로젝트").is_dir());
+    lab.undo();
+    assert_eq!(lab.store.favorites().unwrap()[0].name, "일");
+    lab.redo();
+    assert!(lab.store.favorites().unwrap().is_empty());
+}
+
+#[test]
+fn new_items_get_free_names() {
+    if platform::on_wine() {
+        return;
+    }
+    let lab = Lab::new();
+    let names = |path: PathBuf| paths::file_name(&path);
+    assert_eq!(names(lab.engine.new_folder(&lab.path("C"), None).unwrap()), "새 폴더");
+    assert_eq!(names(lab.engine.new_folder(&lab.path("C"), None).unwrap()), "새 폴더 (2)");
+    assert_eq!(names(lab.engine.new_file(&lab.path("C"), ".txt").unwrap()), "새 텍스트 문서.txt");
+    lab.undo();
+    lab.undo();
+    assert_eq!(lab.tree("C"), ["새 폴더/"]);
+}
+
+#[test]
+fn restoring_from_the_trash_puts_files_back() {
+    if platform::on_wine() {
+        return;
+    }
+    let lab = Lab::new();
+    let file = lab.write("C/안/a.txt", "a");
+    lab.done(lab.engine.trash("main", vec![file.clone()]));
+    fs::remove_dir(lab.path("C/안")).unwrap();
+    let item = platform::trash_items().unwrap().into_iter().find(|i| paths::same(&i.original_path(), &file)).unwrap();
+    lab.done(lab.engine.restore("main", vec![item.id.to_string_lossy().into_owned()]));
+    assert_eq!(lab.read("C/안/a.txt").unwrap(), "a");
+}

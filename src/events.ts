@@ -1,0 +1,123 @@
+/** 핵심이 보내는 알림을 화면의 상태에 옮긴다. */
+
+import { selectWhenListed } from './actions';
+import type { CoreEvent, Job } from './bindings/core';
+import { stripIndex, useDrag } from './drag';
+import { host, onCore } from './lib/host';
+import { finished } from './lib/messages';
+import { parentOf } from './lib/paths';
+import { core, useCore } from './state/core';
+import { onDirsChanged, onListingPart, onMoved } from './state/dirs';
+import { onMeasured, refreshHome, refreshTrash } from './state/places';
+import { applyTextScale } from './state/scale';
+import { activePane, dropFound, folderOf, followMoved, forgetOrders, onFound, receiveTab, type SavedTab } from './state/tabs';
+import { notify, openDialog, useUi } from './state/ui';
+
+const handled = new Set<number>();
+const failed = new Set<number>();
+
+/** 이 창에서 시작한 일이 끝났다. 새로 생긴 항목을 골라 주고 알린 다음 목록에서 치운다. */
+function finishJobs(jobs: Job[]) {
+  for (const id of handled) if (!jobs.some((job) => job.id === id)) handled.delete(id);
+  for (const job of jobs) {
+    if (job.window !== core().window) continue;
+    const over = job.phase === 'done' || job.phase === 'cancelled';
+    if (!over) {
+      failed.delete(job.id);
+      continue;
+    }
+    if (job.failures.length) {
+      if (!failed.has(job.id) && !useUi.getState().dialog) openDialog({ kind: 'failures', job: job.id });
+      failed.add(job.id);
+      continue;
+    }
+    if (handled.has(job.id)) continue;
+    handled.add(job.id);
+    const canUndo = job.kind !== 'delete' && job.kind !== 'undo' && job.kind !== 'redo' && core().history.undo !== null;
+    if (job.phase === 'done' || job.filesDone > 0 || job.kind !== 'copy') {
+      notify(finished(job), canUndo && job.phase === 'done' ? { label: '실행 취소', run: () => void host.undo() } : undefined);
+    }
+    selectResults(job);
+    if (job.kind === 'trash' || job.kind === 'delete' || job.kind === 'move') dropGone();
+    void host.dismissJob(job.id);
+  }
+}
+
+/** 보고 있는 폴더에 새로 들어온 것을 골라 준다. */
+function selectResults(job: Job) {
+  const here = folderOf(activePane());
+  const mine = job.results.filter((path) => here !== null && parentOf(path) === here);
+  if (here && mine.length && job.kind !== 'trash') selectWhenListed(here, mine);
+}
+
+/** 찾은 결과는 폴더를 다시 읽어도 바뀌지 않으므로 없어진 것을 직접 뺀다. */
+function dropGone() {
+  const pane = activePane();
+  if (!pane.found) return;
+  const paths = pane.found.entries.map((entry) => entry.path);
+  void Promise.all(paths.map((path) => host.entry(path).then(() => null, () => path)))
+    .then((gone) => dropFound(gone.filter((path) => path !== null)));
+}
+
+function handle(event: CoreEvent) {
+  switch (event.type) {
+    case 'jobs':
+      useCore.setState({ jobs: event.data });
+      return finishJobs(event.data);
+    case 'history':
+      return useCore.setState({ history: event.data });
+    case 'dirs':
+      return onDirsChanged(event.data);
+    case 'moved':
+      onMoved(event.data);
+      return followMoved(event.data);
+    case 'favorites':
+      useCore.setState({ favorites: event.data });
+      return refreshHome();
+    case 'disks':
+      return useCore.setState({ disks: event.data });
+    case 'locations':
+      return useCore.setState({ locations: event.data });
+    case 'settings':
+      return useCore.setState({ settings: event.data });
+    case 'folderViews':
+      if (!Object.keys(event.data).length) forgetOrders();
+      return useCore.setState({ folderViews: event.data });
+    case 'clipboard':
+      return useCore.setState({ clipboard: event.data });
+    case 'recent':
+      return refreshHome();
+    case 'trash':
+      return refreshTrash();
+    case 'textScale':
+      useCore.setState({ textScale: event.data });
+      return void applyTextScale(event.data);
+    case 'listing':
+      return onListingPart(event.data);
+    case 'search':
+      return onFound(event.data);
+    case 'folderSize':
+      return onMeasured(event.data);
+    case 'closing':
+      return openDialog({ kind: 'closing' });
+    case 'tabOver':
+      return useDrag.setState({ stripAt: event.data === null ? null : stripIndex(event.data / devicePixelRatio) });
+    case 'tabDrop':
+      useDrag.setState({ stripAt: null });
+      return receiveTab(event.data.tab as SavedTab, stripIndex(event.data.x / devicePixelRatio));
+    case 'ghost':
+      return;
+  }
+}
+
+/** 첫 상태를 받기 전에 온 알림. 먼저 읽은 상태가 새 것을 덮지 않게 두었다가 나중에 옮긴다. */
+let early: CoreEvent[] | null = [];
+
+export const listenToCore = () => onCore((event) => void (early ? early.push(event) : handle(event)));
+
+/** 첫 상태를 화면에 옮긴 다음 한 번 부른다. */
+export function catchUp() {
+  const events = early ?? [];
+  early = null;
+  events.forEach(handle);
+}

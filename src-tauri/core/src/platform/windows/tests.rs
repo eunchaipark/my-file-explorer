@@ -1,0 +1,400 @@
+//! 진짜 Windows 기능을 부르는 테스트.
+
+use super::*;
+use crate::{
+    listing,
+    model::{Location, LocationKind, Resolved},
+};
+use std::{fs, sync::Mutex};
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegCreateKeyW, RegDeleteTreeW, RegSetKeyValueW, HKEY, REG_DWORD, REG_EXPAND_SZ, REG_VALUE_TYPE,
+};
+
+/// 클립보드는 하나뿐이라 차례로 쓴다.
+static CLIPBOARD: Mutex<()> = Mutex::new(());
+
+fn lab() -> (tempfile::TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = PathBuf::from(paths::display(&tmp.path().canonicalize().unwrap()));
+    (tmp, root)
+}
+
+fn set_read_only(path: &Path, on: bool) {
+    let mut permissions = fs::metadata(path).unwrap().permissions();
+    permissions.set_readonly(on);
+    fs::set_permissions(path, permissions).unwrap();
+}
+
+#[test]
+fn typed_paths_are_expanded() {
+    assert_eq!(expand(" \"c:/Users/../Windows\" "), Path::new(r"c:\Windows"));
+    assert_eq!(expand("D:"), Path::new(r"D:\"));
+    assert_eq!(expand(r"%SystemRoot%\system32"), Path::new(&std::env::var("SystemRoot").unwrap()).join("system32"));
+    assert_eq!(expand(r"\\nas\자료\보고서"), Path::new(r"\\nas\자료\보고서"));
+}
+
+#[test]
+fn copying_reports_progress_and_never_overwrites() {
+    if crate::platform::on_wine() {
+        return;
+    }
+    let (_tmp, root) = lab();
+    let (from, to) = (root.join("원본.bin"), root.join("복사본.bin"));
+    fs::write(&from, vec![7u8; 3 << 20]).unwrap();
+    set_read_only(&from, true);
+    let mut last = 0;
+    copy_file(&from, &to, &mut |done| {
+        last = done;
+        true
+    })
+    .unwrap();
+    assert_eq!(last, 3 << 20);
+    assert_eq!(fs::read(&to).unwrap(), fs::read(&from).unwrap());
+    let again = copy_file(&from, &to, &mut |_| true).unwrap_err();
+    assert_eq!(AppError::from(again).code, ErrorCode::AlreadyExists);
+    // 읽기 전용으로 복사된 파일도 저장을 확인하고 지울 수 있다.
+    flush(&to).unwrap();
+    assert!(fs::metadata(&to).unwrap().permissions().readonly());
+    remove_file(&to).unwrap();
+    assert!(!to.exists());
+    remove_file(&from).unwrap();
+}
+
+#[test]
+fn read_only_files_can_be_copied_flushed_and_removed() {
+    let (_tmp, root) = lab();
+    let (from, to) = (root.join("원본.txt"), root.join("복사본.txt"));
+    fs::write(&from, "내용").unwrap();
+    set_read_only(&from, true);
+    copy_file(&from, &to, &mut |_| true).unwrap();
+    assert_eq!(AppError::from(copy_file(&from, &to, &mut |_| true).unwrap_err()).code, ErrorCode::AlreadyExists);
+    set_read_only(&to, true);
+    flush(&to).unwrap();
+    assert!(fs::metadata(&to).unwrap().permissions().readonly());
+    remove_file(&to).unwrap();
+    assert!(!to.exists());
+    remove_file(&from).unwrap();
+}
+
+#[test]
+fn cancelling_a_copy_is_told_apart() {
+    if crate::platform::on_wine() {
+        return;
+    }
+    let (_tmp, root) = lab();
+    let (from, to) = (root.join("a"), root.join("b"));
+    fs::write(&from, vec![1u8; 4 << 20]).unwrap();
+    let error = copy_file(&from, &to, &mut |_| false).unwrap_err();
+    assert_eq!(AppError::from(error).code, ErrorCode::Cancelled);
+}
+
+#[test]
+fn what_was_written_is_read_back_from_the_disk() {
+    let (_tmp, root) = lab();
+    let path = root.join("a");
+    let data: Vec<u8> = (0..(2 << 20) + 123u32).map(|n| (n % 251) as u8).collect();
+    fs::write(&path, &data).unwrap();
+    let mut reader = UncachedReader::open(&path).unwrap();
+    let mut read = Vec::new();
+    loop {
+        let block = reader.next_block().unwrap();
+        if block.is_empty() {
+            break;
+        }
+        read.extend_from_slice(block);
+    }
+    assert!(read == data);
+}
+
+#[test]
+fn renaming_never_replaces() {
+    let (_tmp, root) = lab();
+    let (a, b) = (root.join("a.txt"), root.join("b.txt"));
+    fs::write(&a, "a").unwrap();
+    fs::write(&b, "b").unwrap();
+    assert_eq!(AppError::from(rename(&a, &b).unwrap_err()).code, ErrorCode::AlreadyExists);
+    assert_eq!(fs::read_to_string(&b).unwrap(), "b");
+    if crate::platform::on_wine() {
+        return;
+    }
+    rename(&a, &root.join("A.TXT")).unwrap();
+    assert!(fs::read_dir(&root).unwrap().flatten().any(|i| i.file_name() == "A.TXT"));
+}
+
+#[test]
+fn paths_longer_than_260_letters_work() {
+    let (_tmp, root) = lab();
+    let mut dir = root.clone();
+    while dir.as_os_str().len() < 400 {
+        dir.push("아주 긴 이름의 폴더입니다 정말로 깁니다");
+    }
+    fs::create_dir_all(&dir).unwrap();
+    let (from, to) = (dir.join("원본.txt"), dir.join("복사본.txt"));
+    fs::write(&from, "내용").unwrap();
+    copy_file(&from, &to, &mut |_| true).unwrap();
+    rename(&to, &dir.join("바뀐 이름.txt")).unwrap();
+    flush(&dir.join("바뀐 이름.txt")).unwrap();
+    remove_file(&dir.join("바뀐 이름.txt")).unwrap();
+    create_dir_like(&dir, &dir.join("안")).unwrap();
+    remove_dir(&dir.join("안")).unwrap();
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+}
+
+/// WSL이나 맥, NAS에서 온 파일에는 Windows가 만들지 못하는 이름이 있다.
+#[test]
+fn a_name_ending_with_a_dot_never_reaches_another_file() {
+    let (_tmp, root) = lab();
+    let (other, copy) = (root.join("보고서"), root.join("복사본"));
+    fs::write(&other, "다른 파일").unwrap();
+    for name in ["보고서.", "보고서 "] {
+        let odd = root.join(name);
+        fs::write(format!(r"\\?\{}", odd.display()), "이 파일").unwrap();
+        copy_file(&odd, &copy, &mut |_| true).unwrap();
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "이 파일");
+        remove_file(&copy).unwrap();
+        let items = vec![odd.clone()];
+        let mut refused = vec![open(&odd), show_menu(&items, false, 0, 0, 0), show_properties(&items, 0)];
+        if !crate::platform::on_wine() {
+            refused.push(crate::platform::trash(&odd));
+            refused.push(elevated(&crate::platform::Elevated::Delete(items), 0));
+        }
+        assert!(refused.iter().all(|r| r.as_ref().is_err_and(|e| e.code == ErrorCode::InvalidName)), "{refused:?}");
+        rename(&odd, &copy).unwrap();
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "이 파일");
+        remove_file(&copy).unwrap();
+        assert_eq!(fs::read_to_string(&other).unwrap(), "다른 파일");
+    }
+}
+
+#[test]
+fn dates_are_carried_over() {
+    let (_tmp, root) = lab();
+    let (from, to) = (root.join("a"), root.join("b"));
+    fs::write(&from, "a").unwrap();
+    fs::write(&to, "a").unwrap();
+    let then = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    fs::File::options().write(true).open(&from).unwrap().set_modified(then).unwrap();
+    copy_times(&from, &to).unwrap();
+    let meta = fs::metadata(&to).unwrap();
+    assert_eq!(meta.modified().unwrap(), then);
+    assert_eq!(meta.created().unwrap(), fs::metadata(&from).unwrap().created().unwrap());
+}
+
+#[test]
+fn disks_have_a_letter_and_a_size() {
+    let disks = disks();
+    let c = disks.iter().find(|d| d.path == r"C:\").expect("C 드라이브가 없음");
+    assert!(c.ready && c.total > 0 && c.free <= c.total, "{c:?}");
+    assert!(c.name.ends_with("(C:)"), "{}", c.name);
+    assert_eq!(disk_signature(), disk_signature());
+}
+
+#[test]
+fn a_disk_that_was_pulled_out_is_told_apart_from_a_missing_folder() {
+    let (_tmp, root) = lab();
+    let used: Vec<String> = disks().into_iter().map(|d| d.path).collect();
+    let pulled = ('D'..='Z').map(|letter| format!("{letter}:\\")).find(|path| !used.contains(path)).unwrap();
+    let open = |dir: &Path| crate::listing::list(dir, &|| false, &mut |_| {}).unwrap_err().code;
+    assert_eq!(open(&Path::new(&pulled).join("사진")), ErrorCode::Disconnected);
+    assert_eq!(open(&root.join("없는 폴더")), ErrorCode::NotFound);
+    assert!(is_ejectable(Path::new(&pulled)));
+}
+
+#[test]
+fn a_path_that_does_not_exist_yet_belongs_to_its_disk() {
+    let (_tmp, root) = lab();
+    let here = volume_of(&root);
+    assert_eq!(here, volume_of(&root.join("없는 폴더").join("없는 파일")));
+    assert!(volume_alive(&here), "{here:?}");
+    assert!(responds(&root));
+    assert!(!is_ejectable(&root) && !is_ejectable(Path::new(r"\\nas\자료")));
+}
+
+#[test]
+fn copied_files_come_back_from_the_clipboard() {
+    let _turn = CLIPBOARD.lock().unwrap();
+    let files = [PathBuf::from(r"C:\한글 이름.hwp"), PathBuf::from(r"C:\사진 원본")];
+    for cut in [true, false] {
+        let before = clipboard_signature();
+        set_clipboard(&files, cut).unwrap();
+        assert_ne!(clipboard_signature(), before);
+        let found = clipboard().expect("클립보드에 파일이 없음");
+        assert_eq!(found.paths, files.iter().map(|p| paths::display(p)).collect::<Vec<_>>());
+        assert_eq!(found.cut, cut);
+    }
+    clear_clipboard();
+    assert_eq!(clipboard(), None);
+}
+
+#[test]
+fn shortcuts_lead_to_their_target() {
+    let (_tmp, root) = lab();
+    let (file, dir) = (root.join("기획안.docx"), root.join("자료"));
+    fs::write(&file, "").unwrap();
+    fs::create_dir(&dir).unwrap();
+    for target in [&file, &dir] {
+        let link = root.join(format!("{} - 바로 가기.lnk", paths::file_name(target)));
+        create_shortcut(target, &link).unwrap();
+        let found = shortcut_target(&link).unwrap();
+        assert!(paths::same(Path::new(&found.path), target), "{found:?}");
+        assert_eq!((found.is_dir, found.exists), (target == &dir, true));
+    }
+    fs::remove_file(&file).unwrap();
+    assert!(!shortcut_target(&root.join("기획안.docx - 바로 가기.lnk")).unwrap().exists);
+    assert_eq!(shortcut_target(&file), None);
+}
+
+#[test]
+fn text_documents_can_always_be_made() {
+    let templates = new_templates();
+    assert_eq!((templates[0].ext.as_str(), templates[0].name.as_str()), (".txt", "텍스트 문서"));
+    let (_tmp, root) = lab();
+    create_from_template(".TXT", &root.join("새 텍스트 문서.txt")).unwrap();
+    assert_eq!(fs::read(root.join("새 텍스트 문서.txt")).unwrap(), b"");
+    assert!(create_from_template(".txt", &root.join("새 텍스트 문서.txt")).is_err());
+}
+
+#[test]
+fn the_shell_thread_answers() {
+    let answer = sta::shell_thread().run(|window| Ok(window.0 as usize)).unwrap();
+    assert_ne!(answer, 0);
+    let panicked = sta::shell_thread().run(|_| -> crate::error::Result<()> { panic!("일부러") });
+    assert!(panicked.is_err());
+    assert_eq!(sta::shell_thread().run(|_| Ok(1)).unwrap(), 1);
+}
+
+#[test]
+fn error_numbers_are_sorted() {
+    use windows::Win32::{Foundation::E_ACCESSDENIED, UI::Shell::COPYENGINE_E_RECYCLE_SIZE_TOO_BIG};
+    assert_eq!(trash_code(E_ACCESSDENIED.0), ErrorCode::AccessDenied);
+    assert_eq!(trash_code(COPYENGINE_E_RECYCLE_SIZE_TOO_BIG.0), ErrorCode::NoRecycleBin);
+    assert_eq!(trash_code(0x8007_0020_u32 as i32), ErrorCode::InUse);
+    assert_eq!(trash_code(0x8007_0070_u32 as i32), ErrorCode::DiskFull);
+}
+
+#[test]
+fn computers_and_their_shared_folders_can_be_typed() {
+    assert_eq!(expand(r"\\nas"), Path::new(r"\\nas"));
+    assert_eq!(expand(r" \\nas\ "), Path::new(r"\\nas"));
+    assert_eq!(expand("//nas/자료"), Path::new(r"\\nas\자료"));
+    assert_eq!(expand(r"\\"), Path::new(r"\\"));
+    for place in [r"\\nas", r"\\", r"\\wsl.localhost"] {
+        // 볼 수는 있지만 파일을 넣거나 지울 수는 없다.
+        assert_eq!(listing::to_place(place).unwrap(), Path::new(place));
+        assert!(listing::to_path(place).is_err());
+        let typed = listing::resolve(place, Some(Path::new(r"C:\Windows")));
+        assert_eq!(typed, Resolved::Folder { path: place.into() });
+    }
+    assert_eq!(listing::to_place(r"C:\Windows").unwrap(), Path::new(r"C:\Windows"));
+    assert!(listing::to_place("이름만").is_err());
+}
+
+/// 시험에 쓰고 지우는 레지스트리. 진짜 설정은 건드리지 않는다.
+struct Lab(HKEY, String);
+
+impl Lab {
+    fn new() -> Self {
+        let name = format!("Software\\MyFileExplorerTest{}", std::process::id());
+        let mut key = HKEY::default();
+        assert_eq!(unsafe { RegCreateKeyW(HKEY_CURRENT_USER, &HSTRING::from(&name), &mut key) }, ERROR_SUCCESS);
+        Self(key, name)
+    }
+
+    fn text(&self, key: &str, name: &str, text: &str) {
+        let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
+        let bytes: Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+        self.set(key, name, REG_EXPAND_SZ, &bytes);
+    }
+
+    fn number(&self, key: &str, name: &str, number: u32) {
+        self.set(key, name, REG_DWORD, &number.to_le_bytes());
+    }
+
+    fn set(&self, key: &str, name: &str, kind: REG_VALUE_TYPE, data: &[u8]) {
+        let (key, name) = (HSTRING::from(key), HSTRING::from(name));
+        let result = unsafe {
+            RegSetKeyValueW(self.0, &key, &name, kind.0, Some(data.as_ptr().cast()), data.len() as u32)
+        };
+        assert_eq!(result, ERROR_SUCCESS);
+    }
+}
+
+impl Drop for Lab {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = RegCloseKey(self.0);
+            let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(&self.1));
+        }
+    }
+}
+
+#[test]
+fn phones_and_clouds_in_the_explorer_list_are_found() {
+    let (_tmp, root) = lab();
+    let (phone, cloud) = (root.join("CrossDevice").join("민지의 S24"), root.join("OneDrive"));
+    fs::create_dir_all(&phone).unwrap();
+    fs::create_dir_all(&cloud).unwrap();
+    let registry = Lab::new();
+    let add = |id: &str, name: &str, order: u32, pinned: u32, folder: &str| {
+        let class = format!(r"Software\Classes\CLSID\{id}");
+        registry.text(&format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace\{id}"), "", name);
+        registry.text(&class, "", name);
+        registry.number(&class, "System.IsPinnedToNameSpaceTree", pinned);
+        registry.number(&class, "SortOrderIndex", order);
+        registry.text(&format!(r"{class}\Instance\InitPropertyBag"), "TargetFolderPath", folder);
+    };
+    add("{11111111-1111-1111-1111-111111111111}", "OneDrive - 개인", 66, 1, &paths::display(&cloud));
+    add("{22222222-2222-2222-2222-222222222222}", "민지의 S24", 50, 1, &paths::display(&phone));
+    // 탐색기에서 숨긴 것, 폴더가 사라진 것, 같은 폴더를 거듭 가리키는 것은 나오지 않는다.
+    add("{33333333-3333-3333-3333-333333333333}", "숨긴 것", 1, 0, r"%SystemRoot%");
+    add("{44444444-4444-4444-4444-444444444444}", "사라진 것", 1, 1, &paths::display(&root.join("없는 폴더")));
+    add("{55555555-5555-5555-5555-555555555555}", "또 OneDrive", 67, 1, &paths::display(&cloud));
+    registry.text(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace\{66666666-6666-6666-6666-666666666666}", "", "휴지통");
+    let place = |kind, name: &str, path: &Path| Location { kind, name: name.into(), path: paths::display(path) };
+    assert_eq!(
+        locations::synced_folders(registry.0),
+        [place(LocationKind::Phone, "민지의 S24", &phone), place(LocationKind::Cloud, "OneDrive - 개인", &cloud)]
+    );
+}
+
+#[test]
+fn a_cloud_folder_can_be_named_by_its_number() {
+    let registry = Lab::new();
+    let id = "{77777777-7777-7777-7777-777777777777}";
+    let class = format!(r"Software\Classes\CLSID\{id}");
+    registry.text(&format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace\{id}"), "", "x");
+    registry.number(&class, "System.IsPinnedToNameSpaceTree", 1);
+    // 문서 폴더의 번호
+    registry.text(&format!(r"{class}\Instance\InitPropertyBag"), "TargetKnownFolder", "{FDD39AD0-238F-46AF-ADB4-6C85480369C7}");
+    let documents = known_folder(&FOLDERID_Documents).unwrap();
+    let found = locations::synced_folders(registry.0);
+    assert_eq!(found.len(), 1);
+    assert_eq!(Path::new(&found[0].path), documents);
+    assert_eq!(found[0].name, paths::file_name(&documents));
+}
+
+#[test]
+fn installed_linux_is_found_by_name() {
+    let registry = Lab::new();
+    assert!(locations::distros(registry.0).is_empty());
+    let lxss = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
+    registry.text(lxss, "DefaultDistribution", "{a}");
+    registry.text(&format!(r"{lxss}\{{a}}"), "DistributionName", "Ubuntu");
+    registry.number(&format!(r"{lxss}\{{a}}"), "State", 1);
+    registry.text(&format!(r"{lxss}\{{b}}"), "DistributionName", "Debian");
+    // 설치하는 중
+    registry.text(&format!(r"{lxss}\{{c}}"), "DistributionName", "Arch");
+    registry.number(&format!(r"{lxss}\{{c}}"), "State", 3);
+    assert_eq!(locations::distros(registry.0), ["Debian", "Ubuntu"]);
+}
+
+#[test]
+fn the_network_is_always_there_and_can_be_read() {
+    let network = locations().into_iter().find(|location| location.kind == LocationKind::Network).unwrap();
+    // 컴퓨터가 하나도 없어도 오류는 아니다. 찾은 것은 모두 컴퓨터다.
+    let found = listing::list(Path::new(&network.path), &|| false, &mut |_| {}).unwrap();
+    assert!(found.iter().all(|entry| entry.is_dir && paths::server(Path::new(&entry.path)) == Some(entry.name.as_str())));
+    // 없는 컴퓨터는 어디를 열다가 생긴 일인지 알려 준다.
+    let missing = listing::list(Path::new(r"\\no-such-computer-8c1f"), &|| false, &mut |_| {}).unwrap_err();
+    assert_eq!(missing.path.as_deref(), Some(r"\\no-such-computer-8c1f"));
+}

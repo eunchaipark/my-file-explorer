@@ -1,0 +1,1139 @@
+//! 파일 작업을 줄 세우고, 진행 상황을 알리고, 멈추거나 이어 간다.
+//!
+//! 작업 하나가 스레드 하나다. 창을 닫아도 계속되고, 어느 창에서나 같은 상태를 본다.
+
+use super::{
+    history::{Action, History, Step},
+    plan::{Item, Mode, Node, NodeKind, Pair, Plan, Planner, Target},
+    transfer, who_uses,
+};
+use crate::{
+    error::{AppError, At, ErrorCode, Result},
+    model::{CoreEvent, Decision, Failure, HistoryState, Job as JobView, JobKind, JobPhase},
+    paths,
+    platform::{self, Elevated},
+    store::{now_ms, Store},
+    watch::DirWatcher,
+};
+use parking_lot::{Condvar, Mutex};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+/// 작은 파일이 많을 때도 진행률이 고르게 가도록 파일마다 더하는 몫
+const PER_FILE: u64 = 64 * 1024;
+const TICK: Duration = Duration::from_millis(100);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Volume {
+    pub root: PathBuf,
+    /// 같은 자리에 다른 디스크를 꽂은 것과 구분한다
+    pub id: String,
+}
+
+pub trait Volumes: Send + Sync {
+    fn of(&self, path: &Path) -> Volume;
+    fn alive(&self, volume: &Volume) -> bool;
+}
+
+pub struct SystemVolumes;
+
+impl Volumes for SystemVolumes {
+    fn of(&self, path: &Path) -> Volume {
+        platform::volume_of(path)
+    }
+
+    fn alive(&self, volume: &Volume) -> bool {
+        platform::volume_alive(volume)
+    }
+}
+
+#[derive(Clone)]
+enum Spec {
+    Transfer(Mode, Vec<Pair>),
+    Trash(Vec<PathBuf>),
+    Delete(Vec<PathBuf>),
+    Restore(Vec<String>),
+    Apply(Step),
+}
+
+#[derive(Default)]
+struct Control {
+    paused: bool,
+    cancelled: bool,
+    decisions: Option<Vec<Decision>>,
+}
+
+struct Meter {
+    total: u64,
+    done: u64,
+    speed: f64,
+    sample: (Instant, u64),
+}
+
+struct Job {
+    kind: JobKind,
+    spec: Spec,
+    volumes: Vec<Volume>,
+    /// 결과를 보여 줄 창
+    window: Mutex<String>,
+    view: Mutex<JobView>,
+    meter: Mutex<Meter>,
+    control: Mutex<Control>,
+    changed: Condvar,
+    /// 디스크를 쓰려고 줄을 선 순서. 0이면 아직 서지 않았다
+    ticket: AtomicU64,
+    /// 다시 시도할 것. 옮기기에서는 실패 목록과 차례가 같다
+    retry: Mutex<Vec<Pair>>,
+    /// 옮기는 동안 디스크가 빠진 적이 있는지
+    interrupted: AtomicBool,
+}
+
+/// 하던 일을 그만두는 두 가지 이유
+enum Flow {
+    Cancelled,
+    Failed(AppError),
+}
+
+pub struct Engine {
+    jobs: Mutex<BTreeMap<u64, Arc<Job>>>,
+    next: AtomicU64,
+    tickets: AtomicU64,
+    turn: (Mutex<()>, Condvar),
+    history: Mutex<History>,
+    store: Arc<Store>,
+    volumes: Arc<dyn Volumes>,
+    watcher: Arc<DirWatcher>,
+    emit: Arc<dyn Fn(CoreEvent) + Send + Sync>,
+    publishing: Mutex<Instant>,
+}
+
+impl Engine {
+    pub fn new(
+        store: Arc<Store>,
+        volumes: Arc<dyn Volumes>,
+        watcher: Arc<DirWatcher>,
+        emit: Arc<dyn Fn(CoreEvent) + Send + Sync>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            jobs: Mutex::default(),
+            next: AtomicU64::new(1),
+            tickets: AtomicU64::new(1),
+            turn: Default::default(),
+            history: Mutex::default(),
+            store,
+            volumes,
+            watcher,
+            emit,
+            publishing: Mutex::new(Instant::now()),
+        })
+    }
+
+    // ── 시작 ──────────────────────────────────────────────────
+
+    pub fn transfer(self: &Arc<Self>, window: &str, mode: Mode, from: Vec<PathBuf>, dir: PathBuf) -> u64 {
+        let _ = self.store.add_move_target(&dir, now_ms());
+        let pairs = from
+            .into_iter()
+            .map(|from| Pair { from, to: Target::Into(dir.clone()), finish: false })
+            .collect();
+        self.start(window, Spec::Transfer(mode, pairs))
+    }
+
+    pub fn trash(self: &Arc<Self>, window: &str, paths: Vec<PathBuf>) -> u64 {
+        self.start(window, Spec::Trash(paths))
+    }
+
+    pub fn delete(self: &Arc<Self>, window: &str, paths: Vec<PathBuf>) -> u64 {
+        self.start(window, Spec::Delete(paths))
+    }
+
+    pub fn restore(self: &Arc<Self>, window: &str, ids: Vec<String>) -> u64 {
+        self.start(window, Spec::Restore(ids))
+    }
+
+    pub fn undo(self: &Arc<Self>, window: &str) -> Option<u64> {
+        let step = self.history.lock().take_undo()?;
+        self.publish_history();
+        Some(self.start_as(window, JobKind::Undo, Spec::Apply(step)))
+    }
+
+    pub fn redo(self: &Arc<Self>, window: &str) -> Option<u64> {
+        let step = self.history.lock().take_redo()?;
+        self.publish_history();
+        Some(self.start_as(window, JobKind::Redo, Spec::Apply(step)))
+    }
+
+    /// 실패한 파일만 모아 다시 한다.
+    pub fn retry(self: &Arc<Self>, id: u64) -> Option<u64> {
+        let job = self.jobs.lock().remove(&id)?;
+        let window = job.window.lock().clone();
+        let failed: Vec<PathBuf> = job.view.lock().failures.iter().map(|f| PathBuf::from(&f.path)).collect();
+        let spec = match &job.spec {
+            Spec::Transfer(mode, _) => Spec::Transfer(*mode, std::mem::take(&mut job.retry.lock())),
+            Spec::Trash(_) => Spec::Trash(failed),
+            Spec::Delete(_) => Spec::Delete(failed),
+            Spec::Restore(_) | Spec::Apply(_) => return None,
+        };
+        Some(self.start(&window, spec))
+    }
+
+    /// 권한이 없어 실패한 것만 모아 Windows의 관리자 확인 창을 거쳐 이어서 한다.
+    /// 창에 답할 때까지 돌아오지 않는다.
+    pub fn elevate(self: &Arc<Self>, id: u64, owner: isize) -> Result<()> {
+        let Some(job) = self.jobs.lock().get(&id).cloned() else { return Ok(()) };
+        let failures = job.view.lock().failures.clone();
+        let picked: Vec<usize> =
+            (0..failures.len()).filter(|i| failures[*i].error.code == ErrorCode::AccessDenied).collect();
+        if picked.is_empty() {
+            return Ok(());
+        }
+        let paths: Vec<PathBuf> = picked.iter().map(|i| PathBuf::from(&failures[*i].path)).collect();
+        let mut actions = Vec::new();
+        let mut follow_up = Vec::new();
+        match &job.spec {
+            Spec::Trash(_) => {
+                let at_secs = now_ms() / 1000;
+                platform::elevated(&Elevated::Trash(paths.clone()), owner)?;
+                actions.extend(paths.into_iter().map(|path| Action::Trashed { path, at_secs, id: None }));
+            }
+            Spec::Delete(_) => platform::elevated(&Elevated::Delete(paths), owner)?,
+            Spec::Transfer(mode, _) => {
+                let pairs: Vec<Pair> = {
+                    let retry = job.retry.lock();
+                    picked.iter().filter_map(|i| retry.get(*i).cloned()).collect()
+                };
+                follow_up = self.elevate_transfer(*mode, &pairs, owner, &mut actions)?;
+            }
+            Spec::Restore(_) | Spec::Apply(_) => return Err(AppError::unsupported("다시 시도할 수 없는 일입니다")),
+        }
+        remove_at(&mut job.retry.lock(), &picked);
+        remove_at(&mut job.view.lock().failures, &picked);
+        if job.view.lock().failures.is_empty() {
+            self.jobs.lock().remove(&id);
+        }
+        self.record(label(job.kind), actions);
+        self.publish();
+        if !follow_up.is_empty() {
+            let window = job.window.lock().clone();
+            self.start_as(&window, job.kind, Spec::Transfer(Mode::Move, follow_up));
+        }
+        Ok(())
+    }
+
+    /// 다른 디스크로 옮길 때는 관리자 권한으로 복사만 하고, 확인과 원본 삭제는 늘 하던 대로 한다.
+    /// 그렇게 이어서 할 일을 돌려준다.
+    fn elevate_transfer(
+        &self,
+        mode: Mode,
+        pairs: &[Pair],
+        owner: isize,
+        actions: &mut Vec<Action>,
+    ) -> Result<Vec<Pair>> {
+        let route = |pair: &Pair| (pair.from.clone(), pair.target());
+        let moved = |(from, to): (PathBuf, PathBuf)| Action::Moved { from, to };
+        let (copied, new): (Vec<&Pair>, Vec<&Pair>) = pairs.iter().partition(|p| p.finish);
+        if !copied.is_empty() {
+            for pair in &copied {
+                transfer::verify(&pair.from, &pair.target(), &mut |_| true)?;
+            }
+            platform::elevated(&Elevated::Delete(copied.iter().map(|p| p.from.clone()).collect()), owner)?;
+            actions.extend(copied.into_iter().map(route).map(moved));
+        }
+        if mode == Mode::Copy {
+            let routes: Vec<_> = new.into_iter().map(route).collect();
+            if !routes.is_empty() {
+                platform::elevated(&Elevated::Copy(routes.clone()), owner)?;
+                actions.extend(routes.into_iter().map(|(_, to)| Action::Created(to)));
+            }
+            return Ok(Vec::new());
+        }
+        let (same, across): (Vec<_>, Vec<_>) = new
+            .into_iter()
+            .map(route)
+            .partition(|(from, to)| self.volumes.of(from) == self.volumes.of(to.parent().unwrap_or(to)));
+        if !same.is_empty() {
+            platform::elevated(&Elevated::Move(same.clone()), owner)?;
+            actions.extend(same.into_iter().map(moved));
+        }
+        if !across.is_empty() {
+            platform::elevated(&Elevated::Copy(across.clone()), owner)?;
+        }
+        Ok(across.into_iter().map(|(from, to)| Pair { from, to: Target::Exactly(to), finish: true }).collect())
+    }
+
+    fn start(self: &Arc<Self>, window: &str, spec: Spec) -> u64 {
+        let kind = match &spec {
+            Spec::Transfer(Mode::Copy, _) => JobKind::Copy,
+            Spec::Transfer(Mode::Move, _) => JobKind::Move,
+            Spec::Trash(_) => JobKind::Trash,
+            Spec::Delete(_) => JobKind::Delete,
+            Spec::Restore(_) => JobKind::Restore,
+            Spec::Apply(_) => JobKind::Undo,
+        };
+        self.start_as(window, kind, spec)
+    }
+
+    fn start_as(self: &Arc<Self>, window: &str, kind: JobKind, spec: Spec) -> u64 {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let mut volumes: Vec<Volume> = Vec::new();
+        let mut dest = None;
+        let (count, first) = match &spec {
+            Spec::Transfer(_, pairs) => {
+                for pair in pairs {
+                    let dir = match &pair.to {
+                        Target::Into(dir) => dir.as_path(),
+                        Target::Exactly(to) => to.parent().unwrap_or(to),
+                    };
+                    dest = Some(paths::display(dir));
+                    for volume in [self.volumes.of(&pair.from), self.volumes.of(dir)] {
+                        if !volumes.contains(&volume) {
+                            volumes.push(volume);
+                        }
+                    }
+                }
+                (pairs.len(), pairs.first().map(|p| paths::file_name(&p.from)))
+            }
+            Spec::Trash(list) | Spec::Delete(list) => (list.len(), list.first().map(|p| paths::file_name(p))),
+            Spec::Restore(ids) => (ids.len(), None),
+            Spec::Apply(step) => (step.actions.len(), Some(step.label.clone())),
+        };
+        let view = JobView {
+            id,
+            kind,
+            phase: JobPhase::Preparing,
+            window: window.to_string(),
+            count: count as u32,
+            first_name: first.unwrap_or_default(),
+            dest,
+            files_done: 0,
+            files_total: 0,
+            progress: 0.0,
+            eta_secs: None,
+            verifying: false,
+            conflicts: Vec::new(),
+            failures: Vec::new(),
+            results: Vec::new(),
+        };
+        let job = Arc::new(Job {
+            kind,
+            spec,
+            volumes,
+            window: Mutex::new(window.to_string()),
+            view: Mutex::new(view),
+            meter: Mutex::new(Meter { total: 0, done: 0, speed: 0.0, sample: (Instant::now(), 0) }),
+            control: Mutex::default(),
+            changed: Condvar::new(),
+            ticket: AtomicU64::new(0),
+            retry: Mutex::default(),
+            interrupted: AtomicBool::new(false),
+        });
+        {
+            let mut jobs = self.jobs.lock();
+            // 문제없이 끝난 예전 작업은 치운다.
+            jobs.retain(|_, job| {
+                let view = job.view.lock();
+                !matches!(view.phase, JobPhase::Done | JobPhase::Cancelled) || !view.failures.is_empty()
+            });
+            jobs.insert(id, job.clone());
+        }
+        let engine = self.clone();
+        thread::Builder::new()
+            .name(format!("job-{id}"))
+            .spawn(move || engine.run(&job))
+            .expect("파일 작업 스레드를 만들지 못했습니다");
+        id
+    }
+
+    // ── 조작 ──────────────────────────────────────────────────
+
+    pub fn jobs(&self) -> Vec<JobView> {
+        self.jobs.lock().values().map(|job| job.view.lock().clone()).collect()
+    }
+
+    pub fn busy(&self) -> bool {
+        self.jobs().iter().any(|job| !matches!(job.phase, JobPhase::Done | JobPhase::Cancelled))
+    }
+
+    pub fn pause(&self, id: u64, paused: bool) {
+        self.control(id, |control| control.paused = paused);
+    }
+
+    pub fn cancel(&self, id: u64) {
+        self.control(id, |control| control.cancelled = true);
+    }
+
+    pub fn cancel_all(&self) {
+        let ids: Vec<u64> = self.jobs.lock().keys().copied().collect();
+        ids.into_iter().for_each(|id| self.cancel(id));
+    }
+
+    pub fn decide(&self, id: u64, decisions: Vec<Decision>) {
+        self.control(id, |control| control.decisions = Some(decisions));
+    }
+
+    /// 끝난 작업을 목록에서 치운다.
+    pub fn dismiss(&self, id: u64) {
+        let finished = |job: &Arc<Job>| matches!(job.view.lock().phase, JobPhase::Done | JobPhase::Cancelled);
+        let removed = {
+            let mut jobs = self.jobs.lock();
+            jobs.get(&id).is_some_and(finished) && jobs.remove(&id).is_some()
+        };
+        if removed {
+            self.publish();
+        }
+    }
+
+    /// 창이 닫히면 그 창이 보여 주던 작업을 다른 창에 넘긴다.
+    pub fn hand_over(&self, from: &str, to: &str) {
+        for job in self.jobs.lock().values() {
+            let mut window = job.window.lock();
+            if *window == from {
+                *window = to.to_string();
+                job.view.lock().window = to.to_string();
+            }
+        }
+        self.publish();
+    }
+
+    pub fn history(&self) -> HistoryState {
+        self.history.lock().state()
+    }
+
+    /// 바로 끝난 일을 실행 취소 목록에 적는다.
+    pub fn record(&self, label: &str, actions: Vec<Action>) {
+        self.after(&actions);
+        self.history.lock().record(Step { label: label.to_string(), actions });
+        self.publish_history();
+    }
+
+    pub fn watcher(&self) -> &DirWatcher {
+        &self.watcher
+    }
+
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    #[cfg(test)]
+    pub fn wait(&self, id: u64) -> JobView {
+        let started = Instant::now();
+        loop {
+            let view = self.jobs().into_iter().find(|job| job.id == id).expect("없는 작업");
+            if matches!(view.phase, JobPhase::Done | JobPhase::Cancelled) {
+                return view;
+            }
+            assert!(started.elapsed() < Duration::from_secs(20), "끝나지 않는 작업: {view:?}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn control(&self, id: u64, change: impl FnOnce(&mut Control)) {
+        let Some(job) = self.jobs.lock().get(&id).cloned() else { return };
+        change(&mut job.control.lock());
+        job.changed.notify_all();
+        self.turn.1.notify_all();
+    }
+
+    // ── 알림 ──────────────────────────────────────────────────
+
+    fn publish(&self) {
+        // 여러 스레드가 함께 알려도 마지막에 보낸 것이 가장 새로운 상태가 되게 한다.
+        let mut last = self.publishing.lock();
+        *last = Instant::now();
+        (self.emit)(CoreEvent::Jobs(self.jobs()));
+    }
+
+    fn publish_soon(&self) {
+        if self.publishing.try_lock().is_some_and(|last| last.elapsed() >= TICK) {
+            self.publish();
+        }
+    }
+
+    fn publish_history(&self) {
+        (self.emit)(CoreEvent::History(self.history()));
+    }
+
+    fn phase(&self, job: &Job, phase: JobPhase) {
+        let changed = std::mem::replace(&mut job.view.lock().phase, phase) != phase;
+        if changed {
+            self.turn.1.notify_all();
+            self.publish();
+        }
+    }
+
+    fn progress(&self, job: &Job, done: u64) {
+        {
+            let mut meter = job.meter.lock();
+            meter.done = done.min(meter.total);
+            let (at, before) = meter.sample;
+            let elapsed = at.elapsed();
+            if elapsed >= Duration::from_millis(500) {
+                let now = meter.done.saturating_sub(before) as f64 / elapsed.as_secs_f64();
+                meter.speed = if meter.speed == 0.0 { now } else { meter.speed * 0.7 + now * 0.3 };
+                meter.sample = (Instant::now(), meter.done);
+            }
+            let mut view = job.view.lock();
+            view.progress = if meter.total == 0 { 0.0 } else { meter.done as f64 / meter.total as f64 };
+            view.eta_secs = (meter.speed > 0.0).then(|| ((meter.total - meter.done) as f64 / meter.speed).ceil() as u64);
+        }
+        self.publish_soon();
+    }
+
+    // ── 실행 ──────────────────────────────────────────────────
+
+    fn run(self: Arc<Self>, job: &Arc<Job>) {
+        self.publish();
+        let mut actions = Vec::new();
+        let result = match &job.spec {
+            Spec::Transfer(mode, pairs) => self.run_transfer(job, *mode, pairs, &mut actions),
+            Spec::Trash(paths) => self.run_each(job, paths, |path| {
+                let _released = self.watcher.release(path);
+                transfer::trash(path)
+            }, &mut actions),
+            Spec::Delete(paths) => self.run_delete(job, paths),
+            Spec::Restore(ids) => self.run_restore(job, ids, &mut actions),
+            Spec::Apply(step) => self.run_apply(job, step, &mut actions),
+        };
+        const MAX_RESULTS: usize = 200;
+        let results = actions.iter().filter_map(|action| match action {
+            Action::Created(path) | Action::Moved { to: path, .. } => Some(paths::display(path)),
+            _ => None,
+        });
+        job.view.lock().results = results.take(MAX_RESULTS).collect();
+        self.after(&actions);
+        self.touch(job);
+        {
+            let mut history = self.history.lock();
+            match (&job.spec, job.kind) {
+                (Spec::Apply(step), JobKind::Undo) => history.push_redo(Step { label: step.label.clone(), actions }),
+                (Spec::Apply(step), _) => history.push_undo(Step { label: step.label.clone(), actions }),
+                _ if actions.is_empty() => {}
+                _ => history.record(Step { label: label(job.kind).to_string(), actions }),
+            }
+        }
+        self.publish_history();
+        if result.is_ok() {
+            let mut view = job.view.lock();
+            view.progress = 1.0;
+            view.eta_secs = None;
+        }
+        self.phase(job, if result.is_ok() { JobPhase::Done } else { JobPhase::Cancelled });
+    }
+
+    /// 옮긴 폴더를 가리키던 즐겨찾기와 열린 탭이 새 자리를 따라가게 한다.
+    fn after(&self, actions: &[Action]) {
+        let mut favorites = false;
+        let mut moved = Vec::new();
+        for action in actions {
+            match action {
+                Action::Moved { from, to } => {
+                    favorites |= self.store.relocate(from, to).unwrap_or(false);
+                    moved.push((paths::display(from), paths::display(to)));
+                }
+                Action::FavoriteAdded(_) | Action::FavoriteRemoved(_) => favorites = true,
+                _ => {}
+            }
+        }
+        if !moved.is_empty() {
+            (self.emit)(CoreEvent::Moved(moved));
+        }
+        if favorites {
+            if let Ok(list) = self.store.favorites() {
+                (self.emit)(CoreEvent::Favorites(list));
+            }
+        }
+        let mut dirs = BTreeSet::new();
+        for action in actions {
+            let touched = match action {
+                Action::Moved { from, to } => vec![from, to],
+                Action::Created(path) | Action::Trashed { path, .. } => vec![path],
+                _ => vec![],
+            };
+            dirs.extend(touched.into_iter().filter_map(|p| p.parent()).map(paths::display));
+        }
+        if !dirs.is_empty() {
+            (self.emit)(CoreEvent::Dirs(dirs.into_iter().collect()));
+        }
+    }
+
+    /// 감시가 닿지 않는 네트워크 폴더도 새로 읽도록 관련된 폴더를 알린다.
+    fn touch(&self, job: &Job) {
+        let dirs: BTreeSet<String> = match &job.spec {
+            Spec::Transfer(_, pairs) => pairs
+                .iter()
+                .flat_map(|pair| {
+                    let to = match &pair.to {
+                        Target::Into(dir) => Some(dir.as_path()),
+                        Target::Exactly(to) => to.parent(),
+                    };
+                    [pair.from.parent(), to]
+                })
+                .flatten()
+                .map(paths::display)
+                .collect(),
+            Spec::Trash(list) | Spec::Delete(list) => list.iter().filter_map(|p| p.parent()).map(paths::display).collect(),
+            _ => BTreeSet::new(),
+        };
+        if !dirs.is_empty() {
+            (self.emit)(CoreEvent::Dirs(dirs.into_iter().collect()));
+        }
+        if matches!(job.kind, JobKind::Trash | JobKind::Restore | JobKind::Undo | JobKind::Redo) {
+            (self.emit)(CoreEvent::Trash);
+        }
+    }
+
+    fn fail(&self, job: &Job, path: &Path, error: AppError) {
+        let error = who_uses(path, error);
+        job.view.lock().failures.push(Failure {
+            path: paths::display(path),
+            name: paths::file_name(path),
+            error,
+        });
+        self.publish_soon();
+    }
+
+    /// 일시 정지면 기다린다. 취소했으면 멈춘다.
+    fn checkpoint(&self, job: &Job) -> Result<(), Flow> {
+        let mut control = job.control.lock();
+        if control.paused && !control.cancelled {
+            let before = job.view.lock().phase;
+            parking_lot::MutexGuard::unlocked(&mut control, || self.phase(job, JobPhase::Paused));
+            while control.paused && !control.cancelled {
+                job.changed.wait(&mut control);
+            }
+            // 쉰 시간은 속도 계산에서 뺀다.
+            {
+                let mut meter = job.meter.lock();
+                meter.sample = (Instant::now(), meter.done);
+            }
+            parking_lot::MutexGuard::unlocked(&mut control, || self.phase(job, before));
+        }
+        if control.cancelled { Err(Flow::Cancelled) } else { Ok(()) }
+    }
+
+    fn cancelled(&self, job: &Job) -> bool {
+        job.control.lock().cancelled
+    }
+
+    /// 끊김과 공간 부족은 기다렸다가 같은 일을 다시 한다. 나머지 오류는 돌려준다.
+    fn persist<T>(&self, job: &Job, mut op: impl FnMut() -> Result<T>) -> Result<T, Flow> {
+        loop {
+            self.checkpoint(job)?;
+            let error = match op() {
+                Ok(value) => return Ok(value),
+                Err(e) => e,
+            };
+            if error.code == ErrorCode::Cancelled || self.cancelled(job) {
+                return Err(Flow::Cancelled);
+            }
+            if job.volumes.iter().any(|v| !self.volumes.alive(v)) {
+                job.interrupted.store(true, Ordering::Relaxed);
+                self.phase(job, JobPhase::Disconnected);
+                while job.volumes.iter().any(|v| !self.volumes.alive(v)) {
+                    self.nap(job)?;
+                }
+                transfer::sweep();
+                self.phase(job, JobPhase::Running);
+            } else if error.code == ErrorCode::DiskFull {
+                // 사용자가 자리를 비우고 ‘계속’을 누를 때까지 기다린다.
+                job.control.lock().paused = true;
+                self.phase(job, JobPhase::DiskFull);
+                let mut control = job.control.lock();
+                while control.paused && !control.cancelled {
+                    job.changed.wait(&mut control);
+                }
+                drop(control);
+                self.phase(job, JobPhase::Running);
+            } else {
+                return Err(Flow::Failed(error));
+            }
+        }
+    }
+
+    fn nap(&self, job: &Job) -> Result<(), Flow> {
+        let mut control = job.control.lock();
+        if !control.cancelled {
+            job.changed.wait_for(&mut control, Duration::from_millis(500));
+        }
+        if control.cancelled { Err(Flow::Cancelled) } else { Ok(()) }
+    }
+
+    /// 같은 디스크를 쓰는 앞선 작업이 끝나기를 기다린다. 멈춰 둔 작업은 길을 막지 않는다.
+    fn wait_turn(&self, job: &Arc<Job>) -> Result<(), Flow> {
+        let ticket = self.tickets.fetch_add(1, Ordering::Relaxed);
+        job.ticket.store(ticket, Ordering::Release);
+        loop {
+            self.checkpoint(job)?;
+            let blocked = self.jobs.lock().values().any(|other| {
+                let theirs = other.ticket.load(Ordering::Acquire);
+                theirs != 0
+                    && theirs < ticket
+                    && matches!(other.view.lock().phase, JobPhase::Waiting | JobPhase::Running)
+                    && other.volumes.iter().any(|v| job.volumes.contains(v))
+            });
+            if !blocked {
+                self.phase(job, JobPhase::Running);
+                return Ok(());
+            }
+            self.phase(job, JobPhase::Waiting);
+            let mut lock = self.turn.0.lock();
+            self.turn.1.wait_for(&mut lock, Duration::from_millis(200));
+        }
+    }
+
+    fn run_transfer(
+        &self,
+        job: &Arc<Job>,
+        mode: Mode,
+        pairs: &[Pair],
+        actions: &mut Vec<Action>,
+    ) -> Result<(), Flow> {
+        let mut plan = Planner::new(mode, &*self.volumes, &|| self.cancelled(job)).build(pairs).map_err(|_| Flow::Cancelled)?;
+        for (pair, error) in std::mem::take(&mut plan.failures) {
+            self.fail(job, &pair.from.clone(), error);
+            job.retry.lock().push(pair);
+        }
+        if !plan.conflicts.is_empty() {
+            job.view.lock().conflicts = plan.conflicts.clone();
+            self.phase(job, JobPhase::NeedsDecision);
+            let decisions = {
+                let mut control = job.control.lock();
+                loop {
+                    if control.cancelled {
+                        return Err(Flow::Cancelled);
+                    }
+                    if let Some(decisions) = control.decisions.take() {
+                        break decisions;
+                    }
+                    job.changed.wait(&mut control);
+                }
+            };
+            job.view.lock().conflicts.clear();
+            plan.decide(&decisions);
+        }
+        self.measure(job, &plan);
+        if plan.writes_data() {
+            self.wait_turn(job)?;
+        } else {
+            self.phase(job, JobPhase::Running);
+        }
+        for item in &plan.items {
+            self.run_item(job, item, mode, actions)?;
+        }
+        Ok(())
+    }
+
+    fn measure(&self, job: &Job, plan: &Plan) {
+        let mut total = 0;
+        let mut files = 0;
+        for item in &plan.items {
+            for node in &item.nodes {
+                total += weight(node, item.across);
+                files += u64::from(node.kind != NodeKind::Dir);
+            }
+        }
+        job.view.lock().files_total = files;
+        let mut meter = job.meter.lock();
+        meter.total = total;
+        meter.sample = (Instant::now(), 0);
+    }
+
+    fn run_item(&self, job: &Job, item: &Item, mode: Mode, actions: &mut Vec<Action>) -> Result<(), Flow> {
+        let _released = (mode == Mode::Move).then(|| self.watcher.release(&item.from));
+        job.interrupted.store(false, Ordering::Relaxed);
+        let fresh = !paths::exists(&item.to);
+        let mut log: Vec<Action> = Vec::new();
+        // 다른 디스크로 옮길 때: 복사를 마쳐 이제 지워도 되는 원본
+        let mut copied: Vec<(&Node, transfer::Stamp)> = Vec::new();
+        let mut links: Vec<&Node> = Vec::new();
+        let mut new_dirs: Vec<&Node> = Vec::new();
+        // 새로 만든 폴더 가운데 맨 위의 것
+        let mut new_tops: Vec<&Node> = Vec::new();
+        // 만들지 못한 폴더. 안의 파일은 시도하지 않는다
+        let mut broken: Vec<&Path> = Vec::new();
+        let mut complete = true;
+
+        for node in &item.nodes {
+            let before = job.meter.lock().done;
+            let share = weight(node, item.across);
+            if broken.iter().any(|dir| node.from.starts_with(dir)) {
+                self.progress(job, before + share);
+                continue;
+            }
+            let inside_new = new_tops.iter().any(|dir| node.to.starts_with(&dir.to));
+            let mut tick = |done: u64| {
+                job.view.lock().verifying = item.across && done > node.size;
+                self.progress(job, before + done);
+                self.checkpoint(job).is_ok()
+            };
+            let outcome = self.persist(job, || match node.kind {
+                NodeKind::Dir => {
+                    if node.to.is_dir() {
+                        return Ok(None);
+                    }
+                    platform::create_dir_like(&node.from, &node.to).at(&node.to)?;
+                    Ok(Some(Action::Created(node.to.clone())))
+                }
+                NodeKind::Rename => {
+                    log.extend(transfer::settle(&node.from, &node.to, node.replace)?);
+                    Ok(Some(Action::Moved { from: node.from.clone(), to: node.to.clone() }))
+                }
+                NodeKind::Link => {
+                    platform::copy_link(&node.from, &node.to).at(&node.from)?;
+                    links.push(node);
+                    Ok(Some(Action::Created(node.to.clone())))
+                }
+                NodeKind::File => {
+                    let stamp = transfer::stamp(&node.from)?;
+                    log.extend(transfer::copy_file(&node.from, &node.to, node.replace, item.across, &mut tick)?);
+                    copied.push((node, stamp));
+                    Ok(Some(Action::Created(node.to.clone())))
+                }
+                NodeKind::Finish => {
+                    transfer::finish_move(&node.from, &node.to, &mut tick)?;
+                    Ok(Some(Action::Moved { from: node.from.clone(), to: node.to.clone() }))
+                }
+            });
+            match outcome {
+                Ok(done) => {
+                    if let Some(done) = done {
+                        if node.kind == NodeKind::Dir {
+                            new_dirs.push(node);
+                            if !inside_new {
+                                new_tops.push(node);
+                            }
+                        }
+                        // 새로 만든 폴더 안의 것은 그 폴더 하나로 되돌릴 수 있다.
+                        if !inside_new || matches!(done, Action::Moved { .. }) {
+                            log.push(done);
+                        }
+                    }
+                    if node.kind != NodeKind::Dir {
+                        job.view.lock().files_done += 1;
+                    }
+                }
+                Err(Flow::Failed(error)) => {
+                    complete = false;
+                    if node.kind == NodeKind::Dir {
+                        broken.push(&node.from);
+                    }
+                    self.fail(job, &node.from, error);
+                    job.retry.lock().push(Pair {
+                        from: node.from.clone(),
+                        to: Target::Exactly(node.to.clone()),
+                        finish: node.kind == NodeKind::Finish,
+                    });
+                }
+                Err(Flow::Cancelled) => {
+                    if item.across {
+                        // 원본이 모두 그대로 있으므로 만들던 복사본만 치운다.
+                        let made: Vec<&Node> = copied.iter().map(|(node, _)| *node).chain(links).collect();
+                        self.roll_back(&made, &new_dirs, &log);
+                    } else {
+                        actions.append(&mut log);
+                    }
+                    return Err(Flow::Cancelled);
+                }
+            }
+            self.progress(job, before + share);
+        }
+        job.view.lock().verifying = false;
+
+        for dir in new_dirs.iter().rev() {
+            let _ = platform::copy_times(&dir.from, &dir.to);
+        }
+        if mode == Mode::Copy {
+            actions.append(&mut log);
+            return Ok(());
+        }
+
+        // 여기까지 왔으면 복사본이 온전하다. 전원이 꺼져도 남도록 디스크에 모두 쓰게 한 뒤에 원본을 지운다.
+        if let Some((last, _)) = copied.last() {
+            match self.persist(job, || platform::flush(&last.to).at(&last.to)) {
+                Err(Flow::Cancelled) => {
+                    let made: Vec<&Node> = copied.iter().map(|(node, _)| *node).chain(links).collect();
+                    self.roll_back(&made, &new_dirs, &log);
+                    return Err(Flow::Cancelled);
+                }
+                // 쓰기를 확인하지 못했으면 다시 비교한 뒤에만 지운다.
+                Err(Flow::Failed(_)) => job.interrupted.store(true, Ordering::Relaxed),
+                Ok(()) => {}
+            }
+        }
+        // 중간에 디스크가 빠졌으면 그 전에 확인한 복사본도 믿지 않는다.
+        let doubtful = job.interrupted.load(Ordering::Relaxed);
+        let mut removed: Vec<&Node> = Vec::new();
+        for (node, stamp) in copied {
+            let result = match transfer::stamp(&node.from) {
+                Ok(now) if now != stamp => {
+                    Err(AppError::new(ErrorCode::VerifyFailed, "옮기는 동안 원본이 바뀌어 그대로 두었습니다").at(&node.from))
+                }
+                Ok(_) if doubtful => transfer::finish_move(&node.from, &node.to, &mut |_| true),
+                Ok(_) => platform::remove_file(&node.from).at(&node.from),
+                Err(e) => Err(e),
+            };
+            match result {
+                Ok(()) => removed.push(node),
+                Err(error) => {
+                    complete = false;
+                    self.fail(job, &node.from, error);
+                    job.retry.lock().push(Pair {
+                        from: node.from.clone(),
+                        to: Target::Exactly(node.to.clone()),
+                        finish: true,
+                    });
+                }
+            }
+        }
+        for node in item.nodes.iter().rev() {
+            match node.kind {
+                NodeKind::Link if item.across => {
+                    let _ = platform::remove_file(&node.from);
+                }
+                // 비어 있을 때만 지워진다.
+                NodeKind::Dir => {
+                    let _ = platform::remove_dir(&node.from);
+                }
+                _ => {}
+            }
+        }
+        if !item.across {
+            actions.append(&mut log);
+        } else if complete && fresh {
+            actions.push(Action::Moved { from: item.from.clone(), to: item.to.clone() });
+        } else {
+            // 일부만 옮겼으면 옮긴 파일마다 적는다. 원본이 남은 복사본은 적지 않는다.
+            actions.extend(log.into_iter().filter(|a| match a {
+                Action::Trashed { .. } | Action::Moved { .. } => true,
+                Action::Created(path) => new_tops.iter().any(|dir| dir.to == *path),
+                _ => false,
+            }));
+            actions.extend(removed.iter().map(|n| Action::Moved { from: n.from.clone(), to: n.to.clone() }));
+        }
+        Ok(())
+    }
+
+    fn roll_back(&self, made: &[&Node], new_dirs: &[&Node], log: &[Action]) {
+        for node in made {
+            if paths::exists(&node.from) {
+                let _ = platform::remove_file(&node.to);
+            }
+        }
+        for dir in new_dirs.iter().rev() {
+            let _ = platform::remove_dir(&dir.to);
+        }
+        for action in log.iter().filter(|a| matches!(a, Action::Trashed { .. })) {
+            let _ = transfer::restore(action);
+        }
+    }
+
+    fn run_each(
+        &self,
+        job: &Job,
+        paths: &[PathBuf],
+        mut op: impl FnMut(&Path) -> Result<Action>,
+        actions: &mut Vec<Action>,
+    ) -> Result<(), Flow> {
+        self.begin(job, paths.len() as u64);
+        for path in paths {
+            match self.persist(job, || op(path)) {
+                Ok(action) => actions.push(action),
+                Err(Flow::Failed(error)) => self.fail(job, path, error),
+                Err(Flow::Cancelled) => return Err(Flow::Cancelled),
+            }
+            self.step(job);
+        }
+        Ok(())
+    }
+
+    fn run_delete(&self, job: &Job, paths: &[PathBuf]) -> Result<(), Flow> {
+        self.begin(job, paths.iter().map(|p| transfer::count_files(p)).sum());
+        for path in paths {
+            let _released = self.watcher.release(path);
+            let result = transfer::delete(path, &mut || {
+                self.step(job);
+                self.checkpoint(job).is_ok()
+            });
+            match result {
+                Ok(()) => {}
+                Err(e) if e.code == ErrorCode::Cancelled => return Err(Flow::Cancelled),
+                Err(e) => self.fail(job, path, e),
+            }
+        }
+        Ok(())
+    }
+
+    fn run_restore(&self, job: &Job, ids: &[String], actions: &mut Vec<Action>) -> Result<(), Flow> {
+        self.begin(job, ids.len() as u64);
+        let mut items = match platform::trash_items() {
+            Ok(items) => items,
+            Err(e) => {
+                self.fail(job, Path::new(""), e);
+                return Ok(());
+            }
+        };
+        for id in ids {
+            self.checkpoint(job)?;
+            if let Some(at) = items.iter().position(|item| item.id.to_string_lossy() == *id) {
+                let item = items.swap_remove(at);
+                let path = item.original_path();
+                match transfer::restore_item(item) {
+                    Ok(path) => actions.push(Action::Created(path)),
+                    Err(e) => self.fail(job, &path, e),
+                }
+            }
+            self.step(job);
+        }
+        Ok(())
+    }
+
+    /// 적어 둔 일을 거꾸로 되돌리고, 그것을 다시 되돌릴 일을 적는다.
+    fn run_apply(&self, job: &Arc<Job>, step: &Step, actions: &mut Vec<Action>) -> Result<(), Flow> {
+        self.begin(job, step.actions.len() as u64);
+        for action in step.actions.iter().rev() {
+            self.checkpoint(job)?;
+            // 바꾸기를 되돌릴 때는 같은 자리의 새 파일과 예전 파일이 함께 휴지통을 지난다.
+            let twice = |path: &Path| {
+                step.actions.iter().any(|a| matches!(a, Action::Trashed { path: other, .. } if other == path))
+            };
+            match self.revert(job, action, &twice, actions) {
+                Ok(()) => {}
+                Err(Flow::Failed(error)) => {
+                    let path = error.path.clone().unwrap_or_default();
+                    self.fail(job, Path::new(&path), error);
+                }
+                Err(Flow::Cancelled) => return Err(Flow::Cancelled),
+            }
+            self.step(job);
+        }
+        Ok(())
+    }
+
+    fn revert(
+        &self,
+        job: &Arc<Job>,
+        action: &Action,
+        twice: &dyn Fn(&Path) -> bool,
+        actions: &mut Vec<Action>,
+    ) -> Result<(), Flow> {
+        match action {
+            Action::Moved { from, to } => {
+                // 자리에 다른 것이 생겼으면 덮어쓰지 않고 그대로 둔다. 대소문자만 다른 것은 같은 파일이다.
+                if paths::exists(from) && !paths::same(from, to) {
+                    let error = AppError::new(ErrorCode::AlreadyExists, "원래 자리에 같은 이름이 있습니다");
+                    return Err(Flow::Failed(error.at(from)));
+                }
+                if let Some(dir) = from.parent() {
+                    std::fs::create_dir_all(dir).at(dir).map_err(Flow::Failed)?;
+                }
+                if paths::same(from, to) {
+                    platform::rename(to, from).at(to).map_err(Flow::Failed)?;
+                    actions.push(Action::Moved { from: to.clone(), to: from.clone() });
+                    return Ok(());
+                }
+                let pair = Pair { from: to.clone(), to: Target::Exactly(from.clone()), finish: false };
+                let plan = Planner::new(Mode::Move, &*self.volumes, &|| self.cancelled(job))
+                    .build(&[pair])
+                    .map_err(|_| Flow::Cancelled)?;
+                if let Some((_, error)) = plan.failures.into_iter().next() {
+                    return Err(Flow::Failed(error));
+                }
+                if plan.items.iter().any(|item| item.across) {
+                    let plan = Plan { items: plan.items.clone(), ..Default::default() };
+                    self.measure(job, &plan);
+                }
+                for item in &plan.items {
+                    self.run_item(job, item, Mode::Move, actions)?;
+                }
+                Ok(())
+            }
+            Action::Created(path) => {
+                if paths::exists(path) {
+                    let _released = self.watcher.release(path);
+                    let trash = if twice(path) { transfer::trash_exactly } else { transfer::trash };
+                    actions.push(trash(path).map_err(Flow::Failed)?);
+                }
+                Ok(())
+            }
+            Action::Trashed { .. } => {
+                actions.push(Action::Created(transfer::restore(action).map_err(Flow::Failed)?));
+                Ok(())
+            }
+            Action::FavoriteRemoved(removed) => {
+                let label = removed.label.as_deref();
+                self.store
+                    .add_favorite(&removed.path, removed.is_dir, label, Some(removed.position))
+                    .map_err(Flow::Failed)?;
+                actions.push(Action::FavoriteAdded(removed.path.clone()));
+                Ok(())
+            }
+            Action::FavoriteAdded(path) => {
+                let id = self.store.favorite_id(path).map_err(Flow::Failed)?;
+                if let Some(id) = id {
+                    if let Some(removed) = self.store.remove_favorite(id).map_err(Flow::Failed)? {
+                        actions.push(Action::FavoriteRemoved(removed));
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn begin(&self, job: &Job, total: u64) {
+        job.view.lock().files_total = total;
+        {
+            let mut meter = job.meter.lock();
+            meter.total = total;
+            meter.sample = (Instant::now(), 0);
+        }
+        self.phase(job, JobPhase::Running);
+    }
+
+    fn step(&self, job: &Job) {
+        let done = {
+            let mut view = job.view.lock();
+            view.files_done += 1;
+            view.files_done
+        };
+        if job.meter.lock().total >= done {
+            self.progress(job, done);
+        }
+    }
+}
+
+/// `picked`는 작은 것부터 적힌 자리 번호다.
+fn remove_at<T>(list: &mut Vec<T>, picked: &[usize]) {
+    let mut index = 0;
+    list.retain(|_| {
+        index += 1;
+        picked.binary_search(&(index - 1)).is_err()
+    });
+}
+
+fn weight(node: &Node, across: bool) -> u64 {
+    match node.kind {
+        NodeKind::File => PER_FILE + node.size * if across { 2 } else { 1 },
+        NodeKind::Finish => PER_FILE + node.size,
+        _ => PER_FILE,
+    }
+}
+
+fn label(kind: JobKind) -> &'static str {
+    match kind {
+        JobKind::Copy => "복사",
+        JobKind::Move => "이동",
+        JobKind::Trash => "휴지통으로 이동",
+        JobKind::Delete => "삭제",
+        JobKind::Restore => "복원",
+        JobKind::Undo => "실행 취소",
+        JobKind::Redo => "다시 실행",
+    }
+}
