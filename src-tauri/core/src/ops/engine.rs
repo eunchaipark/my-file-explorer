@@ -124,6 +124,8 @@ struct Job {
     retry: Mutex<Vec<Pair>>,
     /// 옮기는 동안 디스크가 빠진 적이 있는지
     interrupted: AtomicBool,
+    /// 디스크가 빠지면 끝에 한 번 더 읽어 보아야 할 바이트 수
+    recheck: AtomicU64,
 }
 
 /// 하던 일을 그만두는 두 가지 이유
@@ -361,6 +363,7 @@ impl Engine {
             ticket: AtomicU64::new(0),
             retry: Mutex::default(),
             interrupted: AtomicBool::new(false),
+            recheck: AtomicU64::new(0),
         });
         {
             let mut jobs = self.jobs.lock();
@@ -693,7 +696,7 @@ impl Engine {
                 return Err(Flow::Cancelled);
             }
             if job.volumes.iter().any(|v| !self.volumes.alive(v)) {
-                job.interrupted.store(true, Ordering::Relaxed);
+                self.doubt(job);
                 self.phase(job, JobPhase::Disconnected);
                 while job.volumes.iter().any(|v| !self.volumes.alive(v)) {
                     self.nap(job)?;
@@ -714,6 +717,12 @@ impl Engine {
                 return Err(Flow::Failed(error));
             }
         }
+    }
+
+    /// 디스크가 빠졌으면 그 전에 확인한 복사본도 믿지 않는다. 끝에 다시 읽어 볼 만큼 남은 일도 늘린다.
+    fn doubt(&self, job: &Job) {
+        job.interrupted.store(true, Ordering::Relaxed);
+        job.meter.lock().total += job.recheck.swap(0, Ordering::Relaxed);
     }
 
     fn nap(&self, job: &Job) -> Result<(), Flow> {
@@ -806,6 +815,8 @@ impl Engine {
     fn run_item(&self, job: &Job, item: &Item, mode: Mode, actions: &mut Vec<Action>) -> Result<(), Flow> {
         let _released = (mode == Mode::Move).then(|| self.watcher.release(&item.from));
         job.interrupted.store(false, Ordering::Relaxed);
+        let files = item.nodes.iter().filter(|node| mode == Mode::Move && node.kind == NodeKind::File);
+        job.recheck.store(files.map(|node| node.size).sum(), Ordering::Relaxed);
         let fresh = !paths::exists(&item.to);
         let mut log: Vec<Action> = Vec::new();
         // 다른 디스크로 옮길 때: 복사를 마쳐 이제 지워도 되는 원본
@@ -902,41 +913,33 @@ impl Engine {
             }
             self.progress(job, before + share);
         }
-        job.view.lock().verifying = false;
 
         for dir in new_dirs.iter().rev() {
             let _ = platform::copy_times(&dir.from, &dir.to);
         }
+        job.view.lock().verifying = false;
         if mode == Mode::Copy {
             actions.append(&mut log);
             return Ok(());
         }
 
-        // 여기까지 왔으면 복사본이 온전하다. 전원이 꺼져도 남도록 디스크에 모두 쓰게 한 뒤에 원본을 지운다.
-        if let Some((last, _)) = copied.last() {
-            match self.persist(job, || platform::flush(&last.to).at(&last.to)) {
-                Err(Flow::Cancelled) => {
-                    let made: Vec<&Node> = copied.iter().map(|(node, _)| *node).chain(links).collect();
-                    self.roll_back(&made, &new_dirs, &log);
-                    return Err(Flow::Cancelled);
-                }
-                // 쓰기를 확인하지 못했으면 다시 비교한 뒤에만 지운다.
-                Err(Flow::Failed(_)) => job.interrupted.store(true, Ordering::Relaxed),
-                Ok(()) => {}
+        let doubts = match self.make_sure(job, &copied) {
+            Ok(doubts) => doubts,
+            Err(flow) => {
+                let made: Vec<&Node> = copied.iter().map(|(node, _)| *node).chain(links).collect();
+                self.roll_back(&made, &new_dirs, &log);
+                return Err(flow);
             }
-        }
-        // 중간에 디스크가 빠졌으면 그 전에 확인한 복사본도 믿지 않는다.
-        let doubtful = job.interrupted.load(Ordering::Relaxed);
+        };
         let mut removed: Vec<&Node> = Vec::new();
-        for (node, stamp) in copied {
-            let result = match transfer::stamp(&node.from) {
-                Ok(now) if now != stamp => {
+        for ((node, stamp), doubt) in copied.into_iter().zip(doubts) {
+            let result = match (doubt, transfer::stamp(&node.from)) {
+                (Some(error), _) | (None, Err(error)) => Err(error),
+                (None, Ok(now)) if now != stamp => {
                     Err(AppError::new(ErrorCode::VerifyFailed, "옮기는 동안 원본이 바뀌어 그대로 두었습니다")
                         .at(&node.from))
                 }
-                Ok(_) if doubtful => transfer::finish_move(&node.from, &node.to, &mut |_| true),
-                Ok(_) => platform::remove_file(&node.from).at(&node.from),
-                Err(e) => Err(e),
+                (None, Ok(_)) => platform::remove_file(&node.from).at(&node.from),
             };
             match result {
                 Ok(()) => removed.push(node),
@@ -977,6 +980,36 @@ impl Engine {
             actions.extend(removed.iter().map(|n| Action::Moved { from: n.from.clone(), to: n.to.clone() }));
         }
         Ok(())
+    }
+
+    /// 원본을 지워도 되는지 본다. 지우면 안 되는 것은 그 자리에 이유를 돌려준다.
+    /// 여기까지는 원본이 모두 그대로라서 그만두면 처음으로 돌아갈 수 있다.
+    fn make_sure(&self, job: &Job, copied: &[(&Node, transfer::Stamp)]) -> Result<Vec<Option<AppError>>, Flow> {
+        let Some((last, _)) = copied.last() else { return Ok(Vec::new()) };
+        // 전원이 꺼져도 남도록 디스크에 모두 쓰게 한다. 다 썼는지 알 수 없으면 다시 읽어 본다.
+        match self.persist(job, || platform::flush(&last.to).at(&last.to)) {
+            Err(Flow::Failed(_)) => self.doubt(job),
+            flushed => flushed?,
+        }
+        if !job.interrupted.load(Ordering::Relaxed) {
+            return Ok(copied.iter().map(|_| None).collect());
+        }
+        job.view.lock().verifying = true;
+        let doubts = copied.iter().map(|(node, _)| {
+            let before = job.meter.lock().done;
+            let mut tick = |done: u64| {
+                self.progress(job, before + done);
+                self.checkpoint(job).is_ok()
+            };
+            match self.persist(job, || transfer::verify(&node.from, &node.to, &mut tick)) {
+                Ok(()) => Ok(None),
+                Err(Flow::Failed(error)) => Ok(Some(error)),
+                Err(flow) => Err(flow),
+            }
+        });
+        let doubts = doubts.collect();
+        job.view.lock().verifying = false;
+        doubts
     }
 
     fn roll_back(&self, made: &[&Node], new_dirs: &[&Node], log: &[Action]) {

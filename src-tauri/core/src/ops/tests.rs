@@ -453,6 +453,21 @@ fn big(lab: &Lab, path: &str) -> PathBuf {
     path
 }
 
+/// 큰 파일을 복사하는 도중에 디스크를 뺀다.
+fn pull_while_copying(lab: &Lab, usb: &Removable, id: u64) -> Job {
+    lab.until(id, "큰 파일 복사", |j| j.phase == JobPhase::Running && j.progress > 0.01);
+    lab.engine.pause(id, true);
+    lab.until(id, "멈춤", |j| j.phase == JobPhase::Paused);
+    usb.unplug();
+    lab.engine.pause(id, false);
+    lab.until(id, "끊김", |j| j.phase == JobPhase::Disconnected)
+}
+
+/// 다 복사한 다음, 원본을 지워도 되는지 처음부터 다시 읽어 보는 중
+fn checking_again(job: &Job) -> bool {
+    job.files_done == job.files_total && job.verifying
+}
+
 #[test]
 fn unplugging_a_disk_keeps_the_original_and_resumes_when_it_returns() {
     let lab = Lab::new();
@@ -460,15 +475,12 @@ fn unplugging_a_disk_keeps_the_original_and_resumes_when_it_returns() {
     big(&lab, "C/영상/강의.mp4");
     lab.write("C/영상/자막.srt", "자막");
     let id = lab.move_(&["C/영상"], "D");
-    lab.until(id, "복사 시작", |j| j.phase == JobPhase::Running && j.progress > 0.01);
-    lab.engine.pause(id, true);
-    lab.until(id, "멈춤", |j| j.phase == JobPhase::Paused);
-    usb.unplug();
-    lab.engine.pause(id, false);
-    let job = lab.until(id, "끊김", |j| j.phase == JobPhase::Disconnected);
+    let job = pull_while_copying(&lab, &usb, id);
     assert!(job.failures.is_empty());
     assert_eq!(lab.tree("C"), ["영상/", "영상/강의.mp4", "영상/자막.srt"]);
     usb.plug();
+    // 다시 읽어 보는 동안 다 끝난 것처럼 100%에 머물지 않는다.
+    lab.until(id, "다시 확인", |j| checking_again(j) && j.progress < 0.9);
     lab.done(id);
     assert!(lab.tree("C").is_empty());
     assert_eq!(lab.tree("D"), ["영상/", "영상/강의.mp4", "영상/자막.srt"]);
@@ -482,20 +494,35 @@ fn copies_made_before_the_disk_was_pulled_are_checked_again() {
     lab.write("C/영상/1 자막.srt", "자막");
     big(&lab, "C/영상/2 강의.mp4");
     let id = lab.move_(&["C/영상"], "D");
-    lab.until(id, "큰 파일 복사", |j| j.phase == JobPhase::Running && j.files_done == 1 && j.progress > 0.01);
-    lab.engine.pause(id, true);
-    lab.until(id, "멈춤", |j| j.phase == JobPhase::Paused);
+    assert_eq!(pull_while_copying(&lab, &usb, id).files_done, 1);
     // 디스크를 갑자기 빼면 방금 쓴 내용이 사라질 수 있다.
-    usb.unplug();
     fs::write(usb.away.join("영상/1 자막.srt"), "").unwrap();
-    lab.engine.pause(id, false);
-    lab.until(id, "끊김", |j| j.phase == JobPhase::Disconnected);
     usb.plug();
     let job = lab.engine.wait(id);
     assert_eq!(job.failures.len(), 1);
     assert_eq!((job.failures[0].name.as_str(), job.failures[0].error.code), ("1 자막.srt", ErrorCode::VerifyFailed));
     assert_eq!(lab.read("C/영상/1 자막.srt").unwrap(), "자막");
     assert_eq!(lab.tree("C"), ["영상/", "영상/1 자막.srt"]);
+}
+
+#[test]
+fn giving_up_while_checking_again_leaves_everything_as_it_was() {
+    let lab = Lab::new();
+    let usb = Removable::new(&lab, "D");
+    lab.write("C/영상/1 자막.srt", "자막");
+    big(&lab, "C/영상/2 강의.mp4");
+    let before = lab.tree("C");
+    let id = lab.move_(&["C/영상"], "D");
+    pull_while_copying(&lab, &usb, id);
+    usb.plug();
+    lab.until(id, "다시 확인", checking_again);
+    lab.engine.pause(id, true);
+    assert!(checking_again(&lab.until(id, "멈춤", |j| j.phase == JobPhase::Paused)));
+    lab.engine.cancel(id);
+    assert_eq!(lab.engine.wait(id).phase, JobPhase::Cancelled);
+    assert_eq!(lab.tree("C"), before);
+    assert!(lab.tree("D").is_empty(), "{:?}", lab.tree("D"));
+    assert_eq!(lab.engine.history().undo, None);
 }
 
 #[test]
