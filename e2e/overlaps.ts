@@ -16,6 +16,17 @@ export function findProblems(): string[] {
   const LAYERS = '.menu, .dialog, .dock, .tip, .drag-label, .suggest, .columns, .panel-slot, .split-zone, .rename-note, .scrim';
   const layerOf = (element: Element) => element.closest(LAYERS);
   const window_: Box = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+  /** 입력 칸은 글자가 놓이는 안쪽만 본다. 비워 둔 왼쪽에는 돋보기 같은 그림이 들어간다. */
+  const boxOf = (element: Element): Box => {
+    const { left, top, right, bottom } = element.getBoundingClientRect();
+    if (!element.matches('input')) return { left, top, right, bottom };
+    const style = getComputedStyle(element);
+    const edge = (border: string, padding: string) => Number.parseFloat(border) + Number.parseFloat(padding);
+    return {
+      left: left + edge(style.borderLeftWidth, style.paddingLeft), top: top + edge(style.borderTopWidth, style.paddingTop),
+      right: right - edge(style.borderRightWidth, style.paddingRight), bottom: bottom - edge(style.borderBottomWidth, style.paddingBottom),
+    };
+  };
 
   /** 조상이 잘라 낸 다음에 실제로 보이는 부분. 가로로 말없이 잘렸으면 알린다. */
   const visible = (element: Element, box: Box, report: boolean): Box | null => {
@@ -83,7 +94,7 @@ export function findProblems(): string[] {
   }
   for (const icon of document.querySelectorAll('svg, img, input, .bar, .check')) {
     if (icon.closest('[aria-hidden="true"].skeleton')) continue;
-    const box = visible(icon, icon.getBoundingClientRect(), false);
+    const box = visible(icon, boxOf(icon), false);
     if (box && !icon.matches('.typed')) items.push({ element: icon, box, layer: layerOf(icon) });
     const wanted = Number(icon.getAttribute('width'));
     const { width, height } = icon.getBoundingClientRect();
