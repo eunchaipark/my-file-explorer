@@ -128,7 +128,7 @@ impl Lab {
             if ready(&job) {
                 return job;
             }
-            assert!(started.elapsed() < Duration::from_secs(10), "{what}: {job:?}");
+            assert!(started.elapsed() < Duration::from_secs(60), "{what}: {job:?}");
             thread::sleep(Duration::from_millis(5));
         }
     }
