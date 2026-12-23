@@ -15,6 +15,7 @@ use parking_lot::Mutex;
 use std::{
     fs,
     path::{Path, PathBuf},
+    process::Command,
     sync::{Arc, OnceLock},
     thread,
     time::{Duration, Instant},
@@ -404,6 +405,45 @@ fn make_dir_link(target: &Path, link: &Path) -> bool {
     made.is_ok()
 }
 
+/// 뽑았다가 다시 꽂을 수 있는 디스크
+struct Removable {
+    disk: PathBuf,
+    /// 뽑아 둔 동안 내용이 있는 곳
+    away: PathBuf,
+    linked: bool,
+}
+
+impl Removable {
+    /// Windows는 열린 파일이 든 폴더의 이름을 바꾸지 못하게 한다. 그래서 내용은 처음부터 다른 곳에 두고,
+    /// 디스크의 자리에는 그리로 가는 연결만 둔다. 연결은 파일이 열려 있어도 없앨 수 있다.
+    fn new(lab: &Lab, disk: &str) -> Self {
+        let mut it = Self { disk: lab.path(disk), away: lab.path("뺀 디스크"), linked: false };
+        it.unplug();
+        it.linked = cfg!(windows) && it.link();
+        if !it.linked {
+            it.plug();
+        }
+        it
+    }
+
+    fn link(&self) -> bool {
+        let made = Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&self.disk).arg(&self.away).output();
+        made.is_ok() && self.disk.is_dir()
+    }
+
+    fn unplug(&self) {
+        if self.linked { fs::remove_dir(&self.disk) } else { fs::rename(&self.disk, &self.away) }.unwrap();
+    }
+
+    fn plug(&self) {
+        if self.linked {
+            assert!(self.link());
+        } else {
+            fs::rename(&self.away, &self.disk).unwrap();
+        }
+    }
+}
+
 /// 멈춰 두고 볼 수 있을 만큼 큰 파일
 fn big(lab: &Lab, path: &str) -> PathBuf {
     let path = lab.path(path);
@@ -416,20 +456,19 @@ fn big(lab: &Lab, path: &str) -> PathBuf {
 #[test]
 fn unplugging_a_disk_keeps_the_original_and_resumes_when_it_returns() {
     let lab = Lab::new();
+    let usb = Removable::new(&lab, "D");
     big(&lab, "C/영상/강의.mp4");
     lab.write("C/영상/자막.srt", "자막");
     let id = lab.move_(&["C/영상"], "D");
     lab.until(id, "복사 시작", |j| j.phase == JobPhase::Running && j.progress > 0.01);
     lab.engine.pause(id, true);
     lab.until(id, "멈춤", |j| j.phase == JobPhase::Paused);
-    // 케이블을 뺀다.
-    fs::rename(lab.path("D"), lab.path("뺀 디스크")).unwrap();
+    usb.unplug();
     lab.engine.pause(id, false);
     let job = lab.until(id, "끊김", |j| j.phase == JobPhase::Disconnected);
     assert!(job.failures.is_empty());
     assert_eq!(lab.tree("C"), ["영상/", "영상/강의.mp4", "영상/자막.srt"]);
-    // 다시 꽂는다.
-    fs::rename(lab.path("뺀 디스크"), lab.path("D")).unwrap();
+    usb.plug();
     lab.done(id);
     assert!(lab.tree("C").is_empty());
     assert_eq!(lab.tree("D"), ["영상/", "영상/강의.mp4", "영상/자막.srt"]);
@@ -439,6 +478,7 @@ fn unplugging_a_disk_keeps_the_original_and_resumes_when_it_returns() {
 #[test]
 fn copies_made_before_the_disk_was_pulled_are_checked_again() {
     let lab = Lab::new();
+    let usb = Removable::new(&lab, "D");
     lab.write("C/영상/1 자막.srt", "자막");
     big(&lab, "C/영상/2 강의.mp4");
     let id = lab.move_(&["C/영상"], "D");
@@ -446,11 +486,11 @@ fn copies_made_before_the_disk_was_pulled_are_checked_again() {
     lab.engine.pause(id, true);
     lab.until(id, "멈춤", |j| j.phase == JobPhase::Paused);
     // 디스크를 갑자기 빼면 방금 쓴 내용이 사라질 수 있다.
-    fs::rename(lab.path("D"), lab.path("뺀 디스크")).unwrap();
-    fs::write(lab.path("뺀 디스크/영상/1 자막.srt"), "").unwrap();
+    usb.unplug();
+    fs::write(usb.away.join("영상/1 자막.srt"), "").unwrap();
     lab.engine.pause(id, false);
     lab.until(id, "끊김", |j| j.phase == JobPhase::Disconnected);
-    fs::rename(lab.path("뺀 디스크"), lab.path("D")).unwrap();
+    usb.plug();
     let job = lab.engine.wait(id);
     assert_eq!(job.failures.len(), 1);
     assert_eq!((job.failures[0].name.as_str(), job.failures[0].error.code), ("1 자막.srt", ErrorCode::VerifyFailed));

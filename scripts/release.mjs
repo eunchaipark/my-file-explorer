@@ -30,9 +30,6 @@ function plan() {
   const found = spawnSync('gh', ['release', 'view', tag, '--repo', process.env.GITHUB_REPOSITORY], { encoding: 'utf8' });
   if (found.status === 0) return console.log(`::notice::${version}은 이미 배포한 버전이라 시험만 했습니다. 새로 배포하려면 package.json의 버전을 올리세요.`);
   if (!/not found/i.test(found.stderr)) stop(`배포한 버전을 확인하지 못했습니다. ${found.stderr}`);
-  if (process.env.HAS_KEY !== 'true') {
-    stop('저장소에 TAURI_SIGNING_PRIVATE_KEY 비밀 값이 없어 배포하지 못했습니다. README의 ‘처음 한 번’을 따라 넣은 다음 이 작업을 다시 돌리세요.');
-  }
   if (!notes()) console.log(`::warning::CHANGELOG.md에 ${version}에서 바뀐 점이 없습니다.`);
   const endpoints = [`${site}/releases/latest/download/latest.json`];
   writeFileSync('src-tauri/release.conf.json', JSON.stringify({ plugins: { updater: { endpoints } } }));
@@ -42,6 +39,10 @@ function plan() {
 }
 
 function publish() {
+  // 여기까지는 열쇠 없이도 온다. 그래서 만들고 설치해 보는 데에서 난 문제를 먼저 볼 수 있다.
+  if (!process.env.TAURI_SIGNING_PRIVATE_KEY) {
+    stop('저장소에 TAURI_SIGNING_PRIVATE_KEY 비밀 값이 없어 배포하지 못했습니다. README의 ‘처음 한 번’을 따라 넣은 다음 이 작업을 다시 돌리세요.');
+  }
   const built = 'src-tauri/target/release/bundle/nsis';
   const name = readdirSync(built).find((file) => file.endsWith(`_${version}_x64-setup.exe`));
   if (!name) stop(`${built}에 ${version} 설치 파일이 없습니다.`);
