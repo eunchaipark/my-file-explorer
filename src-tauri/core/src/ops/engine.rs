@@ -471,6 +471,7 @@ impl Engine {
         &self.store
     }
 
+    /// 디스크가 느린 컴퓨터에서는 큰 파일을 옮기고 확인하는 데 1분 가까이 걸린다.
     #[cfg(test)]
     pub fn wait(&self, id: u64) -> JobView {
         let started = Instant::now();
@@ -479,7 +480,7 @@ impl Engine {
             if matches!(view.phase, JobPhase::Done | JobPhase::Cancelled) {
                 return view;
             }
-            assert!(started.elapsed() < Duration::from_secs(20), "끝나지 않는 작업: {view:?}");
+            assert!(started.elapsed() < Duration::from_secs(180), "끝나지 않는 작업: {view:?}");
             thread::sleep(Duration::from_millis(5));
         }
     }
