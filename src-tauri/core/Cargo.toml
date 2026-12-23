@@ -1,0 +1,58 @@
+[package]
+name = "explorer-core"
+description = "나만의 파일 탐색기의 핵심. 파일 작업, 저장, 운영체제 연결"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+parking_lot.workspace = true
+notify = "9"
+png = "0.18"
+rusqlite = { version = "0.44", features = ["bundled"] }
+thiserror = "2"
+trash = "5.4"
+ts-rs = "12"
+unicode-normalization = "0.1"
+
+[target.'cfg(windows)'.dependencies]
+# tauri가 쓰는 버전과 맞춘다. 창 핸들 타입을 그대로 주고받는다.
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_NetworkManagement_NetManagement",
+  "Win32_NetworkManagement_WNet",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_DataExchange",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_Environment",
+  "Win32_System_IO",
+  "Win32_System_Ioctl",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Ole",
+  "Win32_System_Registry",
+  "Win32_System_RestartManager",
+  "Win32_System_SystemServices",
+  "Win32_System_Threading",
+  "Win32_System_Variant",
+  "Win32_System_WindowsProgramming",
+  "Win32_UI_Controls",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_Shell_PropertiesSystem",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(not(windows))'.dependencies]
+libc = "0.2"
+sysinfo = { version = "0.40", default-features = false, features = ["disk"] }
+
+[dev-dependencies]
+tempfile = "3"

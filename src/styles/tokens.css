@@ -1,0 +1,50 @@
+/* 명세서의 기본 토큰. 다른 파일은 여기 있는 값만 쓴다. */
+:root {
+  /* 색 */
+  --bg-app: #F7F7F8;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #F2F2F4;
+  --bg-hover: rgba(0,0,0,0.04);
+  --bg-active: rgba(0,0,0,0.07);
+  --border: rgba(0,0,0,0.08);
+  --text-primary: #1D1D1F;
+  --text-secondary: #6E6E73;
+  --text-tertiary: #A1A1A6;
+  --accent: #0A84FF;
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+  --success: #4E8A62; --warning: #B27A2E; --danger: #B9524A;
+  --on-accent: #FFFFFF;
+  --scrim: rgba(0,0,0,0.24);
+  --bg-track: rgba(0,0,0,0.07);
+
+  /* 글자. 1rem이 10px이고 Windows의 글자 크기를 따라 함께 커진다. */
+  --font: "Pretendard Variable", "Pretendard", -apple-system, "SF Pro Text", "Inter", sans-serif;
+  --f-11: 1.1rem; --f-12: 1.2rem; --f-13: 1.3rem; --f-14: 1.4rem;
+  --f-16: 1.6rem; --f-20: 2rem; --f-28: 2.8rem;
+
+  /* 간격 */
+  --s-4: 4px; --s-8: 8px; --s-12: 12px; --s-16: 16px;
+  --s-24: 24px; --s-32: 32px; --s-48: 48px;
+
+  /* 모서리 */
+  --radius-xs: 4px; --radius-sm: 6px; --radius-md: 10px;
+  --radius-lg: 12px; --radius-xl: 16px; --radius-full: 999px;
+
+  /* 그림자 */
+  --shadow-sm: 0 1px 2px rgba(0,0,0,0.04);
+  --shadow-md: 0 4px 16px rgba(0,0,0,0.06), 0 1px 3px rgba(0,0,0,0.04);
+  --shadow-lg: 0 12px 32px rgba(0,0,0,0.08), 0 2px 6px rgba(0,0,0,0.04);
+
+  /* 움직임 */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --t-hover: 120ms; --t-move: 200ms; --t-panel: 280ms;
+
+  /* 높이. 여백은 그대로 두고 글자 자리만 커진다. 괄호 안은 글자 크기 100%일 때 */
+  --h-control: calc(12px + 2rem);  /* 32px. 버튼, 입력칸, 목록의 줄 */
+  --h-compact: calc(4px + 2rem);   /* 24px. 간단히 보기의 줄 */
+  --h-menu: calc(8px + 2rem);      /* 28px */
+  --h-title: calc(20px + 2rem);    /* 40px */
+  --h-bar: calc(28px + 2rem);      /* 48px */
+  --w-side: min(calc(80px + 16rem), 36vw);  /* 240px */
+  --w-panel: calc(120px + 20rem);  /* 320px */
+}

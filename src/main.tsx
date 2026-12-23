@@ -1,0 +1,46 @@
+import 'pretendard/dist/web/variable/pretendardvariable.css';
+import './styles/tokens.css';
+import './styles/base.css';
+import './styles/shell.css';
+import './styles/sidebar.css';
+import './styles/pane.css';
+import './styles/list.css';
+import './styles/home.css';
+import './styles/overlay.css';
+
+import { createRoot } from 'react-dom/client';
+import { App } from './App';
+import { Ghost } from './components/Ghost';
+import { forgetDrag, listenOutsideDrops, wasDrag } from './drag';
+import { catchUp, listenToCore } from './events';
+import { listenToKeys } from './keys';
+import { appWindow, host } from './lib/host';
+import { applyBoot } from './state/core';
+import { applyTextScale } from './state/scale';
+import { restoreTabs } from './state/tabs';
+
+const root = createRoot(document.getElementById('root')!);
+
+async function start() {
+  if (appWindow.label === 'ghost') return root.render(<Ghost />);
+  window.addEventListener('pointerdown', forgetDrag, true);
+  // 글자나 그림을 끄는 웹뷰의 기능이 끼어들면 우리 끌기가 끊긴다.
+  window.addEventListener('dragstart', (event) => event.preventDefault(), true);
+  window.addEventListener('contextmenu', (event) => {
+    // 웹뷰의 기본 메뉴는 쓰지 않는다. 입력칸에서는 붙여넣기 메뉴가 필요해 남겨 둔다.
+    if (!(event.target instanceof HTMLElement && event.target.closest('input:not(.typed)'))) event.preventDefault();
+    // 오른쪽 버튼으로 끌다가 놓은 것은 메뉴를 연 것이 아니다.
+    if (wasDrag()) event.stopPropagation();
+  }, true);
+  await listenToCore();
+  const boot = await host.boot();
+  applyBoot(boot);
+  await applyTextScale(boot.textScale);
+  restoreTabs(boot.tabs);
+  catchUp();
+  listenToKeys();
+  root.render(<App onReady={() => void host.ready()} />);
+  void listenOutsideDrops();
+}
+
+void start();

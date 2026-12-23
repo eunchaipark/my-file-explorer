@@ -1,0 +1,91 @@
+/** 정렬과 묶기 */
+
+import type { Entry, FolderView, SortKey } from '../bindings/core';
+import { daysAgo } from './format';
+import { kindOf } from './kinds';
+
+/** 숫자, 영어, 한글 순. `2`가 `10`보다 앞에 온다. */
+const byName = new Intl.Collator(['en', 'ko'], { numeric: true, sensitivity: 'base' });
+
+export const compareNames = (a: string, b: string) => byName.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
+
+const COMPARE: Record<SortKey, (a: Entry, b: Entry) => number> = {
+  name: () => 0,
+  modified: (a, b) => a.modified - b.modified,
+  created: (a, b) => a.created - b.created,
+  kind: (a, b) => byName.compare(kindOf(a).label, kindOf(b).label),
+  size: (a, b) => a.size - b.size,
+};
+
+/** 폴더가 늘 먼저 온다. */
+export function sortEntries(entries: readonly Entry[], key: SortKey, descending: boolean): Entry[] {
+  const sign = descending ? -1 : 1;
+  const compare = COMPARE[key];
+  return entries
+    .map((entry) => ({ entry, name: entry.name.normalize('NFC') }))
+    .sort((a, b) => {
+      if (a.entry.isDir !== b.entry.isDir) return a.entry.isDir ? -1 : 1;
+      const first = compare(a.entry, b.entry) * sign;
+      return first || compareNames(a.name, b.name) * (key === 'name' ? sign : 1);
+    })
+    .map(({ entry }) => entry);
+}
+
+export interface Group {
+  label: string;
+  entries: Entry[];
+}
+
+function groupOf(entry: Entry, key: SortKey, now: number): [number, string] {
+  switch (key) {
+    case 'modified':
+    case 'created': {
+      const days = daysAgo(entry[key], now);
+      if (days <= 0) return [0, '오늘'];
+      if (days === 1) return [1, '어제'];
+      if (days < 7) return [2, '지난 7일'];
+      if (days < 31) return [3, '지난 한 달'];
+      const year = new Date(entry[key]).getFullYear();
+      return year === new Date(now).getFullYear() ? [4, '올해'] : [5 + 10_000 - year, `${year}년`];
+    }
+    case 'size': {
+      if (entry.isDir) return [0, '폴더'];
+      const steps: [number, string][] = [
+        [0, '빈 파일'],
+        [100 * 1024, '100KB까지'],
+        [1024 ** 2, '1MB까지'],
+        [100 * 1024 ** 2, '100MB까지'],
+        [1024 ** 3, '1GB까지'],
+      ];
+      const at = steps.findIndex(([max]) => entry.size <= max);
+      return at < 0 ? [6, '1GB보다 큼'] : [at + 1, steps[at]![1]];
+    }
+    case 'kind':
+      return [entry.isDir ? 0 : 1, kindOf(entry).label];
+    case 'name': {
+      const first = entry.name.normalize('NFC')[0] ?? '';
+      const code = first.charCodeAt(0) - 0xac00;
+      if (code >= 0 && code < 11172) {
+        // 된소리는 예사소리와 함께 묶는다. ㄲ → ㄱ
+        const lead = 'ㄱㄱㄴㄷㄷㄹㅁㅂㅂㅅㅅㅇㅈㅈㅊㅋㅌㅍㅎ'[Math.floor(code / 588)]!;
+        return [100 + lead.charCodeAt(0), lead];
+      }
+      if (/[a-z]/i.test(first)) return [first.toUpperCase().charCodeAt(0), first.toUpperCase()];
+      return /[0-9]/.test(first) ? [1, '0–9'] : [0, '기호'];
+    }
+  }
+}
+
+export function groupEntries(entries: Entry[], view: FolderView, now = Date.now()): Group[] {
+  if (!view.group) return [{ label: '', entries }];
+  const groups = new Map<string, { rank: number; entries: Entry[] }>();
+  for (const entry of entries) {
+    const [rank, label] = groupOf(entry, view.group, now);
+    const group = groups.get(label);
+    if (group) group.entries.push(entry);
+    else groups.set(label, { rank, entries: [entry] });
+  }
+  return [...groups]
+    .sort(([a, x], [b, y]) => x.rank - y.rank || compareNames(a, b))
+    .map(([label, { entries }]) => ({ label, entries }));
+}

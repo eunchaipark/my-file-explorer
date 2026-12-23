@@ -1,0 +1,78 @@
+.sidebar {
+  grid-area: 1 / 1 / -1 / auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+/* 홈은 탭과 같은 줄에 있고, 아래 목록이 길어도 늘 보인다. */
+.side-top { flex: none; height: var(--h-title); padding: 4px 8px; }
+.side-list { flex: 1; min-height: 0; padding: 0 8px 8px; overflow: hidden auto; }
+.side-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  width: 100%;
+  min-height: var(--h-control);
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  transition: background var(--t-hover);
+}
+.side-item:hover { background: var(--bg-hover); }
+.side-item[aria-current="page"] { background: var(--bg-active); color: var(--text-primary); font-weight: 500; }
+.side-item > .cut { flex: 1; }
+.side-item > small { flex: none; font-size: var(--f-11); font-weight: 400; }
+.side-item[data-dim] { color: var(--text-tertiary); }
+.side-item[data-dragging] { opacity: 0.5; }
+
+/* 아이콘에 마우스를 올리면 펼치는 화살표로 바뀐다. */
+.side-icon { position: relative; flex: none; width: 16px; height: 16px; }
+.side-icon > * { position: absolute; inset: 0; }
+.side-icon > button { display: grid; place-items: center; inset: -8px; opacity: 0; border-radius: var(--radius-sm); }
+.side-icon > button > svg { transition: transform var(--t-hover); }
+.side-item[aria-expanded="true"] > .side-icon > button > svg { transform: rotate(90deg); }
+.side-item:hover > .side-icon[data-tree] > svg,
+.side-item[aria-expanded="true"] > .side-icon[data-tree] > svg { opacity: 0; }
+.side-item:hover > .side-icon > button,
+.side-item[aria-expanded="true"] > .side-icon > button { opacity: 1; }
+
+.side-more { padding-left: 40px; color: var(--text-tertiary); font-size: var(--f-12); }
+
+.side-section {
+  display: flex;
+  align-items: center;
+  margin-top: var(--s-12);
+  color: var(--text-tertiary);
+  font-size: var(--f-11);
+}
+.side-section > button:first-child {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: var(--h-control);
+  padding-left: 4px;
+  border-radius: var(--radius-sm);
+}
+.side-section > button:first-child > svg { transition: transform var(--t-move) var(--ease); }
+.side-section[data-collapsed] > button:first-child > svg { transform: rotate(-90deg); }
+.side-section .icon-button { margin-right: 4px; }
+.side-section:first-child { margin-top: var(--s-8); }
+
+/* 즐겨찾기 사이에 끼워 넣을 자리 */
+.side-line { position: relative; height: 0; }
+.side-line::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: -1px 8px auto;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+.side-hint { padding: var(--s-4) 8px var(--s-8); color: var(--text-secondary); font-size: var(--f-12); word-break: keep-all; }
+.side-hint .button { margin-top: var(--s-8); }
+.side-section[data-over] { border-radius: var(--radius-sm); }

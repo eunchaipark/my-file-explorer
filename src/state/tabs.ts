@@ -1,0 +1,514 @@
+/** 탭, 나란히 보기, 뒤로 가기 기록, 선택. 창마다 따로 있고, 창 사이로 옮길 때는 통째로 넘긴다. */
+
+import { create } from 'zustand';
+import type { Entry, FolderView, SearchProgress } from '../bindings/core';
+import { host, nextId } from '../lib/host';
+import { isInside, parentOf, pathKey, samePath, serverOf } from '../lib/paths';
+import { changeView, core, viewOf, type CoreState } from './core';
+import { readDir, setShown } from './dirs';
+
+/** `network`는 컴퓨터나 공유 폴더가 모여 있는 곳이다. 열어 볼 수만 있어 폴더와 따로 둔다. */
+export type Place = { kind: 'home' } | { kind: 'trash' } | { kind: 'folder' | 'network'; path: string };
+
+export const HOME: Place = { kind: 'home' };
+export const TRASH: Place = { kind: 'trash' };
+export const folder = (path: string): Place => ({ kind: serverOf(path) === null ? 'folder' : 'network', path });
+
+/** 정렬과 묶기. 같은 폴더라도 탭마다 다르게 볼 수 있다. */
+export type Order = Pick<FolderView, 'sort' | 'descending' | 'group'>;
+
+/** 들렀던 곳. 돌아오면 정렬, 스크롤, 선택이 그대로다. */
+export interface Visit {
+  place: Place;
+  /** 비어 있으면 폴더에 정해 둔 대로 */
+  order: Order | null;
+  scroll: number;
+  selected: string[];
+  cursor: string | null;
+}
+
+/** 하위 폴더까지 찾은 결과 */
+export interface Found {
+  id: number;
+  text: string;
+  entries: Entry[];
+  scanned: number;
+  done: boolean;
+}
+
+export interface Pane {
+  id: string;
+  visits: Visit[];
+  at: number;
+  /** 이동할 때마다 늘어난다. 새 목록이 어느 쪽에서 들어올지는 `motion`이 정한다. */
+  turn: number;
+  motion: 'forward' | 'back' | null;
+  selected: ReadonlySet<string>;
+  /** 키보드가 가리키는 항목과, Shift로 고를 때의 시작점 */
+  cursor: string | null;
+  anchor: string | null;
+  query: string;
+  found: Found | null;
+}
+
+export interface Tab {
+  id: string;
+  /** 왼쪽부터 하나 또는 둘 */
+  panes: string[];
+  /** 지금 쓰는 쪽 */
+  focus: string;
+  pinned: boolean;
+}
+
+interface Tabs {
+  tabs: Tab[];
+  active: string;
+  panes: Record<string, Pane>;
+  closed: { tab: SavedTab; index: number }[];
+}
+
+/** 저장하거나 다른 창으로 넘길 때의 모습 */
+export interface SavedTab {
+  panes: { visits: Visit[]; at: number }[];
+  focus: number;
+  pinned: boolean;
+}
+
+export const useTabs = create<Tabs>()(() => ({ tabs: [], active: '', panes: {}, closed: [] }));
+
+const state = () => useTabs.getState();
+const NOTHING: ReadonlySet<string> = new Set();
+const id = () => `${Date.now().toString(36)}-${nextId()}`;
+
+/** 스크롤은 자주 바뀌어서 상태에 넣지 않고 따로 적어 둔다. */
+const scrolls = new Map<string, number>();
+export const rememberScroll = (pane: string, top: number) => void scrolls.set(pane, top);
+export const scrollOf = (pane: string) => scrolls.get(pane) ?? 0;
+
+export const placeOf = (pane: Pane): Place => pane.visits[pane.at]!.place;
+/** 보고 있는 폴더. 파일을 넣거나 바꾸는 일은 모두 여기에 한다. */
+export const folderOf = (pane: Pane | undefined): string | null => {
+  const place = pane && placeOf(pane);
+  return place?.kind === 'folder' ? place.path : null;
+};
+/** 보고 있는 경로. 폴더가 아닌 네트워크도 들어간다. */
+export const pathOf = (pane: Pane | undefined): string | null => {
+  const place = pane && placeOf(pane);
+  return place && 'path' in place ? place.path : null;
+};
+export const samePlace = (a: Place, b: Place) =>
+  'path' in a && 'path' in b ? samePath(a.path, b.path) : a.kind === b.kind;
+
+export const activeTab = (tabs = state()): Tab => tabs.tabs.find((tab) => tab.id === tabs.active)!;
+export const activePane = (tabs = state()): Pane => tabs.panes[activeTab(tabs).focus]!;
+export const tabPane = (tab: Tab, tabs = state()): Pane => tabs.panes[tab.focus]!;
+
+// ── 만들기와 저장 ─────────────────────────────────────────────
+
+const orderOf = ({ sort, descending, group }: FolderView): Order => ({ sort, descending, group });
+
+const visit = (place: Place): Visit => ({
+  place, order: place.kind === 'folder' ? orderOf(viewOf(core(), place.path)) : null, scroll: 0, selected: [], cursor: null,
+});
+
+function makePane(visits: Visit[], at: number): Pane {
+  const now = visits[at]!;
+  const pane: Pane = {
+    id: id(), visits, at, turn: 0, motion: null,
+    selected: new Set(now.selected), cursor: now.cursor, anchor: now.cursor, query: '', found: null,
+  };
+  scrolls.set(pane.id, now.scroll);
+  return pane;
+}
+
+/** 이곳을 처음 여는 탭 */
+export const tabFor = (place: Place): SavedTab => ({ panes: [{ visits: [visit(place)], at: 0 }], focus: 0, pinned: false });
+
+const MAX_VISITS = 30;
+
+export function saveTab(tab: Tab): SavedTab {
+  const panes = tab.panes.map((paneId) => {
+    const pane = leave(state().panes[paneId]!);
+    const from = Math.max(0, pane.at - MAX_VISITS + 1);
+    return { visits: pane.visits.slice(from, from + MAX_VISITS), at: pane.at - from };
+  });
+  return { panes, focus: tab.panes.indexOf(tab.focus), pinned: tab.pinned };
+}
+
+/** 고정한 탭은 늘 앞에 모여 있고, 나머지는 그 뒤에 온다. */
+function insertTab(from: SavedTab, wanted: number, activate: boolean): Tab {
+  const edge = state().tabs.filter((tab) => tab.pinned).length;
+  const index = from.pinned ? Math.min(wanted, edge) : Math.max(wanted, edge);
+  const panes = from.panes.map(({ visits, at }) => makePane(visits, at));
+  const tab: Tab = {
+    id: id(), panes: panes.map((pane) => pane.id), focus: (panes[from.focus] ?? panes[0]!).id, pinned: from.pinned,
+  };
+  const { tabs, active } = state();
+  useTabs.setState({
+    tabs: [...tabs.slice(0, index), tab, ...tabs.slice(index)],
+    active: activate || !active ? tab.id : active,
+    panes: { ...state().panes, ...Object.fromEntries(panes.map((pane) => [pane.id, pane])) },
+  });
+  panes.forEach(load);
+  return tab;
+}
+
+const saveAll = () => {
+  const { tabs, active } = state();
+  return { tabs: tabs.map(saveTab), active: tabs.findIndex((tab) => tab.id === active) };
+};
+
+/** 핵심이 건네준 탭으로 창을 채운다. */
+export function restoreTabs(from: unknown) {
+  const given = (from ?? {}) as { tabs?: SavedTab[]; active?: number; tab?: SavedTab; folder?: string };
+  const start = core().settings.startFolder;
+  const list = given.tabs?.length ? given.tabs
+    : given.tab ? [given.tab]
+    : [tabFor(given.folder ? folder(given.folder) : start ? folder(start) : HOME)];
+  list.forEach((tab, index) => insertTab(tab, index, index === (given.active ?? 0)));
+
+  useTabs.subscribe((now, before) => {
+    if (now.tabs !== before.tabs || now.panes !== before.panes) watchShown();
+    clearTimeout(saving);
+    saving = window.setTimeout(save, 150);
+  });
+  window.addEventListener('blur', save);
+  watchShown();
+  save();
+}
+
+/** 지금 열린 탭을 핵심에 알린다. 창을 닫거나 앱을 끄면 마지막으로 알린 것이 남는다. */
+let saving = 0;
+function save() {
+  clearTimeout(saving);
+  void host.saveTabs(saveAll());
+}
+
+export async function closeWindow(all = false) {
+  save();
+  await host.closeWindow(all);
+}
+
+/** 사이드바에서 펼친 폴더도 함께 지켜본다. */
+let expanded: string[] = [];
+export function watchExpanded(paths: string[]) {
+  expanded = paths;
+  watchShown();
+}
+
+function watchShown() {
+  const open = Object.values(state().panes).map(pathOf).filter((path) => path !== null);
+  setShown([...open, ...expanded]);
+}
+
+// ── 탭 ────────────────────────────────────────────────────────
+
+export function openTab(place: Place, options: { activate?: boolean; index?: number } = {}) {
+  const { tabs, active } = state();
+  const after = tabs.findIndex((tab) => tab.id === active) + 1;
+  return insertTab(tabFor(place), options.index ?? after, options.activate ?? true);
+}
+
+export function receiveTab(tab: SavedTab, index: number) {
+  insertTab({ ...tab, pinned: false }, index, true);
+}
+
+export function activateTab(tabId: string) {
+  if (state().active !== tabId) useTabs.setState({ active: tabId });
+}
+
+export function stepTab(step: number) {
+  const { tabs, active } = state();
+  const at = tabs.findIndex((tab) => tab.id === active);
+  activateTab(tabs[(at + step + tabs.length) % tabs.length]!.id);
+}
+
+/** 탭을 뺀다. 다른 창으로 옮긴 탭은 ‘방금 닫은 탭’에 넣지 않는다. */
+export function removeTab(tabId: string, remember: boolean) {
+  const { tabs, active, panes, closed } = state();
+  const index = tabs.findIndex((tab) => tab.id === tabId);
+  const tab = tabs[index];
+  if (!tab) return;
+  if (tabs.length === 1) {
+    void closeWindow();
+    return;
+  }
+  const rest = tabs.filter((other) => other !== tab);
+  const kept = { ...panes };
+  for (const pane of tab.panes) {
+    stopSearch(kept[pane]);
+    delete kept[pane];
+  }
+  useTabs.setState({
+    tabs: rest,
+    active: active === tabId ? (rest[index] ?? rest[index - 1])!.id : active,
+    panes: kept,
+    closed: remember ? [...closed.slice(-19), { tab: saveTab(tab), index }] : closed,
+  });
+}
+
+export const closeTab = (tabId: string) => removeTab(tabId, true);
+
+export function closeOthers(tabId: string) {
+  for (const tab of state().tabs) if (tab.id !== tabId && !tab.pinned) closeTab(tab.id);
+  activateTab(tabId);
+}
+
+export function reopenTab() {
+  const { closed, tabs } = state();
+  const last = closed.at(-1);
+  if (!last) return;
+  useTabs.setState({ closed: closed.slice(0, -1) });
+  insertTab(last.tab, Math.min(last.index, tabs.length), true);
+}
+
+export function duplicateTab(tabId: string) {
+  const index = state().tabs.findIndex((tab) => tab.id === tabId);
+  const tab = state().tabs[index];
+  if (tab) insertTab({ ...saveTab(tab), pinned: false }, index + 1, true);
+}
+
+export function pinTab(tabId: string, pinned: boolean) {
+  const { tabs } = state();
+  const tab = tabs.find((other) => other.id === tabId);
+  if (!tab) return;
+  const rest = tabs.filter((other) => other !== tab);
+  const edge = rest.filter((other) => other.pinned).length;
+  useTabs.setState({ tabs: [...rest.slice(0, edge), { ...tab, pinned }, ...rest.slice(edge)] });
+}
+
+/** 고정한 탭은 고정한 것끼리만 자리를 바꾼다. */
+export function moveTab(tabId: string, to: number) {
+  const { tabs } = state();
+  const tab = tabs.find((other) => other.id === tabId);
+  if (!tab) return;
+  const rest = tabs.filter((other) => other !== tab);
+  const edge = rest.filter((other) => other.pinned).length;
+  const index = tab.pinned ? Math.min(to, edge) : Math.max(to, edge);
+  if (tabs.indexOf(tab) !== index) useTabs.setState({ tabs: [...rest.slice(0, index), tab, ...rest.slice(index)] });
+}
+
+const changeTab = (tabId: string, change: Partial<Tab>) =>
+  useTabs.setState({ tabs: state().tabs.map((tab) => (tab.id === tabId ? { ...tab, ...change } : tab)) });
+
+// ── 나란히 보기 ───────────────────────────────────────────────
+
+/** 지금 탭의 오른쪽에 하나를 더 연다. 이미 나란히 보고 있으면 오른쪽을 바꾼다. */
+export function splitWith(place: Place) {
+  const tab = activeTab();
+  if (tab.panes.length > 1) return go(tab.panes[1]!, place);
+  const pane = makePane([visit(place)], 0);
+  useTabs.setState({ panes: { ...state().panes, [pane.id]: pane } });
+  changeTab(tab.id, { panes: [...tab.panes, pane.id], focus: pane.id });
+  load(pane);
+}
+
+/** 끌어 온 탭을 지금 탭의 오른쪽에 붙인다. */
+export function splitWithTab(tabId: string) {
+  const { tabs, active } = state();
+  const dragged = tabs.find((tab) => tab.id === tabId);
+  const target = tabs.find((tab) => tab.id === active && tab.id !== tabId);
+  if (!dragged) return;
+  if (!target) return splitWith(placeOf(tabPane(dragged)));
+  if (target.panes.length > 1 || dragged.panes.length > 1) return;
+  useTabs.setState({
+    tabs: tabs.filter((tab) => tab !== dragged).map((tab) =>
+      tab === target ? { ...tab, panes: [...tab.panes, dragged.focus], focus: dragged.focus } : tab),
+  });
+}
+
+export function closePane(paneId: string) {
+  const tab = state().tabs.find((other) => other.panes.includes(paneId));
+  if (!tab) return;
+  if (tab.panes.length === 1) return closeTab(tab.id);
+  const rest = tab.panes.filter((other) => other !== paneId);
+  stopSearch(state().panes[paneId]);
+  changeTab(tab.id, { panes: rest, focus: rest[0]! });
+  const { [paneId]: _, ...panes } = state().panes;
+  useTabs.setState({ panes });
+}
+
+export function focusPane(paneId: string) {
+  const tab = activeTab();
+  if (tab.focus !== paneId && tab.panes.includes(paneId)) changeTab(tab.id, { focus: paneId });
+}
+
+// ── 이동 ──────────────────────────────────────────────────────
+
+function change(paneId: string, next: Partial<Pane>) {
+  const pane = state().panes[paneId];
+  if (pane) useTabs.setState({ panes: { ...state().panes, [paneId]: { ...pane, ...next } } });
+}
+
+/** 지금 자리의 스크롤과 선택을 기록에 적는다. */
+function leave(pane: Pane): Pane {
+  const now: Visit = {
+    ...pane.visits[pane.at]!, scroll: scrollOf(pane.id), selected: [...pane.selected].slice(0, 200), cursor: pane.cursor,
+  };
+  return { ...pane, visits: pane.visits.with(pane.at, now) };
+}
+
+function load(pane: Pane) {
+  const path = pathOf(pane);
+  if (path !== null) void readDir(path, true);
+}
+
+function arrive(pane: Pane, at: number, visits: Visit[], motion: Pane['motion']) {
+  const now = visits[at]!;
+  stopSearch(pane);
+  scrolls.set(pane.id, now.scroll);
+  const next = {
+    visits, at, motion, turn: pane.turn + 1,
+    selected: new Set(now.selected), cursor: now.cursor, anchor: now.cursor, query: '', found: null,
+  };
+  change(pane.id, next);
+  load({ ...pane, ...next });
+}
+
+export function go(paneId: string, place: Place, select: string[] = []) {
+  const before = state().panes[paneId];
+  if (!before) return;
+  if (samePlace(placeOf(before), place)) {
+    // 같은 폴더를 다시 누르면 새로 읽기만 한다.
+    if (before.found || before.query) setQuery(paneId, '');
+    if (select.length) setSelection(paneId, select, select[0]!);
+    return load(before);
+  }
+  const pane = leave(before);
+  const from = pathOf(before);
+  const outward = 'path' in place ? from !== null && isInside(from, place.path) : place.kind === 'home';
+  const visits = [...pane.visits.slice(0, pane.at + 1), { ...visit(place), selected: select, cursor: select[0] ?? null }];
+  arrive(pane, visits.length - 1, visits, outward ? 'back' : 'forward');
+}
+
+export function step(paneId: string, by: -1 | 1) {
+  const pane = state().panes[paneId];
+  if (!pane?.visits[pane.at + by]) return;
+  const left = leave(pane);
+  arrive(left, pane.at + by, left.visits, by < 0 ? 'back' : 'forward');
+}
+
+/** 상위 폴더. 방금 나온 폴더를 골라 둔다. */
+export function goUp(paneId: string) {
+  const path = pathOf(state().panes[paneId]);
+  const parent = path && parentOf(path);
+  if (parent) go(paneId, folder(parent), [path]);
+}
+
+export const parentPlace = (pane: Pane): string | null => {
+  const path = pathOf(pane);
+  return path && parentOf(path);
+};
+
+/** 폴더를 옮기거나 이름을 바꾸면 그 안을 보던 탭도 따라간다. */
+export function followMoved(moved: [string, string][]) {
+  const relocate = (path: string) => {
+    const hit = moved.find(([from]) => isInside(path, from));
+    return hit ? hit[1] + path.slice(hit[0].length) : path;
+  };
+  const panes = { ...state().panes };
+  let changed = false;
+  for (const pane of Object.values(panes)) {
+    const visits = pane.visits.map((item) => {
+      if (item.place.kind !== 'folder') return item;
+      const path = relocate(item.place.path);
+      return path === item.place.path ? item : { ...item, place: folder(path) };
+    });
+    const selected = [...pane.selected].map(relocate);
+    if (visits.every((item, i) => item === pane.visits[i]) && selected.every((path) => pane.selected.has(path))) continue;
+    changed = true;
+    panes[pane.id] = {
+      ...pane, visits, selected: new Set(selected),
+      cursor: pane.cursor && relocate(pane.cursor), anchor: pane.anchor && relocate(pane.anchor),
+    };
+  }
+  if (!changed) return;
+  useTabs.setState({ panes });
+  for (const pane of Object.values(panes)) {
+    const path = folderOf(pane);
+    if (path !== null) void readDir(path);
+  }
+}
+
+// ── 정렬과 묶기 ───────────────────────────────────────────────
+
+/** 이 칸에서 쓰는 보기 */
+export function paneView(shared: CoreState, pane: Pane): FolderView {
+  const view = viewOf(shared, folderOf(pane) ?? shared.home);
+  const { order } = pane.visits[pane.at]!;
+  return order ? { ...view, ...order } : view;
+}
+
+/** 이 탭에 적어 두고, 다음에 이 폴더를 새로 열 때도 쓴다. 이미 이 폴더를 보던 다른 탭은 그대로다. */
+export function changeOrder(paneId: string, wanted: Partial<Order>) {
+  const pane = state().panes[paneId];
+  if (!pane) return;
+  const here = placeOf(pane);
+  const order = { ...orderOf(paneView(core(), pane)), ...wanted };
+  change(paneId, { visits: pane.visits.map((item) => (samePlace(item.place, here) ? { ...item, order } : item)) });
+  if (here.kind === 'folder') changeView(here.path, order);
+}
+
+/** 모든 폴더에 같은 보기를 쓰기로 하면 탭에 적어 둔 것도 지운다. */
+export function forgetOrders() {
+  const plain = (pane: Pane): Pane => ({ ...pane, visits: pane.visits.map((item) => ({ ...item, order: null })) });
+  useTabs.setState({ panes: Object.fromEntries(Object.entries(state().panes).map(([key, pane]) => [key, plain(pane)])) });
+}
+
+// ── 선택 ──────────────────────────────────────────────────────
+
+export function setSelection(paneId: string, paths: Iterable<string>, cursor?: string | null, anchor?: string | null) {
+  const pane = state().panes[paneId];
+  if (!pane) return;
+  const selected = new Set(paths);
+  const at = cursor === undefined ? pane.cursor : cursor;
+  change(paneId, { selected: selected.size ? selected : NOTHING, cursor: at, anchor: anchor === undefined ? at : anchor });
+}
+
+// ── 찾기 ──────────────────────────────────────────────────────
+
+export function setQuery(paneId: string, query: string) {
+  const pane = state().panes[paneId];
+  if (!pane) return;
+  stopSearch(pane);
+  change(paneId, { query, found: null, selected: NOTHING, cursor: null, anchor: null });
+}
+
+/** 하위 폴더까지 찾는다. 찾는 대로 목록에 더해진다. */
+export function searchDeep(paneId: string) {
+  const pane = state().panes[paneId];
+  const text = pane?.query.trim();
+  if (!pane || !text || ['trash', 'network'].includes(placeOf(pane).kind)) return;
+  const root = folderOf(pane) ?? core().home;
+  stopSearch(pane);
+  const found: Found = { id: nextId(), text, entries: [], scanned: 0, done: false };
+  change(paneId, { found, selected: NOTHING, cursor: null, anchor: null });
+  void host.search(found.id, root, text, core().settings.showHidden).catch(() => onFound({ id: found.id, entries: [], scanned: 0, done: true }));
+}
+
+export function onFound(progress: SearchProgress) {
+  const pane = Object.values(state().panes).find((other) => other.found?.id === progress.id);
+  if (!pane?.found) return;
+  change(pane.id, {
+    found: { ...pane.found, entries: pane.found.entries.concat(progress.entries), scanned: progress.scanned, done: progress.done },
+  });
+}
+
+export function cancelSearch(paneId: string) {
+  const pane = state().panes[paneId];
+  stopSearch(pane);
+  if (pane?.found) change(paneId, { found: { ...pane.found, done: true } });
+}
+
+function stopSearch(pane: Pane | undefined) {
+  if (pane?.found && !pane.found.done) void host.cancel(pane.found.id);
+}
+
+/** 찾은 결과에서 옮기거나 지운 것을 뺀다. */
+export function dropFound(gone: string[]) {
+  const keys = new Set(gone.map(pathKey));
+  for (const pane of Object.values(state().panes)) {
+    const kept = pane.found?.entries.filter((entry) => !keys.has(pathKey(entry.path)));
+    if (pane.found && kept!.length !== pane.found.entries.length) change(pane.id, { found: { ...pane.found, entries: kept! } });
+  }
+}

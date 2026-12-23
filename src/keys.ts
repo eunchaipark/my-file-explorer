@@ -1,0 +1,243 @@
+/** 단축키. 원래 탐색기와 같고 Alt+1~9와 Ctrl+Shift+T만 더했다. 한글 입력 중에도 되도록 글자 대신 자리로 알아본다. */
+
+import * as act from './actions';
+import { togglePanel } from './components/Toolbar';
+import { appWindow, host } from './lib/host';
+import { openListMenu, refresh, selectAll, VIEW_MODES } from './menus';
+import { changeView, core, viewOf } from './state/core';
+import { shownList } from './state/shown';
+import * as tabs from './state/tabs';
+import { expandTo } from './state/tree';
+import { useUi } from './state/ui';
+
+type Run = (event: KeyboardEvent) => void;
+
+const pane = () => tabs.activePane();
+const dir = () => tabs.folderOf(pane());
+const paths = () => act.selectedEntries(pane()).map((entry) => entry.path);
+const isTrash = () => tabs.placeOf(pane()).kind === 'trash';
+const isHome = () => tabs.placeOf(pane()).kind === 'home';
+/** 네트워크의 컴퓨터나 공유 폴더는 열기만 한다. */
+const isNetwork = () => tabs.placeOf(pane()).kind === 'network';
+
+/** 어디에서나 되는 것. 글자를 치는 중에도 된다. */
+const ANYWHERE: Record<string, Run> = {
+  'Ctrl+KeyT': () => void tabs.openTab(tabs.HOME, { index: tabs.useTabs.getState().tabs.length }),
+  'Ctrl+KeyW': () => tabs.closeTab(tabs.activeTab().id),
+  'Ctrl+F4': () => tabs.closeTab(tabs.activeTab().id),
+  'Ctrl+KeyN': () => void act.openWindow(tabs.placeOf(pane())),
+  'Ctrl+Shift+KeyT': tabs.reopenTab,
+  'Ctrl+Tab': () => tabs.stepTab(1),
+  'Ctrl+Shift+Tab': () => tabs.stepTab(-1),
+  'Ctrl+KeyF': () => search(),
+  'Ctrl+KeyE': () => search(),
+  F3: () => search(),
+  'Ctrl+KeyL': () => useUi.setState({ typingPath: pane().id }),
+  'Alt+KeyD': () => useUi.setState({ typingPath: pane().id }),
+  F4: () => useUi.setState({ typingPath: pane().id }),
+  'Alt+ArrowLeft': () => tabs.step(pane().id, -1),
+  'Alt+ArrowRight': () => tabs.step(pane().id, 1),
+  'Alt+ArrowUp': () => tabs.goUp(pane().id),
+  'Alt+KeyP': togglePanel,
+  'Alt+Shift+KeyP': togglePanel,
+  'Ctrl+Shift+KeyE': () => {
+    const path = tabs.pathOf(pane());
+    if (path) expandTo(path);
+  },
+  F5: () => refresh(tabs.placeOf(pane())),
+  F6: (event) => nextArea(event.shiftKey ? -1 : 1),
+  'Shift+F6': () => nextArea(-1),
+  F11: () => void appWindow.isFullscreen().then((on) => appWindow.setFullscreen(!on)),
+};
+
+const search = () => {
+  if (useUi.getState().searching === pane().id) {
+    document.querySelector<HTMLInputElement>(`[data-pane="${pane().id}"] .search input`)?.select();
+  } else useUi.setState({ searching: pane().id });
+};
+
+/** 목록을 쓰는 중일 때만 되는 것 */
+const IN_LIST: Record<string, Run> = {
+  Enter: () => void open(),
+  'Alt+Enter': () => {
+    if (isNetwork()) return;
+    const list = paths();
+    if (list.length) act.showProperties(list);
+    else if (dir()) act.showProperties([dir()!]);
+  },
+  'Ctrl+KeyC': () => isTrash() || isNetwork() || act.copyFiles(paths(), false),
+  'Ctrl+Insert': () => isTrash() || isNetwork() || act.copyFiles(paths(), false),
+  'Ctrl+KeyX': () => dir() && act.copyFiles(paths(), true),
+  'Ctrl+KeyV': () => dir() && act.pasteInto(dir()!),
+  'Shift+Insert': () => dir() && act.pasteInto(dir()!),
+  'Ctrl+KeyZ': () => void host.undo(),
+  'Ctrl+KeyY': () => void host.redo(),
+  'Ctrl+KeyA': () => isHome() || selectAll(pane().id),
+  F2: () => dir() && act.renameSelected(pane()),
+  Delete: () => remove(false),
+  'Ctrl+KeyD': () => remove(false),
+  'Shift+Delete': () => remove(true),
+  'Ctrl+Shift+KeyN': () => dir() && void act.newFolder(dir()!),
+  Backspace: () => tabs.step(pane().id, -1),
+  Escape: () => {
+    if (useUi.getState().panelOver) useUi.setState({ panelOver: false });
+    else if (pane().selected.size) tabs.setSelection(pane().id, [], pane().cursor);
+    else if (pane().query || pane().found) tabs.setQuery(pane().id, '');
+    else if (core().clipboard.cut) act.copyFiles(core().clipboard.paths, false);
+  },
+  'Shift+F10': () => menu(),
+  ContextMenu: () => menu(),
+};
+
+async function open() {
+  const entries = act.selectedEntries(pane());
+  if (entries.length && !isTrash()) await act.openEntries(pane().id, entries);
+}
+
+function remove(forever: boolean) {
+  // 홈의 목록은 파일이 아니라 기록이라 여기서는 지우지 않는다.
+  if (isHome() || isNetwork()) return;
+  const list = paths();
+  if (isTrash()) void act.purgeTrash(list, list.length);
+  else if (forever) void act.deleteFiles(list);
+  else act.trashFiles(list);
+}
+
+function menu() {
+  const list = shownList(pane().id);
+  if (!list || isHome()) return;
+  const at = list.entries.findIndex((entry) => entry.path === pane().cursor);
+  const box = document.querySelector('.pane-body')!.getBoundingClientRect();
+  void openListMenu(pane().id, at >= 0 && pane().selected.size ? list.pointOf(at) : { x: box.left + 40, y: box.top + 80 });
+}
+
+/** 사이드바 → 경로 → 목록 → 오른쪽 패널 */
+function nextArea(by: number) {
+  const areas: [string, () => void][] = [
+    ['sidebar', () => (document.querySelector<HTMLElement>('.side-item[tabindex="0"]') ?? document.querySelector<HTMLElement>('.side-item'))?.focus()],
+    ['toolbar', () => document.querySelector<HTMLElement>(`[data-pane="${pane().id}"] .toolbar .crumbs button:last-of-type, [data-pane="${pane().id}"] .toolbar .search input`)?.focus()],
+    ['list', () => shownList(pane().id)?.focus()],
+    ['panel', () => document.querySelector<HTMLElement>('.panel button')?.focus()],
+  ];
+  const now = document.activeElement;
+  const at = now?.closest('.sidebar') ? 0 : now?.closest('.toolbar') ? 1 : now?.closest('.panel') ? 3 : 2;
+  for (let i = 1; i <= areas.length; i++) {
+    areas[(at + by * i + areas.length * 4) % areas.length]![1]();
+    if (document.activeElement !== now && document.activeElement !== document.body) return;
+  }
+}
+
+const STEPS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
+/** 화살표, Home, End, PageUp, PageDown. 처리했으면 참 */
+function moveCursor(event: KeyboardEvent): boolean {
+  const list = shownList(pane().id);
+  if (!list?.entries.length || event.altKey) return false;
+  const now = pane();
+  const at = list.entries.findIndex((entry) => entry.path === now.cursor);
+  const last = list.entries.length - 1;
+  let to: number;
+  if (event.code in STEPS) to = at < 0 ? 0 : list.step(at, ...STEPS[event.code]!);
+  else if (event.code === 'Home') to = 0;
+  else if (event.code === 'End') to = last;
+  else if (event.code === 'PageDown' || event.code === 'PageUp') to = at < 0 ? 0 : list.page(at, event.code === 'PageDown' ? 1 : -1);
+  else return false;
+  const path = list.entries[to]!.path;
+  if (event.shiftKey) {
+    const anchor = list.entries.findIndex((entry) => entry.path === now.anchor);
+    const from = anchor < 0 ? to : anchor;
+    const range = list.entries.slice(Math.min(from, to), Math.max(from, to) + 1).map((entry) => entry.path);
+    tabs.setSelection(now.id, event.ctrlKey ? [...now.selected, ...range] : range, path, now.anchor ?? path);
+  } else if (event.ctrlKey) tabs.setSelection(now.id, now.selected, path, path);
+  else tabs.setSelection(now.id, [path], path);
+  list.reveal(to);
+  return true;
+}
+
+/** Ctrl+화살표로 옮긴 다음 스페이스바로 하나씩 고른다. */
+function toggleAtCursor(event: KeyboardEvent): boolean {
+  const input = event.target as HTMLInputElement;
+  const now = pane();
+  // 이름을 치는 중의 빈칸은 이름의 일부다.
+  if (event.code !== 'Space' || (input.value ?? '') !== '' || now.cursor === null || isHome()) return false;
+  const next = new Set(now.selected);
+  if (!next.delete(now.cursor) || !event.ctrlKey) next.add(now.cursor);
+  tabs.setSelection(now.id, next, now.cursor);
+  return true;
+}
+
+function byNumber(event: KeyboardEvent): boolean {
+  const digit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code)?.[1];
+  if (!digit) return false;
+  const n = Number(digit) - 1;
+  if (event.altKey && !event.ctrlKey && !event.shiftKey) {
+    const favorite = core().favorites[n];
+    if (favorite) tabs.go(pane().id, tabs.folder(favorite.path));
+    return true;
+  }
+  if (event.ctrlKey && event.shiftKey) {
+    const path = dir();
+    if (path && VIEW_MODES[n]) changeView(path, { mode: VIEW_MODES[n][0] });
+    return true;
+  }
+  if (event.ctrlKey && !event.altKey) {
+    const { tabs: all } = tabs.useTabs.getState();
+    // 탐색기처럼 Ctrl+9는 마지막 탭이다.
+    const tab = n === 8 ? all.at(-1) : all[n];
+    if (tab) tabs.activateTab(tab.id);
+    return true;
+  }
+  return false;
+}
+
+const chord = (event: KeyboardEvent) =>
+  `${event.ctrlKey ? 'Ctrl+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey ? 'Shift+' : ''}${event.code === 'NumpadEnter' ? 'Enter' : event.code}`;
+
+/** 한글을 쓰던 중에 누른 키는 두 번 올 수 있어 뒤의 것을 버린다. */
+let composed = { code: '', time: 0 };
+
+function onKey(event: KeyboardEvent) {
+  const { target } = event;
+  if (!(target instanceof HTMLElement)) return;
+  // 메뉴와 입력 창은 스스로 키를 다룬다.
+  if (target.closest('[role="menu"], [role="dialog"], .dialog')) return;
+  if (event.isComposing) composed = { code: event.code, time: event.timeStamp };
+  else if (composed.code === event.code && event.timeStamp - composed.time < 40) return;
+
+  const key = chord(event);
+  const typing = target.matches('input:not(.typed)');
+  const onButton = !typing && target.matches('button, .side-item') && target.matches(':focus-visible') && (event.code === 'Enter' || event.code === 'Space');
+  const run = ANYWHERE[key] ?? (typing ? undefined : IN_LIST[key]);
+  if (onButton) return;
+  if (run) run(event);
+  else if (byNumber(event)) { /* 번호로 여는 것 */ }
+  else if (typing || !(moveCursor(event) || toggleAtCursor(event))) return;
+  event.preventDefault();
+}
+
+/** Ctrl+마우스 휠로 아이콘 크기와 보기 방식을 바꾼다. */
+let wheel = 0;
+function onWheel(event: WheelEvent) {
+  if (!event.ctrlKey) return;
+  event.preventDefault();
+  const path = dir();
+  wheel += event.deltaY;
+  if (!path || Math.abs(wheel) < 60) return;
+  const at = VIEW_MODES.findIndex(([mode]) => mode === viewOf(core(), path).mode);
+  const next = VIEW_MODES[Math.min(Math.max(at + Math.sign(wheel), 0), VIEW_MODES.length - 1)]!;
+  wheel = 0;
+  changeView(path, { mode: next[0] });
+}
+
+/** 마우스 옆의 뒤로, 앞으로 버튼 */
+function onMouseButton(event: MouseEvent) {
+  if (event.button !== 3 && event.button !== 4) return;
+  event.preventDefault();
+  tabs.step(pane().id, event.button === 3 ? -1 : 1);
+}
+
+export function listenToKeys() {
+  window.addEventListener('keydown', onKey);
+  window.addEventListener('wheel', onWheel, { passive: false });
+  window.addEventListener('mouseup', onMouseButton);
+}

@@ -1,0 +1,194 @@
+import { mkdirSync } from 'node:fs';
+import { expect, test } from './app';
+
+test('경로를 적어 열고, 이어질 폴더를 알려 주고, 없는 곳은 알린다', async ({ app }) => {
+  app.files({ 'Work/자료실/깊은/': '', 'Work/자료/': '' });
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('Work'));
+  await page.keyboard.press('Control+l');
+  const input = page.getByLabel('경로 입력');
+  await input.fill(app.path('Work/자'));
+  await expect(page.locator('.suggest button')).toHaveCount(2);
+  await input.press('ArrowDown');
+  await input.press('ArrowDown');
+  await input.press('Enter');
+  await expect(app.row('깊은')).toBeVisible();
+
+  await page.keyboard.press('Alt+d');
+  await input.fill(app.path('없는 곳'));
+  await input.press('Enter');
+  await expect(page.locator('.suggest [role="alert"]')).toBeVisible();
+  await input.press('Escape');
+  await expect(app.row('깊은')).toBeVisible();
+
+  await page.locator('.crumbs button', { hasText: 'Work' }).click();
+  await expect(app.row('자료실')).toBeVisible();
+});
+
+test('찾기는 치는 즉시 거르고, Enter를 누르면 하위 폴더까지 찾는다', async ({ app }) => {
+  app.files({
+    '가/보고서.txt': '', '가/사진.png': '', '가/속/작년 보고서.txt': '', '가/속/더/보고서 원본.txt': '',
+    // macOS에서 온 풀어쓴 이름
+    [`가/${'한글 문서.txt'.normalize('NFD')}`]: '',
+  });
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('가'));
+  await page.keyboard.press('Control+f');
+  const input = page.locator('.search input');
+  await input.fill('한글');
+  await expect.poll(() => app.names()).toEqual(['한글 문서.txt']);
+  await input.fill('보고');
+  await expect.poll(() => app.names()).toEqual(['보고서.txt']);
+  await input.press('Enter');
+  await expect.poll(async () => (await app.names()).sort()).toEqual(['보고서 원본.txt', '보고서.txt', '작년 보고서.txt'].sort());
+  await expect(page.locator('.status')).toContainText('3개 찾음');
+
+  await input.fill('zzz');
+  await expect(page.locator('.empty')).toContainText('일치하는 항목이 없습니다');
+  await page.locator('.empty').getByRole('button', { name: '검색 지우기' }).click();
+  await expect.poll(async () => (await app.names()).length).toBe(4);
+});
+
+test('보기, 정렬, 묶기, 열은 폴더마다 기억한다', async ({ app }) => {
+  app.files({ 'A/큰.txt': 5000, 'A/작은.txt': 10, 'A/중간.png': 900, 'A/폴더/': '', 'B/나.txt': '' });
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('A'));
+  await page.locator('.columns').getByRole('button', { name: '크기' }).click();
+  await expect.poll(() => app.names()).toEqual(['폴더', '작은.txt', '중간.png', '큰.txt']);
+  await page.locator('.columns').getByRole('button', { name: '크기' }).click();
+  await expect.poll(() => app.names()).toEqual(['폴더', '큰.txt', '중간.png', '작은.txt']);
+
+  await page.locator('.scroller').click({ button: 'right', position: { x: 300, y: 500 } });
+  await app.menu('묶어 보기').hover();
+  await page.locator('.menu').last().locator('.menu-item', { hasText: '종류' }).click();
+  await expect(page.locator('.group').first()).toBeVisible();
+  await expect.poll(async () => (await page.locator('.group').allTextContents()).length).toBeGreaterThan(2);
+
+  await page.keyboard.press('Control+Shift+2');
+  await expect(page.locator('.list')).toHaveAttribute('data-mode', 'large');
+  await app.go(app.path('B'));
+  await expect(page.locator('.list')).toHaveAttribute('data-mode', 'details');
+  await app.restart();
+  await app.go(app.path('A'));
+  await expect(app.page.locator('.list')).toHaveAttribute('data-mode', 'large');
+});
+
+test('같은 폴더도 탭마다 다르게 정렬해 보고, 다시 켜도 그대로다', async ({ app }) => {
+  app.files({ 'A/가.txt': 10, 'A/나.txt': 3000, 'B/다.txt': '' });
+  await app.start();
+  const { page } = app;
+  const bySize = () => page.locator('.columns').getByRole('button', { name: '크기' }).click();
+  await app.go(app.path('A'));
+  await page.keyboard.press('Control+t');
+  await app.go(app.path('A'));
+  await bySize();
+  await bySize();
+  await expect.poll(() => app.names()).toEqual(['나.txt', '가.txt']);
+  await page.keyboard.press('Control+1');
+  await expect.poll(() => app.names()).toEqual(['가.txt', '나.txt']);
+  await app.restart();
+  await expect.poll(() => app.names()).toEqual(['가.txt', '나.txt']);
+  await app.page.keyboard.press('Control+2');
+  await expect.poll(() => app.names()).toEqual(['나.txt', '가.txt']);
+
+  // 새로 열면 마지막에 정한 순서다. 모든 폴더에 같은 보기를 쓰면 탭에 적어 둔 것도 바뀐다.
+  await app.page.keyboard.press('Control+t');
+  await app.go(app.path('A'));
+  await expect.poll(() => app.names()).toEqual(['나.txt', '가.txt']);
+  await app.page.locator('.scroller').click({ button: 'right', position: { x: 300, y: 500 } });
+  await app.menu('보기').hover();
+  await app.menu('모든 폴더에 이 보기 쓰기').click();
+  await app.page.keyboard.press('Control+1');
+  await expect.poll(() => app.names()).toEqual(['나.txt', '가.txt']);
+});
+
+test('열 너비를 끌어 바꾸고 열을 숨긴다', async ({ app }) => {
+  app.files({ 'A/가.txt': '' });
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('A'));
+  const kind = page.locator('.column', { hasText: '종류' });
+  const before = (await kind.boundingBox())!;
+  await page.mouse.move(before.x - 4, before.y + 14);
+  await page.mouse.down();
+  await page.mouse.move(before.x - 64, before.y + 14, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => Math.round((await kind.boundingBox())!.width - before.width)).toBe(60);
+
+  await page.locator('.columns').click({ button: 'right' });
+  await app.menu('만든 날짜').click();
+  await expect(page.locator('.column', { hasText: '만든 날짜' })).toBeVisible();
+});
+
+test('숨긴 항목과 확장자, 확인란을 켜고 끈다', async ({ app }) => {
+  app.files({ 'A/.숨김': '', 'A/가.txt': '', 'A/나.txt': '' });
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('A'));
+  await expect.poll(() => app.names()).toEqual(['가.txt', '나.txt']);
+  await page.getByRole('button', { name: '더보기' }).click();
+  await app.menu('설정').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('checkbox', { name: '숨긴 항목 보기' }).click();
+  await expect.poll(async () => (await app.names()).length).toBe(3);
+  await dialog.getByRole('checkbox', { name: '파일 확장자 보기' }).click();
+  await expect.poll(async () => (await app.names()).slice(-2)).toEqual(['가', '나']);
+  await dialog.getByRole('checkbox', { name: '선택 확인란' }).click();
+  await dialog.getByRole('checkbox', { name: '한 번 눌러 열기' }).click();
+  await dialog.getByRole('button', { name: '닫기' }).click();
+  await app.row('가').locator('[data-check]').click();
+  await app.row('나').locator('[data-check]').click();
+  await expect.poll(() => app.selected()).toEqual(['가', '나']);
+
+  await page.getByRole('button', { name: '더보기' }).click();
+  await app.menu('설정').click();
+  await dialog.getByRole('button', { name: '기본값으로 되돌리기' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '되돌리기', exact: true }).click();
+  await expect.poll(() => app.names()).toEqual(['가.txt', '나.txt']);
+});
+
+test('사이드바에서 폴더를 펼쳐 내려간다', async ({ app }) => {
+  app.files({ 'Documents/회사/계약/올해/': '', 'Documents/개인/': '' });
+  await app.start();
+  await app.side('문서').hover();
+  await app.side('문서').getByRole('button', { name: '펼치기' }).click();
+  await expect(app.side('회사')).toBeVisible();
+  await app.side('회사').hover();
+  await app.side('회사').getByRole('button', { name: '펼치기' }).click();
+  await app.side('계약').click();
+  await expect(app.row('올해')).toBeVisible();
+  await expect(app.side('계약')).toHaveAttribute('aria-current', 'page');
+  mkdirSync(app.path('Documents/회사/새로 생김'));
+  await expect(app.side('새로 생김')).toBeVisible();
+});
+
+test('폴더 크기는 누를 때만 계산한다', async ({ app }) => {
+  app.files({ 'A/사진/1.bin': 3 << 20, 'A/사진/속/2.bin': 2 << 20 });
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('A'));
+  await app.row('사진').click();
+  const panel = page.locator('.panel');
+  await expect(panel).toContainText('사진');
+  await panel.getByRole('button', { name: '크기 계산' }).click();
+  await expect(panel).toContainText('5MB');
+});
+
+test('홈에서 최근 파일을 보고, 기록을 뺀다', async ({ app }) => {
+  app.files({ 'Documents/보고서.docx': '1', 'Documents/사진.png': '1', 'Downloads/노래.mp3': '1' });
+  await app.start();
+  const { page } = app;
+  const recent = page.locator('.recent');
+  await expect(recent).toHaveCount(3);
+  await page.getByRole('button', { name: '이미지' }).click();
+  await expect(recent).toHaveCount(1);
+  await expect(recent).toContainText('사진.png');
+  await page.getByRole('button', { name: '전체', exact: true }).click();
+  await recent.filter({ hasText: '노래.mp3' }).click({ button: 'right' });
+  await app.menu('최근 파일에서 빼기').click();
+  await expect(recent).toHaveCount(2);
+  expect(app.has('Downloads/노래.mp3')).toBe(true);
+});

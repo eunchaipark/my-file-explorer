@@ -1,0 +1,90 @@
+/** 크기, 날짜, 개수를 적는 방법 */
+
+const UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+
+function scale(bytes: number): [number, string] {
+  let unit = 0;
+  while (bytes >= 1024 && unit < UNITS.length - 1) {
+    bytes /= 1024;
+    unit += 1;
+  }
+  return [bytes, UNITS[unit]!];
+}
+
+/** 파일 크기. 탐색기처럼 KB는 올림한 정수로, 그 위로는 소수 한 자리까지 적는다. */
+export function fileSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.ceil(bytes / 1024).toLocaleString('ko')}KB`;
+  const [value, unit] = scale(bytes);
+  return `${Number(value.toFixed(1))}${unit}`;
+}
+
+/** 디스크 크기. 탐색기와 같은 숫자가 나오도록 세 자리까지만 두고 나머지는 버린다. */
+export function diskSize(bytes: number): string {
+  let [value, unit] = scale(bytes);
+  // 탐색기는 1,000GB부터 0.97TB처럼 다음 단위로 적는다.
+  if (value >= 1000 && unit !== 'PB') [value, unit] = [value / 1024, UNITS[UNITS.indexOf(unit) + 1]!];
+  const digits = value >= 100 ? 0 : value >= 10 ? 1 : 2;
+  const cut = Math.floor(value * 10 ** digits + 1e-9) / 10 ** digits;
+  return `${cut}${unit}`;
+}
+
+const two = (n: number) => String(n).padStart(2, '0');
+const clock = (date: Date) => `${two(date.getHours())}:${two(date.getMinutes())}`;
+const midnight = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+
+/** 오늘에서 며칠 전인지. 시계가 바뀌는 날이 있어도 날짜로만 센다. */
+export const daysAgo = (time: number, now = Date.now()) =>
+  Math.round((midnight(new Date(now)) - midnight(new Date(time))) / 86_400_000);
+
+/** 12분 전, 오늘 12:20, 어제 17:08, 12월 19일, 2025년 7월 20일 */
+export function when(time: number, now = Date.now()): string {
+  if (time <= 0) return '–';
+  const date = new Date(time);
+  const minutes = Math.floor((now - time) / 60_000);
+  if (minutes >= 0 && minutes < 1) return '방금';
+  if (minutes >= 0 && minutes < 60) return `${minutes}분 전`;
+  const days = daysAgo(time, now);
+  if (days === 0) return `오늘 ${clock(date)}`;
+  if (days === 1) return `어제 ${clock(date)}`;
+  const day = `${date.getMonth() + 1}월 ${date.getDate()}일`;
+  return date.getFullYear() === new Date(now).getFullYear() ? day : `${date.getFullYear()}년 ${day}`;
+}
+
+/** 이미 날짜로 묶어 둔 목록에서는 시각만 적는다. */
+export function whenInGroup(time: number, now = Date.now()): string {
+  const days = daysAgo(time, now);
+  return days === 0 || days === 1 ? when(time, now).replace(/^(오늘|어제) /, '') : when(time, now);
+}
+
+/** 마우스를 올리면 나오는 정확한 시각 */
+export function fullDate(time: number): string {
+  const date = new Date(time);
+  return `${date.getFullYear()}년 ${date.getMonth() + 1}월 ${date.getDate()}일 ${clock(date)}`;
+}
+
+export function remaining(seconds: number): string {
+  if (seconds < 60) return `${Math.max(1, Math.round(seconds))}초 남음`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)}분 남음`;
+  return `${Math.floor(seconds / 3600)}시간 ${Math.round((seconds % 3600) / 60)}분 남음`;
+}
+
+export const count = (n: number) => n.toLocaleString('ko');
+
+/** 받침이 있는지. 영어 이름은 소리 나는 끝 글자로 어림한다. */
+function endsWithConsonant(word: string): { any: boolean; rieul: boolean } {
+  const last = word.trim().at(-1) ?? '';
+  const code = last.charCodeAt(0) - 0xac00;
+  if (code >= 0 && code < 11172) return { any: code % 28 !== 0, rieul: code % 28 === 8 };
+  if (/[0-9]/.test(last)) return { any: '013678'.includes(last), rieul: '178'.includes(last) };
+  const sound = /(.)e$/i.test(word) && !/(ge|ce|se|te|de|ke|ue|ie|ee)$/i.test(word) ? word.at(-2)! : last;
+  return { any: /[mnpbclg]/i.test(sound), rieul: /l/i.test(sound) };
+}
+
+/** `엑셀로`, `메모장으로` */
+export function toward(word: string): string {
+  const { any, rieul } = endsWithConsonant(word);
+  return `${word}${any && !rieul ? '으로' : '로'}`;
+}
+
+/** `파일을`, `폴더를` */
+export const object = (word: string) => `${word}${endsWithConsonant(word).any ? '을' : '를'}`;

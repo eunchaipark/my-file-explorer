@@ -1,0 +1,59 @@
+.home { padding: 16px 24px 32px; animation: appear var(--t-move) var(--ease); }
+.home h2 { font-size: var(--f-16); font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr)); gap: var(--s-8); margin: 13px 0 23px; }
+.folder-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 48px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  transition: background var(--t-hover);
+}
+.folder-card:hover { background: var(--bg-hover); }
+.folder-card > button:first-child { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; padding: 4px 12px; border-radius: inherit; }
+.folder-card > button:first-child > svg { color: var(--text-secondary); }
+.folder-card .icon-button { margin-right: 4px; }
+.folder-card strong { font-weight: 500; }
+.folder-card .lines { line-height: 1.2; }
+.folder-card small { color: var(--text-secondary); font-size: var(--f-12); }
+
+.home-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-8); }
+.home-group { padding: 10px 0 4px; color: var(--text-secondary); font-size: var(--f-11); line-height: 1.6364; }
+.home-head + div > .home-group { padding-top: 4px; }
+
+.recent {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 13.6rem) minmax(8.4rem, auto);
+  align-items: center;
+  gap: var(--s-8);
+  width: calc(100% + 16px);
+  height: var(--h-control);
+  margin: 0 -8px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+}
+.recent:hover { background: var(--bg-hover); }
+.recent[aria-selected="true"] { background: var(--accent-soft); }
+.recent .first > svg, .recent .first > img { color: var(--text-secondary); }
+.recent > small { color: var(--text-secondary); font-size: var(--f-12); }
+.recent > small:last-child { text-align: right; white-space: nowrap; }
+.home > .button { margin-top: var(--s-12); }
+.home-start { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-8) var(--s-16); margin-bottom: var(--s-24); word-break: keep-all; }
+.home-none { padding: var(--s-24) 0; color: var(--text-secondary); word-break: keep-all; }
+
+@container pane (width < 48rem) {
+  .recent { grid-template-columns: minmax(0, 1fr) auto; }
+  .recent > small:nth-child(2) { display: none; }
+}
+
+/* 오른쪽 패널이 접힌 창에서는 디스크를 홈에서 보여 준다. */
+.home-disks { display: none; }
+@container app (width < 108rem) {
+  .home-disks { display: block; }
+}
+.home-disk { display: block; }
+.home-disk .bar { height: 4px; margin: 4px 0; }
+.home-disks .folder-card .level { padding-right: 12px; }

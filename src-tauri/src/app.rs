@@ -1,0 +1,166 @@
+//! 모든 창이 함께 쓰는 것.
+
+use crate::{system::System, windows::Windows};
+use explorer_core::{
+    error::{AppError, Result},
+    model::{CoreEvent, KnownFolder},
+    ops::{Engine, SystemVolumes},
+    paths, platform,
+    store::{now_ms, Store},
+    watch::DirWatcher,
+};
+use parking_lot::Mutex;
+use std::{
+    collections::HashMap,
+    fs,
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
+use tauri::{AppHandle, Emitter, EventTarget, Manager, Runtime};
+
+pub struct App {
+    pub engine: Arc<Engine>,
+    pub store: Arc<Store>,
+    pub windows: Windows,
+    pub system: System,
+    /// 창마다 읽거나 찾는 중인 일. (창, 번호)
+    tasks: Mutex<HashMap<(String, u64), Arc<AtomicBool>>>,
+}
+
+/// 화면이 그만두라고 할 수 있는 일
+pub struct Task {
+    app: Arc<App>,
+    key: (String, u64),
+    cancelled: Arc<AtomicBool>,
+}
+
+impl Task {
+    pub fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for Task {
+    fn drop(&mut self) {
+        self.app.tasks.lock().remove(&self.key);
+    }
+}
+
+impl App {
+    pub fn start<R: Runtime>(handle: &AppHandle<R>, data_dir: &Path) -> Result<()> {
+        fs::create_dir_all(data_dir)?;
+        let store = Arc::new(Store::open(&data_dir.join("explorer.db"))?);
+        store.prune(now_ms())?;
+        register_first_favorites(&store, platform::known_folders())?;
+
+        let changed = handle.clone();
+        let watcher = Arc::new(DirWatcher::new(move |dirs| {
+            emit(&changed, CoreEvent::Dirs(dirs.iter().map(|dir| paths::display(dir)).collect()));
+        }));
+        let sender = handle.clone();
+        let engine = Engine::new(
+            store.clone(),
+            Arc::new(SystemVolumes),
+            watcher,
+            Arc::new(move |event| {
+                // 옮기거나 지우면 남은 용량도 바뀐다.
+                if matches!(event, CoreEvent::Dirs(_) | CoreEvent::Trash) {
+                    if let Some(app) = sender.try_state::<Arc<App>>() {
+                        app.system.refresh();
+                    }
+                }
+                emit(&sender, event);
+            }),
+        );
+        let app =
+            App { engine, store, windows: Windows::default(), system: System::default(), tasks: Mutex::default() };
+        handle.manage(Arc::new(app));
+        crate::system::watch(handle.clone());
+        Ok(())
+    }
+
+    pub fn task(self: &Arc<Self>, window: &str, id: u64) -> Task {
+        let key = (window.to_string(), id);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.tasks.lock().insert(key.clone(), cancelled.clone());
+        Task { app: self.clone(), key, cancelled }
+    }
+
+    pub fn cancel(&self, window: &str, id: u64) {
+        if let Some(cancelled) = self.tasks.lock().get(&(window.to_string(), id)) {
+            cancelled.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// 창이 닫히면 그 창이 시킨 일을 모두 그만둔다.
+    pub fn forget(&self, window: &str) {
+        self.tasks.lock().iter().filter(|(key, _)| key.0 == window).for_each(|(_, c)| c.store(true, Ordering::Relaxed));
+        self.engine.watcher().set(window, Vec::new());
+    }
+}
+
+/// 바탕화면과 다운로드처럼 누구나 쓰는 폴더를 한 번만 등록해 둔다. 나중에 사용자가 뺀 것은 다시 넣지 않는다.
+fn register_first_favorites(store: &Store, folders: Vec<KnownFolder>) -> Result<()> {
+    const KEY: &str = "firstFavorites";
+    const ALL: &str = "all";
+    /// 0.1.0이 등록한 것
+    const BEFORE: [&str; 3] = ["바탕화면", "문서", "다운로드"];
+    let registered = store.get(KEY)?;
+    if registered.as_deref() == Some(ALL) {
+        return Ok(());
+    }
+    for folder in folders.iter().filter(|folder| registered.is_none() || !BEFORE.contains(&folder.name.as_str())) {
+        store.add_favorite(Path::new(&folder.path), true, Some(&folder.name), None)?;
+    }
+    store.set(KEY, ALL)
+}
+
+pub fn emit<R: Runtime>(handle: &AppHandle<R>, event: CoreEvent) {
+    let _ = handle.emit("core", event);
+}
+
+pub fn emit_to<R: Runtime>(handle: &AppHandle<R>, window: &str, event: CoreEvent) {
+    let _ = handle.emit_to(EventTarget::webview_window(window), "core", event);
+}
+
+pub fn no_window() -> AppError {
+    AppError::other("창을 찾지 못했습니다")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folders() -> Vec<KnownFolder> {
+        let folder = |name: &str| KnownFolder { path: format!("/home/{name}"), name: name.into() };
+        ["바탕화면", "다운로드", "문서", "사진", "음악", "동영상"].map(folder).into()
+    }
+
+    fn names(store: &Store) -> Vec<String> {
+        store.favorites().unwrap().into_iter().map(|favorite| favorite.name).collect()
+    }
+
+    #[test]
+    fn everyday_folders_are_registered_once() {
+        let store = Store::in_memory().unwrap();
+        register_first_favorites(&store, folders()).unwrap();
+        assert_eq!(names(&store), ["바탕화면", "다운로드", "문서", "사진", "음악", "동영상"]);
+        // 뺀 폴더는 앱을 다시 켜도 돌아오지 않는다.
+        store.remove_favorite(store.favorites().unwrap()[4].id).unwrap();
+        register_first_favorites(&store, folders()).unwrap();
+        assert_eq!(names(&store), ["바탕화면", "다운로드", "문서", "사진", "동영상"]);
+    }
+
+    #[test]
+    fn people_who_used_the_first_version_get_only_what_it_left_out() {
+        let store = Store::in_memory().unwrap();
+        store.add_favorite(Path::new("/home/다운로드"), true, Some("다운로드"), None).unwrap();
+        store.set("firstFavorites", "done").unwrap();
+        // 바탕화면과 문서는 사용자가 뺀 것이다.
+        register_first_favorites(&store, folders()).unwrap();
+        assert_eq!(names(&store), ["다운로드", "사진", "음악", "동영상"]);
+    }
+}

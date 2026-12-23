@@ -1,0 +1,482 @@
+import { useVirtualizer } from '@tanstack/react-virtual';
+import {
+  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
+  type CSSProperties, type MouseEvent, type PointerEvent,
+} from 'react';
+import * as act from '../actions';
+import type { Entry, FolderView, SortKey } from '../bindings/core';
+import { wasDrag, watchDrag } from '../drag';
+import { jamo, startsWith } from '../lib/hangul';
+import { kindOf } from '../lib/kinds';
+import { boxOf, EDGE, inArea, makeLayout, stepFrom, stripOf, stripSize, type Box, type Layout } from '../lib/layout';
+import { pathKey } from '../lib/paths';
+import type { Group } from '../lib/sort';
+import { useCore } from '../state/core';
+import { grow, useScale } from '../state/scale';
+import { registerList, type ShownList } from '../state/shown';
+import { focusPane, folder, openTab, placeOf, rememberScroll, scrollOf, setSelection, useTabs, type Pane } from '../state/tabs';
+import { closeMenu, useUi, type At } from '../state/ui';
+import { ColumnHeader } from './ColumnHeader';
+import { useDocked } from './Dock';
+import { FileRow, type ListColumn } from './FileRow';
+import { useSize } from './useSize';
+
+export interface FileListProps {
+  pane: Pane;
+  groups: Group[];
+  view: FolderView;
+  columns: ListColumn[];
+  /** 파일을 빈 곳에 놓으면 들어갈 폴더 */
+  dir: string | null;
+  /** 목록을 다 읽어서, 이제부터 바뀌는 것은 파일이 옮겨진 것이라는 뜻 */
+  ready: boolean;
+  /** 열 제목. 나란히 본 좁은 칸에서는 없다. */
+  onSort?: (key: SortKey) => void;
+  onResize?: (key: SortKey, width: number) => void;
+  onOpen: (entries: Entry[]) => void;
+  onMenu: (at: At) => void;
+  onHeaderMenu?: (at: At) => void;
+}
+
+/** 자리가 모자라면 종류부터 숨기고 이름, 날짜, 크기를 남긴다. 그래도 모자라면 날짜를 좁힌다. */
+export function fitColumns(columns: ListColumn[], room: number, scale: number): ListColumn[] {
+  const nameWidth = (list: ListColumn[]) => room - 48 - list.reduce((sum, column) => sum + column.width * scale, 0);
+  let list = columns;
+  for (const [key, wanted] of [['kind', 240], ['where', 240], ['created', 240]] as const) {
+    if (nameWidth(list) < wanted * scale) list = list.filter((column) => column.key !== key);
+  }
+  if (nameWidth(list) < 220 * scale) {
+    list = list.map((column) => (column.width > 100 ? { ...column, width: 100 } : column));
+  }
+  for (const key of ['size', 'modified', 'created', 'where'] as const) {
+    if (nameWidth(list) < 120 * scale) list = list.filter((column) => column.key !== key);
+  }
+  return list;
+}
+
+/** 파일이 옮겨져 빠진 자리를 아래 줄이 메우는 동안만 참이다. 폴더를 옮기거나 정렬을 바꿀 때는 움직이지 않는다. */
+function useSettling(entries: Entry[], shape: string, ready: boolean): boolean {
+  const last = useRef({ entries, shape, ready, until: 0 });
+  const [, redraw] = useState(0);
+  if (last.current.entries !== entries) {
+    const { shape: before, ready: settled, until } = last.current;
+    const moves = settled && before === shape;
+    last.current = { entries, shape, ready, until: moves ? performance.now() + 240 : until };
+  } else {
+    last.current.shape = shape;
+    last.current.ready = ready;
+  }
+  const on = last.current.until > performance.now();
+  useEffect(() => {
+    if (!on) return;
+    const timer = setTimeout(() => redraw((n) => n + 1), 260);
+    return () => clearTimeout(timer);
+  });
+  return on;
+}
+
+export function FileList(props: FileListProps) {
+  const { pane, groups, view, columns, dir, ready, onOpen, onMenu } = props;
+  const scroller = useRef<HTMLDivElement>(null);
+  const typed = useRef<HTMLInputElement>(null);
+  const { width, height } = useSize(scroller);
+  const scale = useScale((state) => state.value);
+  const compact = useCore((state) => state.settings.compact);
+  const checkboxes = useCore((state) => state.settings.showCheckboxes);
+  const singleClick = useCore((state) => state.settings.singleClick);
+  const clipboard = useCore((state) => state.clipboard);
+  const renaming = useUi((state) => (state.renaming?.pane === pane.id ? state.renaming.path : null));
+  const docked = useDocked();
+  const [marquee, setMarquee] = useState<Box | null>(null);
+
+  const entries = useMemo(() => (groups.length === 1 ? groups[0]!.entries : groups.flatMap((group) => group.entries)), [groups]);
+  const indexOf = useMemo(() => new Map(entries.map((entry, i) => [entry.path, i])), [entries]);
+  const cut = useMemo(() => new Set(clipboard.cut ? clipboard.paths.map(pathKey) : []), [clipboard]);
+
+  const header = view.mode === 'details' && props.onSort !== undefined;
+  const bar = grow(28, 20, scale);
+  const top = bar + (header ? grow(20, 20, scale) : 8);
+  const layout = useMemo(
+    () => makeLayout(view.mode, groups, { width, height: height - bar - 20, scale, compact }),
+    [view.mode, groups, width, height, bar, scale, compact],
+  );
+  const shownColumns = useMemo(() => fitColumns(columns, width, scale), [columns, width, scale]);
+  const settling = useSettling(entries, `${view.mode}|${view.sort}|${view.descending}|${view.group}|${pane.query}|${width}`, ready);
+
+  const keyOf = useCallback(
+    (index: number) => {
+      const strip = layout.strips[index]!;
+      if (!strip.count) return `= ${strip.label}`;
+      return layout.cols === 1 && !layout.sideways ? entries[strip.from]!.path : strip.from;
+    },
+    [layout, entries],
+  );
+  const [start] = useState(() => scrollOf(pane.id));
+  const virtual = useVirtualizer({
+    count: width ? layout.strips.length : 0,
+    getScrollElement: () => scroller.current,
+    estimateSize: (index) => stripSize(layout, index),
+    getItemKey: keyOf,
+    horizontal: layout.sideways,
+    overscan: layout.sideways ? 1 : 10,
+    scrollMargin: layout.sideways ? EDGE : top,
+    scrollPaddingStart: layout.sideways ? EDGE : top,
+    scrollPaddingEnd: layout.sideways ? EDGE : docked ? 72 : 8,
+  });
+  const startOf = (strip: number) => virtual.measurementsCache[strip]?.start ?? 0;
+
+  // ── 처음 자리 ────────────────────────────────────────────────
+
+  const placed = useRef(false);
+  useLayoutEffect(() => {
+    if (placed.current || !width || !entries.length) return;
+    const element = scroller.current!;
+    const cursor = pane.cursor === null ? undefined : indexOf.get(pane.cursor);
+    const side = layout.sideways ? 'scrollLeft' : 'scrollTop';
+    if (start) element[side] = start;
+    else if (cursor !== undefined) virtual.scrollToIndex(stripOf(layout, cursor), { align: 'center' });
+    // 다 읽기 전이면 돌아갈 자리가 아직 없을 수 있다.
+    placed.current = ready || element[side] >= start;
+  }, [width, entries.length, ready]);
+
+  // ── 선택 ─────────────────────────────────────────────────────
+
+  const now = () => useTabs.getState().panes[pane.id]!;
+
+  const pick = (index: number, event: { ctrlKey: boolean; shiftKey: boolean }) => {
+    const entry = entries[index];
+    if (!entry) return;
+    const { selected, anchor } = now();
+    if (event.shiftKey) {
+      const from = (anchor !== null && indexOf.get(anchor)) || 0;
+      const range = entries.slice(Math.min(from, index), Math.max(from, index) + 1).map((item) => item.path);
+      setSelection(pane.id, event.ctrlKey ? [...selected, ...range] : range, entry.path, anchor ?? entries[0]!.path);
+    } else if (event.ctrlKey) {
+      const next = new Set(selected);
+      if (!next.delete(entry.path)) next.add(entry.path);
+      setSelection(pane.id, next, entry.path);
+    } else {
+      setSelection(pane.id, [entry.path], entry.path);
+    }
+  };
+
+  // ── 키보드와 메뉴가 쓰는 창구 ────────────────────────────────
+
+  const list: ShownList = {
+    entries,
+    step: (index, dx, dy) => stepFrom(layout, index, dx, dy, entries.length),
+    page: (index, direction) => {
+      const room = layout.sideways ? width : height - top;
+      const strips = Math.max(1, Math.floor(room / stripSize(layout, stripOf(layout, index))) - 1);
+      let at = index;
+      for (let i = 0; i < strips; i++) at = stepFrom(layout, at, layout.sideways ? direction : 0, layout.sideways ? 0 : direction, entries.length);
+      return at;
+    },
+    reveal: (index) => {
+      const strip = stripOf(layout, index);
+      // 묶음의 첫 줄이면 제목까지 보이게 한다.
+      const first = strip === 1 && !layout.strips[0]!.count;
+      virtual.scrollToIndex(first ? 0 : strip, { align: 'auto' });
+    },
+    focus: () => typed.current?.focus({ preventScroll: true }),
+    pointOf: (index) => {
+      const element = scroller.current!;
+      const box = boxOf(layout, index, startOf, width);
+      const at = element.getBoundingClientRect();
+      return {
+        x: at.left + box.x - element.scrollLeft + 40,
+        y: at.top + box.y + (layout.sideways ? top : 0) - element.scrollTop + layout.row - 8,
+      };
+    },
+  };
+  const latest = useRef(list);
+  latest.current = list;
+  useEffect(
+    () =>
+      registerList(pane.id, {
+        get entries() {
+          return latest.current.entries;
+        },
+        step: (...args) => latest.current.step(...args),
+        page: (...args) => latest.current.page(...args),
+        reveal: (index) => latest.current.reveal(index),
+        focus: () => latest.current.focus(),
+        pointOf: (index) => latest.current.pointOf(index),
+      }),
+    [pane.id],
+  );
+
+  const active = useTabs((state) => state.tabs.find((tab) => tab.id === state.active)?.focus === pane.id);
+  useEffect(() => {
+    // 폴더를 옮기거나 탭을 바꾸면 바로 키보드를 쓸 수 있다. 글자를 치던 중이면 그대로 둔다.
+    if (active && !document.activeElement?.matches('input:not(.typed), [role="menu"], [role="dialog"] *')) latest.current.focus();
+  }, [active]);
+
+  // ── 글자로 찾아가기 ──────────────────────────────────────────
+
+  const clearing = useRef(0);
+  const goTyped = (text: string) => {
+    clearTimeout(clearing.current);
+    clearing.current = window.setTimeout(() => {
+      const input = typed.current;
+      if (!input) return;
+      // 쓰던 한글을 먼저 끝내야 다음 글자에 섞이지 않는다.
+      const focused = document.activeElement === input;
+      if (focused) input.blur();
+      input.value = '';
+      if (focused) input.focus({ preventScroll: true });
+    }, 1000);
+    if (!text || !entries.length) return;
+    const letters = [...jamo(text)];
+    const { cursor } = now();
+    const at = cursor === null ? -1 : (indexOf.get(cursor) ?? -1);
+    // 같은 글자를 거듭 치면 그 글자로 시작하는 다음 항목으로 간다.
+    const again = letters.length > 1 && letters.every((letter) => letter === letters[0]);
+    const wanted = again && !entries.some((entry) => startsWith(entry.name, text)) ? letters[0]! : text;
+    const from = letters.length === 1 || wanted !== text ? at + 1 : Math.max(at, 0);
+    for (let i = 0; i < entries.length; i++) {
+      const index = (from + i) % entries.length;
+      if (startsWith(entries[index]!.name, wanted)) {
+        setSelection(pane.id, [entries[index]!.path], entries[index]!.path);
+        latest.current.reveal(index);
+        return;
+      }
+    }
+  };
+
+  // ── 마우스 ───────────────────────────────────────────────────
+
+  const [byKeys, setByKeys] = useState(false);
+  const slowClick = useRef(0);
+  const again = useRef(false);
+
+  const rowAt = (event: { target: EventTarget }) => {
+    const row = (event.target as Element).closest('[data-i]');
+    return row ? Number(row.getAttribute('data-i')) : -1;
+  };
+
+  const down = (event: PointerEvent) => {
+    if (event.target !== event.currentTarget && (event.target as Element).closest('.columns')) return;
+    // 스크롤 막대를 누른 것은 목록을 누른 것이 아니다.
+    const element = scroller.current!;
+    const box = element.getBoundingClientRect();
+    if (event.clientX - box.left >= element.clientWidth || event.clientY - box.top >= element.clientHeight) return;
+    clearTimeout(slowClick.current);
+    closeMenu();
+    focusPane(pane.id);
+    latest.current.focus();
+    setByKeys(false);
+
+    const index = rowAt(event);
+    const entry = entries[index];
+    const { selected } = now();
+    const held = event.ctrlKey || event.shiftKey;
+    const isSelected = entry !== undefined && selected.has(entry.path);
+    again.current = false;
+    if (event.button === 1) {
+      event.preventDefault();
+      if (entry?.isDir) openTab(folder(entry.path), { activate: false });
+      return;
+    }
+    if (!entry) {
+      if (!held || event.button === 2) setSelection(pane.id, []);
+      if (event.button === 0) drawMarquee(event);
+      return;
+    }
+    if (event.button === 2) {
+      if (!isSelected) setSelection(pane.id, [entry.path], entry.path);
+    } else if ((event.target as Element).closest('[data-check]')) {
+      return pick(index, { ctrlKey: true, shiftKey: event.shiftKey });
+    } else if (!isSelected || event.shiftKey) {
+      pick(index, event);
+    } else {
+      again.current = true;
+    }
+    const grip = isSelected || (event.target as Element).closest('[data-grip]') !== null || event.button === 2;
+    if (!grip) return drawMarquee(event);
+    const place = placeOf(pane).kind;
+    // 휴지통에 있는 것은 복원해야 꺼낼 수 있다.
+    if (place === 'trash' || (place === 'network' && event.button === 2)) return;
+    watchDrag(event, () => {
+      const chosen = entries.filter((item) => now().selected.has(item.path));
+      const [first] = chosen;
+      if (!first) return null;
+      const shown = { name: first.name.normalize('NFC'), icon: kindOf(first).icon };
+      if (place === 'network') return { kind: 'place', place: folder(first.path), ...shown };
+      return {
+        kind: 'files', paths: chosen.map((item) => item.path), allFolders: chosen.every((item) => item.isDir),
+        ...shown, byRight: event.button === 2,
+      };
+    });
+  };
+
+  /** 이미 고른 항목을 누른 것이면 손을 뗄 때 정한다. 그 사이에 끌 수도 있기 때문이다. */
+  const click = (event: MouseEvent) => {
+    const index = rowAt(event);
+    const entry = entries[index];
+    if (!entry || wasDrag() || (event.target as Element).closest('[data-check], input')) return;
+    const held = event.ctrlKey || event.shiftKey;
+    if (again.current) {
+      const alone = now().selected.size === 1;
+      pick(index, event);
+      // 고른 항목의 이름을 다시 천천히 누르면 이름을 바꾼다.
+      if (alone && !held && !singleClick && event.detail === 1 && dir && (event.target as Element).closest('.name, .cut, .label')) {
+        slowClick.current = window.setTimeout(() => act.startRename(pane.id, entry.path), 500);
+      }
+    }
+    if (singleClick && !held && (event.target as Element).closest('[data-grip]')) onOpen([entry]);
+  };
+
+  const doubleClick = (event: MouseEvent) => {
+    clearTimeout(slowClick.current);
+    const entry = entries[rowAt(event)];
+    if (entry && !singleClick && event.button === 0 && !(event.target as Element).closest('[data-check], input')) onOpen([entry]);
+  };
+
+  const menu = (event: MouseEvent) => {
+    event.preventDefault();
+    if ((event.target as Element).closest('.columns')) return props.onHeaderMenu?.({ x: event.clientX, y: event.clientY });
+    if (event.shiftKey && !['trash', 'network'].includes(placeOf(pane).kind)) act.windowsMenu(now(), event.clientX, event.clientY);
+    else onMenu({ x: event.clientX, y: event.clientY });
+  };
+
+  const drawMarquee = (event: PointerEvent) => {
+    const element = scroller.current!;
+    const box = element.getBoundingClientRect();
+    const inside = (x: number, y: number) => ({
+      x: Math.min(Math.max(x - box.left, 0), element.clientWidth) + element.scrollLeft,
+      y: Math.min(Math.max(y - box.top, bar), element.clientHeight) + element.scrollTop,
+    });
+    const from = inside(event.clientX, event.clientY);
+    const kept = event.ctrlKey || event.shiftKey ? now().selected : new Set<string>();
+    let pointer = { x: event.clientX, y: event.clientY };
+    let started = false;
+    let frame = 0;
+
+    const draw = () => {
+      const { x, y } = pointer;
+      const to = inside(x, y);
+      if (!started && Math.hypot(to.x - from.x, to.y - from.y) < 4) return;
+      started = true;
+      const area = { x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), width: Math.abs(to.x - from.x), height: Math.abs(to.y - from.y) };
+      setMarquee(area);
+      const current = latest.current.entries;
+      const shifted = layout.sideways ? { ...area, y: area.y - top } : area;
+      const hit = inArea(layout, shifted, startOf, width).map((i) => current[i]!.path);
+      const last = hit.at(-1) ?? now().cursor;
+      setSelection(pane.id, [...kept, ...hit], last);
+    };
+    const roll = () => {
+      const { x, y } = pointer;
+      if (layout.sideways) element.scrollLeft += x < box.left ? (x - box.left) / 4 : x > box.right ? (x - box.right) / 4 : 0;
+      else element.scrollTop += y < box.top + bar ? (y - box.top - bar) / 4 : y > box.bottom ? (y - box.bottom) / 4 : 0;
+      draw();
+      frame = requestAnimationFrame(roll);
+    };
+    const move = (e: globalThis.PointerEvent) => void (pointer = { x: e.clientX, y: e.clientY });
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+      setMarquee(null);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+    element.setPointerCapture(event.pointerId);
+    frame = requestAnimationFrame(roll);
+  };
+
+  // ── 그리기 ───────────────────────────────────────────────────
+
+  const total = virtual.getTotalSize();
+  const cols = `minmax(0, 1fr)${shownColumns.map((column) => ` ${column.width / 10}rem`).join('')}`;
+  const style = { '--row': `${layout.row}px`, '--cols': cols } as CSSProperties;
+
+  return (
+    <div
+      className="list"
+      style={style}
+      data-mode={view.mode}
+      data-motion={pane.motion ?? undefined}
+      data-settle={settling || undefined}
+      data-keys={byKeys || undefined}
+      data-pane={pane.id}
+      onKeyDown={() => byKeys || setByKeys(true)}
+    >
+      <input
+        ref={typed}
+        className="typed"
+        aria-label="파일 목록"
+        autoComplete="off"
+        spellCheck={false}
+        onInput={(event) => goTyped(event.currentTarget.value)}
+      />
+      <div
+        ref={scroller}
+        className="scroller"
+        role="listbox"
+        aria-multiselectable
+        data-scroll
+        data-pane-body
+        data-drop-dir={dir ?? undefined}
+        onScroll={({ currentTarget: at }) => rememberScroll(pane.id, layout.sideways ? at.scrollLeft : at.scrollTop)}
+        onMouseDown={(event) => (event.target as Element).closest('input') || event.preventDefault()}
+        onPointerDown={down}
+        onClick={click}
+        onDoubleClick={doubleClick}
+        onContextMenu={menu}
+      >
+        {header && (
+          <ColumnHeader view={view} columns={shownColumns} onSort={props.onSort!} onResize={props.onResize} />
+        )}
+        <div className="rows" style={layout.sideways ? { width: total + EDGE * 2, height: height - bar - 20, marginTop: 8 } : { height: total, marginTop: header ? 0 : 8, marginBottom: docked ? 72 : 8 }}>
+          {virtual.getVirtualItems().map((item) => (
+            <StripView key={item.key} {...{ layout, entries, pane, cut, renaming }} index={item.index} columns={shownColumns} checkbox={checkboxes} start={item.start - (layout.sideways ? 0 : top)} />
+          ))}
+        </div>
+        {marquee && <div className="marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }} />}
+      </div>
+    </div>
+  );
+}
+
+interface StripProps {
+  layout: Layout;
+  index: number;
+  start: number;
+  entries: Entry[];
+  pane: Pane;
+  columns: ListColumn[];
+  cut: Set<string>;
+  renaming: string | null;
+  checkbox: boolean;
+}
+
+function StripView({ layout, index, start, entries, pane, columns, cut, renaming, checkbox }: StripProps) {
+  const strip = layout.strips[index]!;
+  const style: CSSProperties = layout.sideways
+    ? { transform: `translateX(${start}px)`, width: layout.width }
+    : { transform: `translateY(${start}px)`, gridTemplateColumns: `repeat(${layout.cols}, minmax(0, 1fr))` };
+  return (
+    <div className="strip" style={style}>
+      {strip.label !== null && <div className="group">{strip.label}</div>}
+      {entries.slice(strip.from, strip.from + strip.count).map((entry, i) => (
+        <FileRow
+          key={entry.path}
+          entry={entry}
+          index={strip.from + i}
+          pane={pane.id}
+          mode={layout.mode}
+          columns={columns}
+          selected={pane.selected.has(entry.path)}
+          cursor={pane.cursor === entry.path}
+          cut={cut.size > 0 && cut.has(pathKey(entry.path))}
+          renaming={renaming === entry.path}
+          checkbox={checkbox}
+        />
+      ))}
+    </div>
+  );
+}

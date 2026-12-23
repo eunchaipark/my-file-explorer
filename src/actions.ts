@@ -1,0 +1,296 @@
+/** 사용자가 시키는 일. 메뉴, 단축키, 버튼, 끌어 놓기가 모두 여기를 거친다. */
+
+import type { Entry, TransferMode } from './bindings/core';
+import { host, toAppError } from './lib/host';
+import { isShortcut } from './lib/kinds';
+import { isInside, nameOf, parentOf, pathKey, samePath } from './lib/paths';
+import { core, diskOf, isFavorite } from './state/core';
+import { readDir, useDirs } from './state/dirs';
+import { startMeasuring } from './state/places';
+import { textScale } from './state/scale';
+import { shownList } from './state/shown';
+import {
+  activePane, folder, folderOf, go, openTab, pathOf, setSelection, tabFor, useTabs, type Pane, type Place,
+} from './state/tabs';
+import { confirm, notify, openDialog, report, useUi } from './state/ui';
+
+/** 오른쪽 패널이 접히는 너비. styles/shell.css의 108rem과 같다. */
+export const isNarrow = () => window.innerWidth < 1080 * textScale();
+
+const paneById = (id: string) => useTabs.getState().panes[id];
+
+/** 고른 항목. 화면에 보이는 차례대로 */
+export function selectedEntries(pane: Pane): Entry[] {
+  return shownList(pane.id)?.entries.filter((entry) => pane.selected.has(entry.path)) ?? [];
+}
+
+const undoAction = { label: '실행 취소', run: () => void host.undo() };
+
+// ── 열기 ──────────────────────────────────────────────────────
+
+/** 폴더는 이 자리에서, 파일은 기본 프로그램으로, 바로 가기는 가리키는 곳을 연다. */
+export async function openEntry(paneId: string, entry: Pick<Entry, 'path' | 'name' | 'isDir'>) {
+  if (entry.isDir) return go(paneId, folder(entry.path));
+  if (isShortcut(entry.name)) {
+    const target = await host.shortcutTarget(entry.path).catch(() => null);
+    if (target?.isDir && target.exists) return go(paneId, folder(target.path));
+    if (target && !target.exists) return missingTarget(entry.path, target.path);
+  }
+  await host.open(entry.path).catch(report);
+}
+
+async function missingTarget(link: string, target: string) {
+  const remove = await confirm({
+    title: '바로 가기가 가리키는 항목이 없습니다',
+    body: `${target}\n옮겼거나 지운 것 같습니다.`,
+    action: '바로 가기 버리기',
+  });
+  if (remove) await host.trash([link]).catch(report);
+}
+
+const MANY = 15;
+
+export async function openEntries(paneId: string, entries: Entry[]) {
+  if (entries.length === 1) return openEntry(paneId, entries[0]!);
+  if (entries.length > MANY && !(await confirm({ title: `${entries.length}개를 모두 열까요?`, action: '모두 열기' }))) return;
+  for (const entry of entries) {
+    if (entry.isDir) openTab(folder(entry.path), { activate: false });
+    else await openEntry(paneId, entry);
+  }
+}
+
+export async function openShortcutFolder(paneId: string, link: string) {
+  const target = await host.shortcutTarget(link).catch(() => null);
+  const parent = target && parentOf(target.path);
+  if (!target?.exists || !parent) return target ? missingTarget(link, target.path) : undefined;
+  go(paneId, folder(parent), [target.path]);
+}
+
+export const openWindow = (place: Place) => host.openWindow({ tabs: [tabFor(place)], active: 0 }).catch(report);
+
+/** 들어 있는 폴더를 열고 그 파일을 고른다. */
+export function revealIn(paneId: string, path: string) {
+  const parent = parentOf(path);
+  if (parent) go(paneId, folder(parent), [path]);
+}
+
+/** 경로 입력칸에 적은 것을 연다. 못 열면 까닭을 돌려준다. */
+export async function openTyped(paneId: string, text: string): Promise<string | null> {
+  if (!text.trim()) return null;
+  const found = await host.resolve(text, pathOf(paneById(paneId)));
+  switch (found.kind) {
+    case 'folder':
+      go(paneId, folder(found.path));
+      return null;
+    case 'file':
+      go(paneId, folder(found.folder), [found.path]);
+      return null;
+    case 'website':
+      return '이 주소는 파일 목록을 제공하지 않습니다';
+    case 'missing':
+      return '폴더를 찾을 수 없습니다';
+  }
+}
+
+// ── 복사, 이동 ────────────────────────────────────────────────
+
+let copied: Promise<void> = Promise.resolve();
+
+export const copyFiles = (paths: string[], cut: boolean) => {
+  if (paths.length) copied = host.copy(paths, cut).catch(report);
+};
+
+/** 연달아 눌러도 방금 복사한 것을 붙여넣는다. */
+export const pasteInto = (dir: string) => void copied.then(() => host.paste(dir)).catch(report);
+
+export const canPaste = () => core().clipboard.paths.length > 0;
+
+export async function pasteLinks(dir: string) {
+  await makeLinks(core().clipboard.paths, dir);
+}
+
+export async function makeLinks(paths: string[], dir: string) {
+  if (!paths.length) return;
+  try {
+    selectWhenListed(dir, await host.link(paths, dir));
+  } catch (error) {
+    report(error);
+  }
+}
+
+/** 같은 디스크 안에서는 이동, 다른 디스크로는 복사가 기본이다. */
+export function defaultMode(paths: string[], dir: string): TransferMode {
+  return paths.every((path) => diskOf(path) === diskOf(dir)) ? 'move' : 'copy';
+}
+
+/** 옮겨도 달라질 것이 없는 자리인지. 이미 있는 폴더, 자기 자신, 자기 안 */
+export function canDrop(paths: string[], dir: string, mode: TransferMode): boolean {
+  if (paths.some((path) => isInside(dir, path))) return false;
+  return mode === 'copy' || paths.some((path) => !samePath(parentOf(path) ?? '', dir));
+}
+
+export function transfer(mode: TransferMode, paths: string[], dir: string) {
+  if (paths.length) void host.transfer(mode, paths, dir).catch(report);
+}
+
+export function chooseFolder(mode: TransferMode, paths: string[]) {
+  openDialog({
+    kind: 'pickFolder',
+    title: mode === 'move' ? '어디로 이동할까요?' : '어디에 복사할까요?',
+    action: mode === 'move' ? '이동' : '복사',
+    start: folderOf(activePane()),
+    done: (dir) => transfer(mode, paths, dir),
+  });
+}
+
+export async function copyText(text: string, done: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // 창에 포커스가 없으면 위 방법이 막힌다.
+    const area = Object.assign(document.createElement('textarea'), { value: text });
+    document.body.append(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
+  }
+  notify(done);
+}
+
+export const copyPath = (paths: string[]) => copyText(paths.join('\r\n'), '경로를 복사했습니다');
+
+// ── 지우기 ────────────────────────────────────────────────────
+
+export function trashFiles(paths: string[]) {
+  if (paths.length) void host.trash(paths).catch(report);
+}
+
+export async function deleteFiles(paths: string[]) {
+  if (!paths.length) return;
+  const what = paths.length === 1 ? `‘${nameOf(paths[0]!)}’ 항목` : `${paths.length}개 항목`;
+  const yes = await confirm({ title: `${what}을 완전히 삭제합니다`, body: '되돌릴 수 없습니다.', action: '삭제', danger: true });
+  if (yes) void host.delete(paths).catch(report);
+}
+
+export async function purgeTrash(ids: string[] | null, count: number) {
+  if (count === 0) return;
+  const title = ids ? `${count}개 항목을 완전히 삭제합니다` : `휴지통에 있는 ${count}개 항목을 모두 삭제합니다`;
+  const yes = await confirm({ title, body: '되돌릴 수 없습니다.', action: ids ? '삭제' : '휴지통 비우기', danger: true });
+  if (yes) await host.purge(ids).catch(report);
+}
+
+// ── 만들기와 이름 ─────────────────────────────────────────────
+
+/** 새로 생긴 항목이 목록에 나타나면 고른다. */
+export function selectWhenListed(dir: string, paths: string[], then?: () => void) {
+  void readDir(dir).then(() => {
+    const pane = activePane();
+    if (!paths.length || !samePath(folderOf(pane) ?? '', dir)) return;
+    const wanted = new Set(paths.map(pathKey));
+    const found = useDirs.getState()[pathKey(dir)]?.entries.filter((entry) => wanted.has(pathKey(entry.path))) ?? [];
+    if (!found.length) return;
+    setSelection(pane.id, found.map((entry) => entry.path), found[0]!.path);
+    then?.();
+  });
+}
+
+async function make(dir: string, create: () => Promise<string>) {
+  try {
+    const path = await create();
+    selectWhenListed(dir, [path], () => startRename(activePane().id, path));
+  } catch (error) {
+    report(error);
+  }
+}
+
+export const newFolder = (dir: string) => make(dir, () => asAdmin((admin) => host.newFolder(dir, admin)));
+export const newFile = (dir: string, ext: string) => make(dir, () => host.newFile(dir, ext));
+export const newShortcut = (dir: string) => void host.newShortcut(dir).catch(report);
+
+/** 권한이 없으면 관리자 권한으로 할지 묻고, 그러자고 하면 Windows의 확인 창을 거쳐 이어서 한다. */
+async function asAdmin<T>(work: (admin: boolean) => Promise<T>): Promise<T> {
+  try {
+    return await work(false);
+  } catch (error) {
+    if (toAppError(error).code !== 'accessDenied' || !core().onWindows) throw error;
+    const yes = await confirm({
+      title: '관리자 권한이 필요합니다',
+      body: 'Windows의 확인 창이 나오면 허용해 주세요.',
+      action: '계속',
+    });
+    if (!yes) throw { ...toAppError(error), code: 'cancelled' };
+    return work(true);
+  }
+}
+
+export function startRename(pane: string, path: string) {
+  const index = shownList(pane)?.entries.findIndex((entry) => entry.path === path) ?? -1;
+  if (index >= 0) shownList(pane)!.reveal(index);
+  useUi.setState({ renaming: { pane, path } });
+}
+
+/** 하나면 그 자리에서, 여러 개면 창을 띄워 이름을 바꾼다. */
+export function renameSelected(pane: Pane) {
+  const entries = selectedEntries(pane);
+  if (entries.length === 1) startRename(pane.id, entries[0]!.path);
+  else if (entries.length > 1) {
+    openDialog({ kind: 'renameMany', paths: entries.map((entry) => entry.path), name: entries[0]!.name });
+  }
+}
+
+/** 이름을 바꾼다. 못 바꾸면 까닭을 던진다. */
+export async function renameEntry(entry: Pick<Entry, 'path' | 'name'>, name: string): Promise<string> {
+  if (name === entry.name) return entry.path;
+  const path = await asAdmin((admin) => host.rename(entry.path, name, admin));
+  const dir = parentOf(entry.path);
+  if (dir) selectWhenListed(dir, [path]);
+  return path;
+}
+
+// ── 즐겨찾기 ──────────────────────────────────────────────────
+
+export async function addFavorite(path: string, at: number | null = null) {
+  try {
+    const added = await host.addFavorite(path, null, at);
+    notify(added ? '즐겨찾기에 등록했습니다' : '이미 등록한 폴더입니다');
+  } catch (error) {
+    report(error);
+  }
+}
+
+export async function removeFavorite(id: number) {
+  try {
+    await host.removeFavorite(id);
+    notify('즐겨찾기에서 뺐습니다', undoAction);
+  } catch (error) {
+    report(error);
+  }
+}
+
+export function toggleFavorite(path: string) {
+  if (!isFavorite(core(), path)) return void addFavorite(path);
+  const favorite = core().favorites.find((item) => samePath(item.path, path));
+  if (favorite) void removeFavorite(favorite.id);
+}
+
+// ── Windows ───────────────────────────────────────────────────
+
+/** 원래 탐색기의 메뉴. 고른 것이 없으면 폴더의 빈 곳을 누른 메뉴다. */
+export function windowsMenu(pane: Pane, x: number, y: number) {
+  const paths = [...pane.selected];
+  const dir = folderOf(pane);
+  if (paths.length) void host.windowsMenu(paths, false, x, y).catch(report);
+  else if (dir) void host.windowsMenu([dir], true, x, y).catch(report);
+}
+
+export const showProperties = (paths: string[]) => void host.showProperties(paths).catch(report);
+export const openTerminal = (dir: string) => void host.openTerminal(dir).catch(report);
+
+
+// ── 폴더 크기 ─────────────────────────────────────────────────
+
+/** 크기를 센다. 결과는 오른쪽 패널에 나오므로 접혀 있으면 잠깐 연다. */
+export function measureFolder(path: string) {
+  startMeasuring(path);
+  if (!core().settings.rightPanel || isNarrow()) useUi.setState({ panelOver: true });
+}

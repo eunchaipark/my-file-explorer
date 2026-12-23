@@ -1,0 +1,236 @@
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { renameEntry, startRename } from '../actions';
+import type { Entry, SortKey, ViewMode } from '../bindings/core';
+import { fileSize, fullDate, when } from '../lib/format';
+import { toAppError } from '../lib/host';
+import { kindOf } from '../lib/kinds';
+import { explain } from '../lib/messages';
+import { splitName } from '../lib/paths';
+import { shownName, useCore } from '../state/core';
+import { shownList } from '../state/shown';
+import { notify, useUi } from '../state/ui';
+import { CheckBox, EntryName, FileIcon } from './parts';
+
+export interface ListColumn {
+  key: SortKey | 'where';
+  label: string;
+  /** 글자 크기 100%일 때의 너비 */
+  width: number;
+  end?: boolean;
+  text: (entry: Entry) => string;
+  tip?: (entry: Entry) => string;
+}
+
+/** 아이콘을 놓는 자리와 아이콘의 크기 */
+const PICTURE: Partial<Record<ViewMode, [box: number, icon: number]>> = {
+  extraLarge: [144, 72], large: [80, 48], medium: [48, 32], tiles: [32, 32], content: [32, 32],
+};
+
+interface Props {
+  entry: Entry;
+  index: number;
+  pane: string;
+  mode: ViewMode;
+  columns: ListColumn[];
+  selected: boolean;
+  cursor: boolean;
+  cut: boolean;
+  renaming: boolean;
+  checkbox: boolean;
+}
+
+export const FileRow = memo(function FileRow(props: Props) {
+  const { entry, index, pane, mode, columns, selected, cursor, cut, renaming, checkbox } = props;
+  const check = checkbox && <span data-check><CheckBox checked={selected} /></span>;
+  const [box, size] = PICTURE[mode] ?? [16, 16];
+  const icon = <FileIcon entry={entry} size={size} />;
+  const picture = <span className="pic" data-grip style={{ width: box, height: box }}>{icon}</span>;
+  const name = renaming ? <RenameField entry={entry} pane={pane} index={index} /> : <EntryName entry={entry} />;
+  const grip = (inside: ReactNode) => <span className="grip" data-grip={renaming ? undefined : ''}>{inside}</span>;
+
+  const inside = () => {
+    switch (mode) {
+      case 'details':
+        return (
+          <>
+            <span className="first">
+              {check}{grip(<>{icon}{name}</>)}
+            </span>
+            {columns.map((column) => (
+              <span key={column.key} className="cell" data-end={column.end || undefined} data-tip={column.tip?.(entry)} data-tip-short={column.tip && ''}>
+                {column.text(entry)}
+              </span>
+            ))}
+          </>
+        );
+      case 'list':
+      case 'small':
+        return <>{check}{grip(<>{icon}{name}</>)}</>;
+      case 'tiles':
+        return (
+          <>
+            {check}{picture}
+            <span className="lines">
+              {grip(name)}
+              <span className="cell">{kindOf(entry).label}{entry.isDir ? '' : ` · ${fileSize(entry.size)}`}</span>
+            </span>
+          </>
+        );
+      case 'content':
+        return (
+          <>
+            {check}{picture}
+            <span className="lines">{grip(name)}<span className="cell">{kindOf(entry).label}</span></span>
+            <span className="lines aside">
+              <span className="cell" data-tip={fullDate(entry.modified)} data-tip-short="">{when(entry.modified)}</span>
+              <span className="cell">{entry.isDir ? '' : fileSize(entry.size)}</span>
+            </span>
+          </>
+        );
+      default:
+        return (
+          <>
+            {check}{picture}
+            {renaming ? name : <GridName entry={entry} />}
+          </>
+        );
+    }
+  };
+
+  return (
+    <div
+      className="row"
+      role="option"
+      aria-selected={selected}
+      data-i={index}
+      data-cursor={cursor || undefined}
+      data-cut={cut || undefined}
+      data-hidden={entry.hidden || undefined}
+      data-drop-dir={entry.isDir ? entry.path : undefined}
+    >
+      {inside()}
+    </div>
+  );
+});
+
+let pen: CanvasRenderingContext2D | null = null;
+const widthOf = (text: string, font: string) => {
+  pen ??= document.createElement('canvas').getContext('2d')!;
+  pen.font = font;
+  return pen.measureText(text).width;
+};
+
+/** 두 줄에 들어가도록 줄인 이름. 파일은 가운데를, 폴더는 끝을 줄인다. */
+function shorten(text: string, isDir: boolean, room: number, font: string): string {
+  if (widthOf(text, font) <= room) return text;
+  const chars = [...text];
+  const dot = text.lastIndexOf('.');
+  const tail = isDir ? 0 : Math.min(3 + (dot > 0 ? Math.min(9, [...text.slice(dot)].length) : 0), chars.length);
+  const end = `…${chars.slice(chars.length - tail).join('')}`;
+  let [low, high] = [0, chars.length - tail];
+  while (low < high) {
+    const middle = (low + high + 1) >> 1;
+    if (widthOf(chars.slice(0, middle).join('') + end, font) <= room) low = middle;
+    else high = middle - 1;
+  }
+  return chars.slice(0, low).join('') + end;
+}
+
+function GridName({ entry }: { entry: Entry }) {
+  const showExtensions = useCore((state) => state.settings.showExtensions);
+  const full = shownName(entry, showExtensions);
+  const ref = useRef<HTMLSpanElement>(null);
+  const [text, setText] = useState(full);
+  useLayoutEffect(() => {
+    const element = ref.current?.parentElement;
+    if (!element) return;
+    const fit = () => {
+      const style = getComputedStyle(element);
+      const width = element.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
+      setText(shorten(full, entry.isDir, width * 1.85, `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`));
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [full, entry.isDir]);
+  return <span ref={ref} className="label" data-grip data-tip={full} data-tip-short={text === full ? undefined : ''}>{text}</span>;
+}
+
+const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
+
+/** 이름을 그 자리에서 고친다. 확장자는 빼고 골라 둔다. */
+function RenameField({ entry, pane, index }: { entry: Entry; pane: string; index: number }) {
+  const showExtensions = useCore((state) => state.settings.showExtensions);
+  const [stem, ext] = splitName(entry.name, entry.isDir);
+  // 화면에 확장자가 없으면 고치는 칸에도 없고, 원래 것을 그대로 붙인다.
+  const hidden = shownName(entry, showExtensions) === stem.normalize('NFC') ? ext : '';
+  const [text, setText] = useState(() => (hidden ? stem : entry.name).normalize('NFC'));
+  const [problem, setProblem] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const done = useRef(false);
+
+  useEffect(() => {
+    input.current?.focus();
+    input.current?.setSelectionRange(0, stem.normalize('NFC').length);
+  }, [stem]);
+
+  const close = () => {
+    done.current = true;
+    useUi.setState({ renaming: null });
+  };
+  const commit = async (then?: () => void) => {
+    if (done.current) return;
+    done.current = true;
+    const name = text.trim() + hidden;
+    const same = name === entry.name || name === entry.name.normalize('NFC');
+    try {
+      if (!same) await renameEntry(entry, name);
+      close();
+      then?.();
+    } catch (error) {
+      const failed = toAppError(error);
+      if (failed.code === 'cancelled') return close();
+      done.current = false;
+      // 다른 곳을 누르고 떠났으면 원래 이름으로 두고 알림만 띄운다.
+      if (document.activeElement === input.current) return setProblem(explain(failed));
+      close();
+      notify(explain(failed));
+    }
+  };
+
+  return (
+    <>
+      <input
+        ref={input}
+        className="field rename"
+        value={text}
+        aria-label="새 이름"
+        aria-invalid={problem !== null}
+        spellCheck={false}
+        onChange={(event) => {
+          setText(event.target.value);
+          setProblem(null);
+        }}
+        onBlur={() => void commit()}
+        onKeyDown={(event) => {
+          event.stopPropagation();
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === 'Enter') void commit(() => shownList(pane)?.focus());
+          else if (event.key === 'Escape') {
+            close();
+            shownList(pane)?.focus();
+          } else if (event.key === 'Tab') {
+            event.preventDefault();
+            const next = shownList(pane)?.entries[index + (event.shiftKey ? -1 : 1)];
+            void commit(() => next && startRename(pane, next.path));
+          }
+        }}
+        onPointerDown={stop}
+        onDoubleClick={stop}
+        onContextMenu={stop}
+      />
+      {problem && <span className="rename-note" role="alert">{problem}</span>}
+    </>
+  );
+}

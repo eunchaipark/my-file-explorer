@@ -1,0 +1,97 @@
+/** 화면에서 쓰는 경로 계산. 규칙은 핵심의 paths.rs와 같다. */
+
+let onWindows = true;
+
+export function setWindowsPaths(value: boolean) {
+  onWindows = value;
+}
+
+const separator = () => (onWindows ? '\\' : '/');
+
+function trimEnd(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, '');
+  return trimmed === '' ? '/' : trimmed;
+}
+
+/** 같은 경로인지 비교할 때 쓰는 값. Windows는 대소문자를 가리지 않는다. */
+export function pathKey(path: string): string {
+  const base = trimEnd(path);
+  return onWindows ? base.replaceAll('/', '\\').toLowerCase() : base;
+}
+
+export const samePath = (a: string, b: string) => pathKey(a) === pathKey(b);
+
+/** `child`가 `parent` 자신이거나 그 안에 있는지 */
+export function isInside(child: string, parent: string): boolean {
+  const [a, b] = [pathKey(child), pathKey(parent)];
+  return a === b || a.startsWith(b.endsWith(separator()) ? b : b + separator());
+}
+
+/** 네트워크 전체. 그 안에 컴퓨터가 있고, 컴퓨터 안에 공유 폴더가 있다. */
+const NETWORK = '\\\\';
+
+/** 내 컴퓨터에 설치한 Linux가 모여 있는 곳. 주소만 다른 컴퓨터처럼 생겼다. */
+export const isLinux = (server: string) => /^wsl(\.localhost|\$)$/i.test(server);
+
+/** 다른 컴퓨터에 있는 곳이면 그 컴퓨터의 이름. 네트워크 전체면 빈 글자다. */
+export const computerOf = (path: string): string | null => (onWindows ? (/^\\\\([^\\/]*)/.exec(path)?.[1] ?? null) : null);
+
+/**
+ * `\\서버`에서 서버의 이름. 네트워크 전체면 빈 글자, 폴더면 null.
+ * 여기에는 파일이 아니라 컴퓨터나 공유 폴더가 들어 있어서 목록을 보는 것만 할 수 있다.
+ */
+export function serverOf(path: string): string | null {
+  const name = onWindows ? /^\\\\([^\\/]*)\\*$/.exec(path)?.[1] : undefined;
+  return name === undefined || name === '?' || name === '.' ? null : name;
+}
+
+/** 이 경로가 있는 드라이브나 공유 폴더 */
+export function volumeOf(path: string): string {
+  return (onWindows && /^\\\\[^\\]+\\[^\\]+/.exec(path)?.[0]) || crumbs(path)[0]!.path;
+}
+
+export interface Crumb {
+  name: string;
+  path: string;
+}
+
+/** 맨 위부터 이 폴더까지. 다른 컴퓨터의 폴더는 네트워크에서, Linux의 폴더는 Linux에서 시작한다. */
+export function crumbs(path: string): Crumb[] {
+  const sep = separator();
+  const server = computerOf(path);
+  if (server !== null) {
+    const top = NETWORK + server;
+    const list = isLinux(server) ? [{ name: 'Linux', path: top }]
+      : [{ name: '네트워크', path: NETWORK }, ...(server ? [{ name: server, path: top }] : [])];
+    for (const name of path.slice(top.length).split(/[\\/]+/).filter(Boolean)) {
+      list.push({ name, path: `${list.at(-1)!.path}${sep}${name}` });
+    }
+    return list;
+  }
+  const root = onWindows ? (/^[a-z]:\\?/i.exec(path)?.[0] ?? '') : '/';
+  if (!path.startsWith(root) || root === '') return [{ name: path, path }];
+  const top = /^[a-z]:$/i.test(root) ? `${root}\\` : root;
+  const list: Crumb[] = [{ name: /^[a-z]:\\$/i.test(top) ? top.slice(0, 2) : trimEnd(top), path: top }];
+  let at = top;
+  for (const name of path.slice(root.length).split(/[\\/]+/).filter(Boolean)) {
+    at = at.endsWith(sep) ? at + name : at + sep + name;
+    list.push({ name, path: at });
+  }
+  return list;
+}
+
+export const parentOf = (path: string): string | null => crumbs(path).at(-2)?.path ?? null;
+
+export const nameOf = (path: string): string => crumbs(path).at(-1)?.name ?? path;
+
+export function join(dir: string, name: string): string {
+  return /[\\/]$/.test(dir) ? dir + name : dir + separator() + name;
+}
+
+/** 이름과 확장자(점 포함). 폴더와 `.gitignore`는 통째로 이름이다. */
+export function splitName(name: string, isDir: boolean): [string, string] {
+  const dot = name.lastIndexOf('.');
+  return isDir || dot <= 0 ? [name, ''] : [name.slice(0, dot), name.slice(dot)];
+}
+
+export const extOf = (name: string): string => splitName(name, false)[1].slice(1).toLowerCase();

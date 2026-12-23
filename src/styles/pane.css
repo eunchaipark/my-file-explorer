@@ -1,0 +1,149 @@
+.pane {
+  container: pane / inline-size;
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+}
+.pane + .pane { border-left: 1px solid var(--border); animation: from-right var(--t-panel) var(--ease); }
+.pane-body { position: relative; flex: 1; min-height: 0; }
+.scroller { height: 100%; overflow: hidden auto; padding-top: var(--h-bar); }
+.scroller::-webkit-scrollbar-track { margin-top: var(--h-bar); }
+
+/* ── 위쪽 막대 ───────────────────────────────────────────── */
+
+.toolbar {
+  position: absolute;
+  z-index: 10;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--h-bar);
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
+  backdrop-filter: blur(20px);
+}
+
+.path { position: relative; display: flex; flex: 1 1 0; align-items: center; min-width: 0; height: 100%; }
+.crumbs { display: flex; flex: 0 1 auto; align-items: center; min-width: 0; }
+.crumbs button {
+  flex: none;
+  height: var(--h-compact);
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transition: background var(--t-hover);
+}
+.crumbs button:hover { background: var(--bg-hover); }
+.crumbs button[aria-current] {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-primary);
+  font-size: var(--f-14);
+  font-weight: 600;
+}
+.crumbs > svg { color: var(--text-tertiary); }
+.path-space { flex: 1 1 0; align-self: stretch; min-width: 0; cursor: text; }
+.path .field { margin-right: 4px; }
+
+.suggest {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% - 4px);
+  left: 8px;
+  right: 4px;
+  max-height: 40vh;
+  overflow: hidden auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+}
+.suggest button {
+  display: block;
+  width: 100%;
+  height: var(--h-menu);
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  /* 뒤쪽이 더 중요하므로 앞을 줄인다. */
+  direction: rtl;
+  text-align: left;
+}
+.suggest button[aria-selected="true"], .suggest button:hover { background: var(--bg-hover); }
+.suggest p { padding: 4px 8px; color: var(--danger); font-size: var(--f-12); }
+
+.search { position: relative; flex: none; width: calc(32px + 16rem); margin-right: 4px; }
+.search > svg { position: absolute; top: 50%; left: 8px; color: var(--text-secondary); transform: translateY(-50%); pointer-events: none; }
+.search .field { padding: 0 8px 0 32px; }
+.search[data-filled] .field { padding-right: 28px; }
+.search > .icon-button { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); }
+.toolbar > .search-open { display: none; }
+
+.star { color: var(--text-secondary); }
+.star[aria-pressed="true"] { color: var(--text-primary); }
+.view-toggle { margin-right: 4px; }
+.view-toggle button { padding: 0; }
+
+/* 자리가 모자라면 찾기 칸은 돋보기만 남기고, 누르면 경로 자리에 펼친다. */
+@container pane (width < 56rem) {
+  .toolbar [data-wide] { display: none; }
+  .toolbar > .search:not([data-open]) { display: none; }
+  .toolbar > .search-open { display: inline-grid; }
+  .toolbar > .search[data-open] { flex: 1; width: auto; }
+  .toolbar:has(> .search[data-open]) > :is(.path, .search-open) { display: none; }
+}
+
+/* ── 맨 아래 줄 ──────────────────────────────────────────── */
+
+.status {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s-16);
+  min-height: var(--h-control);
+  padding: 0 24px;
+  color: var(--text-secondary);
+  font-size: var(--f-12);
+}
+.status-button { flex: none; margin-left: auto; border-radius: var(--radius-xs); color: var(--text-primary); font-weight: 500; }
+.status-button:hover { text-decoration: underline; }
+
+/* ── 목록 대신 보이는 안내 ───────────────────────────────── */
+
+.empty {
+  position: absolute;
+  inset: var(--h-bar) 0 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-16);
+  padding: var(--s-24);
+  overflow: hidden auto;
+  color: var(--text-secondary);
+  text-align: center;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.empty > div { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s-8); }
+
+/* 0.15초 안에 열리면 보이지 않는다. */
+.skeleton { padding: 0 24px; animation: appear var(--t-move) 150ms both; }
+.skeleton > i { display: flex; align-items: center; height: var(--h-control); }
+.skeleton > i::before {
+  content: "";
+  width: var(--w, 40%);
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--bg-subtle);
+}
+.slow { animation: appear var(--t-move) 1s both; }
+.path-room { display: flex; flex: 1; align-items: center; min-width: 0; height: 100%; }
+.crumbs .icon-button { height: var(--h-compact); }
