@@ -9,6 +9,7 @@ import { wasDrag, watchDrag } from '../drag';
 import { jamo, startsWith } from '../lib/hangul';
 import { kindOf } from '../lib/kinds';
 import { boxOf, EDGE, inArea, makeLayout, stepFrom, stripOf, stripSize, type Box, type Layout } from '../lib/layout';
+import { useSoftChange } from '../lib/motion';
 import { pathKey } from '../lib/paths';
 import type { Group } from '../lib/sort';
 import { useCore } from '../state/core';
@@ -101,6 +102,9 @@ export function FileList(props: FileListProps) {
     [view.mode, groups, width, height, bar, scale, compact],
   );
   const shownColumns = useMemo(() => fitColumns(columns, width, scale), [columns, width, scale]);
+  const rows = useRef<HTMLDivElement>(null);
+  // 나란히 보면 열이 줄어들므로 그때도 부드럽게 바꾼다.
+  useSoftChange(rows, `${view.mode}|${view.sort}|${view.descending}|${view.group}|${header}`);
   const settling = useSettling(entries, `${view.mode}|${view.sort}|${view.descending}|${view.group}|${pane.query}|${width}`, ready);
 
   const keyOf = useCallback(
@@ -321,7 +325,7 @@ export function FileList(props: FileListProps) {
       pick(index, event);
       // 고른 항목의 이름을 다시 천천히 누르면 이름을 바꾼다.
       if (alone && !held && !singleClick && event.detail === 1 && dir && (event.target as Element).closest('.name, .cut, .label')) {
-        slowClick.current = window.setTimeout(() => act.startRename(pane.id, entry.path), 500);
+        slowClick.current = window.setTimeout(() => void act.startRename(pane.id, entry.path), 500);
       }
     }
     if (singleClick && !held && (event.target as Element).closest('[data-grip]')) onOpen([entry]);
@@ -399,7 +403,6 @@ export function FileList(props: FileListProps) {
       className="list"
       style={style}
       data-mode={view.mode}
-      data-motion={pane.motion ?? undefined}
       data-settle={settling || undefined}
       data-keys={byKeys || undefined}
       data-pane={pane.id}
@@ -431,7 +434,7 @@ export function FileList(props: FileListProps) {
         {header && (
           <ColumnHeader view={view} columns={shownColumns} onSort={props.onSort!} onResize={props.onResize} />
         )}
-        <div className="rows" style={layout.sideways ? { width: total + EDGE * 2, height: height - bar - 20, marginTop: 8 } : { height: total, marginTop: header ? 0 : 8, marginBottom: docked ? 72 : 8 }}>
+        <div ref={rows} className="rows" style={layout.sideways ? { width: total + EDGE * 2, height: height - bar - 20, marginTop: 8 } : { height: total, marginTop: header ? 0 : 8, marginBottom: docked ? 72 : 8 }}>
           {virtual.getVirtualItems().map((item) => (
             <StripView key={item.key} {...{ layout, entries, pane, cut, renaming }} index={item.index} columns={shownColumns} checkbox={checkboxes} start={item.start - (layout.sideways ? 0 : top)} />
           ))}

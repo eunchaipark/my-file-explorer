@@ -1,6 +1,4 @@
 .list { position: absolute; inset: 0; }
-.list[data-motion="forward"] .rows { animation: from-right var(--t-move) var(--ease); }
-.list[data-motion="back"] .rows { animation: from-left var(--t-move) var(--ease); }
 .list .scroller { overflow: hidden auto; }
 .list[data-mode="list"] .scroller { overflow: auto hidden; }
 /* 글자를 받는 칸. 한글도 목록에서 바로 칠 수 있게 늘 포커스를 갖는다. */
@@ -30,6 +28,8 @@
 .column > button:first-child { display: flex; flex: 1; align-items: center; gap: var(--s-4); min-width: 0; border-radius: var(--radius-xs); }
 .column[data-end] > button:first-child { justify-content: flex-end; }
 .column[aria-sort] { color: var(--text-primary); }
+.column svg { transition: rotate var(--t-move) var(--ease); }
+.column svg[data-down] { rotate: 180deg; }
 .column-grip { position: absolute; z-index: 1; top: 4px; bottom: 4px; left: -10px; width: 9px; cursor: col-resize; }
 .column-grip::after { content: ""; position: absolute; inset: 4px 4px 4px auto; width: 1px; background: var(--border); opacity: 0; transition: opacity var(--t-hover); }
 .columns:hover .column-grip::after { opacity: 1; }
@@ -42,11 +42,13 @@
   position: relative;
   min-width: 0;
   border-radius: var(--radius-sm);
+  transition: background var(--t-hover);
 }
 .row :is(svg, img) { flex: none; color: var(--text-secondary); }
 .grip { display: flex; align-items: center; align-self: stretch; gap: var(--s-8); min-width: 0; }
 .row:hover { background: var(--bg-hover); }
-.row[aria-selected="true"] { background: var(--accent-soft); }
+/* 고른 표시는 누르는 즉시 나온다. */
+.row[aria-selected="true"] { background: var(--accent-soft); transition-duration: 0s; }
 .row[aria-selected="true"] :is(svg, .cell) { color: var(--text-primary); }
 .list[data-keys] .row[data-cursor]::after {
   content: "";

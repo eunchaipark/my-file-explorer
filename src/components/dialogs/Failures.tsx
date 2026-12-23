@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { count } from '../../lib/format';
 import { host } from '../../lib/host';
 import { explain } from '../../lib/messages';
-import { core, useCore } from '../../state/core';
+import { core, isRemote, useCore } from '../../state/core';
 import { closeDialog, report } from '../../state/ui';
 import { Button, Name } from '../parts';
 import { Dialog } from './Dialog';
@@ -39,7 +39,7 @@ export function Failures({ id }: { id: number }) {
         <>
           <Button onClick={run(dismiss)}>건너뛰기</Button>
           {has('noRecycleBin') ? <Button kind="danger" onClick={run(deleteForever)}>완전히 삭제</Button>
-            : has('accessDenied') && core().onWindows ? (
+            : has('accessDenied') && core().onWindows && !failures.some((failure) => isRemote(failure.path)) ? (
               <>
                 <Button onClick={run(() => host.retryJob(id))}>다시 시도</Button>
                 <Button kind="primary" autoFocus onClick={run(() => host.elevateJob(id))}>관리자 권한으로 계속</Button>

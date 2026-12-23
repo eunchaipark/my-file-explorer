@@ -1,0 +1,238 @@
+/**
+ * 방금 만든 설치 파일을 진짜 Windows에 설치하고, 사람이 하듯 켜서 눌러 본다. 배포할 때 GitHub가 돌린다.
+ *
+ * 설치된 앱, 사용자 계정, 공유 폴더를 건드리므로 쓰고 있는 컴퓨터에서는 돌리지 않는다.
+ * 리눅스에서는 다른 시험처럼 창만 가짜인 앱으로 돌아서, 누르는 순서가 맞는지를 본다.
+ */
+
+import { chromium, expect, test as base, type Browser } from '@playwright/test';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { App } from './app';
+
+const WINDOWS = process.platform === 'win32';
+const ROOT = join(import.meta.dirname, '..');
+const NAME = '나만의 파일 탐색기';
+const PROGRAM = 'my-file-explorer.exe';
+const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string };
+/** 배포한 다음에는 바로 앞 버전을 설치해, 업데이트 버튼으로 이 버전이 되는지 본다. */
+const { EXPLORER_PREVIOUS: previous, LOCALAPPDATA = '', APPDATA = '' } = process.env;
+const DATA = join(APPDATA, 'kr.my-file-explorer');
+/** WebView2의 화면을 밖에서 누를 수 있게 하는 설정 */
+const REMOTE = ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS', '--remote-debugging-port=9333'] as const;
+const DOOR = 'http://127.0.0.1:9333';
+const PASSWORD = 'Bareun-s3cret';
+
+const run = (program: string, ...args: string[]) => execFileSync(program, args, { stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+/** 지울 것이 없어도 괜찮을 때 */
+const attempt = (program: string, ...args: string[]) => void spawnSync(program, args);
+
+class Installed extends App {
+  private browser!: Browser;
+
+  override async start() {
+    spawn(join(LOCALAPPDATA, NAME, PROGRAM), { env: { ...process.env, [REMOTE[0]]: REMOTE[1] }, detached: true, stdio: 'ignore' }).unref();
+    await this.attach();
+  }
+
+  /** 켜진 앱의 화면에 붙는다. */
+  async attach() {
+    await expect(async () => {
+      this.browser = await chromium.connectOverCDP(DOOR);
+      this.page = this.browser.contexts()[0]!.pages()[0]!;
+      await this.page.waitForSelector('.shell', { timeout: 5_000 });
+    }).toPass({ timeout: 90_000 });
+    this.page.on('pageerror', (error) => this.problems.push(String(error.stack ?? error)));
+  }
+
+  /** 화면이 사라질 때까지 기다린다. */
+  override over = () => new Promise<void>((done) => {
+    if (this.browser.isConnected()) this.browser.once('disconnected', () => done());
+    else done();
+  });
+
+  override async restart() {
+    await this.page.waitForTimeout(700);
+    await this.stop();
+    await this.start();
+  }
+
+  override async stop() {
+    await this.page.locator('[data-close]').click();
+    await Installed.ended();
+  }
+
+  static async kill() {
+    attempt('taskkill', '/f', '/t', '/im', PROGRAM);
+    await Installed.ended();
+  }
+
+  /** 화면을 그리던 WebView2까지 다 끝날 때까지 기다린다. */
+  private static async ended() {
+    const running = async () => run('tasklist', '/nh', '/fi', `imagename eq ${PROGRAM}`).includes(PROGRAM)
+      || fetch(`${DOOR}/json/version`).then(() => true, () => false);
+    await expect.poll(running, { timeout: 60_000 }).toBe(false);
+  }
+}
+
+/** Windows에서는 설치한 앱의 화면을 쓰므로 브라우저를 따로 띄우지 않는다. */
+const start = WINDOWS ? base.extend({ context: async ({}, use) => use(undefined as never) }) : base;
+
+const test = start.extend<{ app: App; shoot: (name: string) => Promise<void> }>({
+  app: async ({ context }, use) => {
+    const home = mkdtempSync(join(WINDOWS ? homedir() : '/tmp', 'explorer 시험 '));
+    const app = WINDOWS ? new Installed(undefined as never, home) : new App(context, home);
+    app.files({ 'Desktop/': '', 'Documents/': '', 'Downloads/': '' });
+    // 앞의 시험에서 쓰던 기록을 지우고 처음부터 시작한다.
+    if (WINDOWS) rmSync(DATA, { recursive: true, force: true });
+    await use(app);
+    await (WINDOWS ? Installed.kill() : app.stop());
+    rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+    expect(app.problems, '화면에서 난 오류').toEqual([]);
+  },
+  /** Windows에서는 창의 테두리까지 보이게 바탕화면째로 찍는다. */
+  shoot: async ({ app }, use) => {
+    const dir = join(ROOT, 'node_modules/.installed');
+    mkdirSync(dir, { recursive: true });
+    await use(async (name) => {
+      await app.settled();
+      const file = join(dir, `${name}.png`);
+      if (!WINDOWS) return void (await app.page.screenshot({ path: file }));
+      run('powershell', '-NoProfile', '-Command', `
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $image = New-Object Drawing.Bitmap $screen.Width, $screen.Height
+        [Drawing.Graphics]::FromImage($image).CopyFromScreen($screen.Location, [Drawing.Point]::Empty, $screen.Size)
+        $image.Save('${file}')`);
+    });
+  },
+});
+
+test.beforeAll(() => {
+  if (!WINDOWS) return;
+  if (!process.env.CI) throw new Error('설치된 앱과 계정을 바꾸는 시험이라 GitHub의 컴퓨터에서만 돌립니다');
+  const built = join(ROOT, 'src-tauri/target/release/bundle/nsis');
+  run(previous ? resolve(previous) : join(built, readdirSync(built).find((file) => file.endsWith(`_${version}_x64-setup.exe`))!), '/S');
+  // 설치 프로그램이 다시 켠 앱에도 붙을 수 있게 한다.
+  run('setx', ...REMOTE);
+});
+
+if (previous) {
+  test('버튼 하나로 새 버전이 되고, 하던 그대로 다시 켜진다', async ({ app, shoot }) => {
+    app.files({ 'A/가.txt': '가' });
+    await app.start();
+    await app.go(app.path('A'));
+    await expect(app.row('가.txt')).toBeVisible();
+    const card = app.page.locator('.side-update');
+    await expect(card).toContainText(`새 버전 ${version}`, { timeout: 60_000 });
+    await shoot('업데이트 전');
+    const over = app.over();
+    await card.getByRole('button', { name: '업데이트' }).click();
+    await over;
+    // 설치 프로그램이 다시 켠 앱이다.
+    await (app as Installed).attach();
+    await expect(app.toast()).toHaveText(`${version} 버전으로 업데이트했습니다`);
+    await expect(app.row('가.txt')).toBeVisible();
+    await shoot('업데이트 후');
+  });
+} else {
+  test('켜면 첫 화면이 뜨고, 파일을 만들고 옮기고 지운 것이 진짜로 된다', async ({ app, shoot }) => {
+    app.files({ 'A/가.txt': '가', 'A/나.txt': '나', 'B/': '' });
+    await app.start();
+    const { page } = app;
+    for (const name of ['바탕화면', '다운로드', '문서', '휴지통']) await expect(app.side(name)).toBeVisible();
+    if (WINDOWS) await expect(app.side('(C:)')).toContainText(/\d(GB|TB)/);
+    await shoot('첫 화면');
+
+    await app.go(app.path('A'));
+    await expect.poll(() => app.names()).toEqual(['가.txt', '나.txt']);
+    await page.keyboard.press('Control+Shift+n');
+    await page.getByLabel('새 이름').fill('자료');
+    await page.keyboard.press('Enter');
+    await expect(app.row('자료')).toBeVisible();
+    expect(app.has('A/자료')).toBe(true);
+
+    await app.row('가.txt').click();
+    await page.keyboard.press('Control+c');
+    await app.go(app.path('B'));
+    await page.keyboard.press('Control+v');
+    await expect(app.row('가.txt')).toBeVisible();
+    expect(app.read('B/가.txt')).toBe('가');
+
+    await app.go(app.path('A'));
+    await app.row('나.txt').click();
+    await page.keyboard.press('Delete');
+    await expect(app.row('나.txt')).toHaveCount(0);
+    expect(app.has('A/나.txt')).toBe(false);
+    await page.keyboard.press('Control+z');
+    await expect(app.row('나.txt')).toBeVisible();
+    expect(app.read('A/나.txt')).toBe('나');
+    await app.row('나.txt').click({ button: 'right' });
+    await expect(app.menu('이름 변경')).toBeVisible();
+    await shoot('폴더와 메뉴');
+    await page.keyboard.press('Escape');
+
+    // 다른 프로그램이 만든 것도 저절로 보인다.
+    app.files({ 'A/밖에서 만든 것.txt': '' });
+    await expect(app.row('밖에서 만든 것.txt')).toBeVisible();
+    await app.restart();
+    await expect(app.row('밖에서 만든 것.txt')).toBeVisible();
+  });
+
+  test('공유 폴더에 로그인하고, 다시 켜면 묻지 않고 연다', async ({ app, shoot }) => {
+    app.files({ 'shares/nas/자료/바다.jpg': 10, 'shares/nas/자료/.login': `minji ${PASSWORD}\n` });
+    const folder = app.path('shares/nas/자료');
+    if (WINDOWS) {
+      attempt('net', 'share', '자료', '/delete', '/y');
+      attempt('net', 'user', 'minji', '/delete');
+      run('net', 'user', 'minji', PASSWORD, '/add');
+      run('net', 'share', `자료=${folder}`, '/grant:minji,READ');
+      run('icacls', folder, '/grant', 'minji:(OI)(CI)RX');
+    }
+    await app.start();
+    const { page } = app;
+    const dialog = page.getByRole('dialog');
+    const field = (name: string) => page.getByLabel(name, { exact: true });
+    await page.getByRole('button', { name: '주소 연결' }).click();
+    await field('주소').fill(WINDOWS ? '\\\\localhost\\자료' : folder);
+    await field('아이디').fill('minji');
+    await field('비밀번호').fill('teullin-geot');
+    await field('표시 이름').fill('집 NAS');
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByRole('alert')).toHaveText('아이디나 비밀번호가 맞지 않습니다', { timeout: 30_000 });
+    await shoot('로그인');
+    await field('비밀번호').fill(PASSWORD);
+    await page.keyboard.press('Enter');
+    await expect(app.row('바다.jpg')).toBeVisible({ timeout: 30_000 });
+    await expect(dialog).toHaveCount(0);
+
+    await app.restart();
+    await app.side('바탕화면').click();
+    await app.side('집 NAS').click();
+    await expect(app.row('바다.jpg')).toBeVisible({ timeout: 30_000 });
+    await shoot('공유 폴더');
+
+    // 비밀번호는 맡겨 두는 곳에만 있고, 앱의 데이터에는 어떤 모양으로도 없다.
+    if (WINDOWS) expect(run('cmdkey', '/list')).toContain('MyFileExplorer:');
+    const files = readdirSync(WINDOWS ? DATA : app.path('.app'), { recursive: true, withFileTypes: true }).filter((file) => file.isFile());
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const bytes = readFileSync(join(file.parentPath, file.name));
+      expect(bytes.includes(PASSWORD) || bytes.includes(Buffer.from(PASSWORD, 'utf16le')), file.name).toBe(false);
+    }
+  });
+
+  // 물어볼 주소는 배포할 때 넣는다.
+  if (WINDOWS) test('새 버전이 있는지 GitHub에 물어본다', async ({ app }) => {
+    await app.start();
+    await app.page.getByRole('button', { name: '더보기' }).first().click();
+    await app.menu('설정').click();
+    const dialog = app.page.getByRole('dialog');
+    await expect(dialog).toContainText(`버전 ${version}`);
+    await dialog.getByRole('button', { name: '업데이트 확인' }).click();
+    // 처음 배포할 때는 아직 배포한 버전이 없다.
+    await expect(dialog).toContainText(/최신 버전입니다|배포한 버전을 찾지 못했습니다/, { timeout: 30_000 });
+  });
+}

@@ -1,11 +1,12 @@
-import { Columns2, Copy, House, Minus, Pin, Plus, Square, SquarePlus, AppWindow, Trash2, X, type LucideIcon } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Columns2, Copy, House, Minus, Network, Pin, Plus, Square, SquarePlus, AppWindow, Trash2, X, type LucideIcon } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { useDrag, watchDrag } from '../drag';
 import { appWindow } from '../lib/host';
 import { diskIcon, kindOf, locationIcon } from '../lib/kinds';
+import { fadeAway, useMark, useSlide } from '../lib/motion';
 import { samePath } from '../lib/paths';
 import { openTabMenu } from '../menus';
-import { placeName, useCore, type CoreState } from '../state/core';
+import { connectionOf, placeName, useCore, type CoreState } from '../state/core';
 import { activateTab, closeTab, closeWindow, HOME, openTab, placeOf, tabPane, useTabs, type Place, type Tab } from '../state/tabs';
 import { IconButton } from './parts';
 
@@ -16,6 +17,9 @@ export function titleOf(state: CoreState, place: Place): { name: string; icon: L
   const disk = state.disks.find((other) => samePath(other.path, place.path));
   const location = state.locations.find((other) => samePath(other.path, place.path));
   const favorite = state.favorites.find((other) => samePath(other.path, place.path));
+  // 다른 컴퓨터의 폴더는 이름만으로 어디인지 알기 어려워 연결의 이름을 적는다.
+  const connection = favorite ? undefined : connectionOf(state, place.path);
+  if (connection) return { name: connection.name, icon: Network };
   const icon = disk ? diskIcon(disk) : location ? locationIcon(location) : kindOf({ name: '', path: place.path, isDir: true }).icon;
   return { name: favorite?.name ?? placeName(state, place.path), icon };
 }
@@ -57,25 +61,12 @@ export function TitleBar() {
   const payload = useDrag((state) => state.payload);
   const stripAt = useDrag((state) => state.stripAt);
   const strip = useRef<HTMLDivElement>(null);
-  const [mark, setMark] = useState<{ left: number; width: number } | null>(null);
-
-  // 고른 탭의 흰 바탕은 탭 사이를 미끄러져 다닌다.
-  useLayoutEffect(() => {
-    const element = strip.current!;
-    const place = () => {
-      const tab = element.querySelector<HTMLElement>('[aria-selected="true"]');
-      if (tab) setMark((before) => (before?.left === tab.offsetLeft && before.width === tab.offsetWidth ? before : { left: tab.offsetLeft, width: tab.offsetWidth }));
-    };
-    place();
-    const observer = new ResizeObserver(place);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [tabs, active, stripAt]);
+  // 고른 탭의 흰 바탕은 탭 사이를 미끄러져 다니고, 탭도 새 자리까지 미끄러진다.
+  const mark = useMark(strip, '[aria-selected="true"]', [tabs, active, stripAt]);
+  useSlide(strip, '.tab', tabs.map((tab) => tab.id).join('|'));
   useEffect(() => {
     strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [active, tabs.length]);
-  const settled = useRef(false);
-  useEffect(() => void (settled.current ||= mark !== null), [mark]);
 
   const folders = payload?.kind === 'files' && payload.allFolders;
   const gap = (index: number) => stripAt === index && <i key={`gap${index}`} className="tab-gap" />;
@@ -85,12 +76,12 @@ export function TitleBar() {
         ref={strip} className="tabs" role="tablist" aria-label="탭"
         onWheel={(event) => void (event.currentTarget.scrollLeft += event.deltaY || event.deltaX)}
       >
-        {mark && <i className="tab-mark" data-move={settled.current || undefined} style={{ transform: `translateX(${mark.left}px)`, width: mark.width }} />}
+        {mark && <i className="tab-mark" {...mark} />}
         {tabs.flatMap((tab, index) => [gap(index), <TabView key={tab.id} tab={tab} active={tab.id === active} />])}
         {gap(tabs.length)}
       </div>
       {folders ? (
-        <div className="tab-zones">
+        <div ref={fadeAway} className="tab-zones">
           <span data-drop-zone="tab"><SquarePlus size={16} strokeWidth={1.5} />새 탭</span>
           <span data-drop-zone="window"><AppWindow size={16} strokeWidth={1.5} />새 창</span>
         </div>

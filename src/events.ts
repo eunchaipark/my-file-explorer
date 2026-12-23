@@ -1,11 +1,12 @@
 /** 핵심이 보내는 알림을 화면의 상태에 옮긴다. */
 
-import { selectWhenListed } from './actions';
+import { selectWhenListed, undo } from './actions';
 import type { CoreEvent, Job } from './bindings/core';
 import { stripIndex, useDrag } from './drag';
-import { host, onCore } from './lib/host';
+import { host, onCore, toAppError } from './lib/host';
 import { finished } from './lib/messages';
 import { parentOf } from './lib/paths';
+import { onConnections } from './state/connections';
 import { core, useCore } from './state/core';
 import { onDirsChanged, onListingPart, onMoved } from './state/dirs';
 import { onMeasured, refreshHome, refreshTrash } from './state/places';
@@ -35,7 +36,7 @@ function finishJobs(jobs: Job[]) {
     handled.add(job.id);
     const canUndo = job.kind !== 'delete' && job.kind !== 'undo' && job.kind !== 'redo' && core().history.undo !== null;
     if (job.phase === 'done' || job.filesDone > 0 || job.kind !== 'copy') {
-      notify(finished(job), canUndo && job.phase === 'done' ? { label: '실행 취소', run: () => void host.undo() } : undefined);
+      notify(finished(job), canUndo && job.phase === 'done' ? { label: '실행 취소', run: undo } : undefined);
     }
     selectResults(job);
     if (job.kind === 'trash' || job.kind === 'delete' || job.kind === 'move') dropGone();
@@ -55,7 +56,7 @@ function dropGone() {
   const pane = activePane();
   if (!pane.found) return;
   const paths = pane.found.entries.map((entry) => entry.path);
-  void Promise.all(paths.map((path) => host.entry(path).then(() => null, () => path)))
+  void Promise.all(paths.map((path) => host.entry(path).then(() => null, (error) => (toAppError(error).code === 'notFound' ? path : null))))
     .then((gone) => dropFound(gone.filter((path) => path !== null)));
 }
 
@@ -74,6 +75,8 @@ function handle(event: CoreEvent) {
     case 'favorites':
       useCore.setState({ favorites: event.data });
       return refreshHome();
+    case 'connections':
+      return onConnections(event.data);
     case 'disks':
       return useCore.setState({ disks: event.data });
     case 'locations':
@@ -92,6 +95,8 @@ function handle(event: CoreEvent) {
     case 'textScale':
       useCore.setState({ textScale: event.data });
       return void applyTextScale(event.data);
+    case 'update':
+      return useCore.setState({ update: event.data });
     case 'listing':
       return onListingPart(event.data);
     case 'search':

@@ -1,13 +1,14 @@
 /** 여러 화면에서 함께 쓰는 작은 부품 */
 
 import { Check, type LucideIcon } from 'lucide-react';
-import { useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import type { Disk, Entry } from '../bindings/core';
 import { iconUrl } from '../lib/host';
 import { hasOwnIcon, kindOf } from '../lib/kinds';
+import { useMark } from '../lib/motion';
 import { core, shownName, useCore } from '../state/core';
 
-type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement>;
+type ButtonProps = ComponentProps<'button'>;
 
 interface IconButtonProps extends ButtonProps {
   icon: LucideIcon;
@@ -61,10 +62,17 @@ export function CheckBox({ checked }: { checked: boolean | 'indeterminate' }) {
   );
 }
 
-/** 확인란 한 줄 */
+/** 확인란 한 줄. 스페이스바로 켜고 끄며, Enter는 창의 주요 버튼을 누른 것이다. */
 export function CheckRow({ checked, onChange, label, hint }: CheckProps) {
   return (
-    <button type="button" role="checkbox" aria-checked={checked === true} className="setting" onClick={() => onChange(checked !== true)}>
+    <button
+      type="button" role="checkbox" aria-checked={checked === true} className="setting" onClick={() => onChange(checked !== true)}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        event.currentTarget.form?.requestSubmit();
+      }}
+    >
       <CheckBox checked={checked} />
       <div>
         {label}
@@ -126,8 +134,11 @@ interface SegmentedProps<T extends string> {
 
 /** 하나만 고르는 버튼 묶음 */
 export function Segmented<T extends string>({ value, options, onChange, label, className = '' }: SegmentedProps<T>) {
+  const group = useRef<HTMLDivElement>(null);
+  const mark = useMark(group, '[aria-pressed="true"]', [value]);
   return (
-    <div role="group" aria-label={label} className={`segmented ${className}`}>
+    <div ref={group} role="group" aria-label={label} className={`segmented ${className}`}>
+      {mark && <i className="segmented-mark" {...mark} />}
       {options.map(({ value: option, label: text, icon: Icon }) => (
         <button
           key={option} type="button" aria-pressed={option === value} onClick={() => onChange(option)}
@@ -143,9 +154,23 @@ export function Segmented<T extends string>({ value, options, onChange, label, c
 export type Level = 'low' | 'full' | undefined;
 
 /** 사용률 80%부터 ‘여유 적음’, 90%부터 ‘공간 부족’ */
-export function levelOf(disk: Disk): Level {
+export function levelOf(disk: Pick<Disk, 'total' | 'free'>): Level {
   const used = disk.total ? 1 - disk.free / disk.total : 0;
   return used >= 0.9 ? 'full' : used >= 0.8 ? 'low' : undefined;
+}
+
+/** `on`이 1초 넘게 이어지면 참이다. 금방 끝나는 일에는 기다리라는 말을 보이지 않는다. */
+export function useLate(on: boolean): boolean {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!on) return;
+    const timer = setTimeout(() => setLate(true), 1000);
+    return () => {
+      clearTimeout(timer);
+      setLate(false);
+    };
+  }, [on]);
+  return on && late;
 }
 
 export function LevelText({ level }: { level: Level }) {

@@ -2,7 +2,7 @@
 
 import * as act from './actions';
 import { togglePanel } from './components/Toolbar';
-import { appWindow, host } from './lib/host';
+import { appWindow } from './lib/host';
 import { openListMenu, refresh, selectAll, VIEW_MODES } from './menus';
 import { changeView, core, viewOf } from './state/core';
 import { shownList } from './state/shown';
@@ -70,10 +70,10 @@ const IN_LIST: Record<string, Run> = {
   'Ctrl+KeyX': () => dir() && act.copyFiles(paths(), true),
   'Ctrl+KeyV': () => dir() && act.pasteInto(dir()!),
   'Shift+Insert': () => dir() && act.pasteInto(dir()!),
-  'Ctrl+KeyZ': () => void host.undo(),
-  'Ctrl+KeyY': () => void host.redo(),
+  'Ctrl+KeyZ': act.undo,
+  'Ctrl+KeyY': act.redo,
   'Ctrl+KeyA': () => isHome() || selectAll(pane().id),
-  F2: () => dir() && act.renameSelected(pane()),
+  F2: () => dir() && void act.renameSelected(pane()),
   Delete: () => remove(false),
   'Ctrl+KeyD': () => remove(false),
   'Shift+Delete': () => remove(true),

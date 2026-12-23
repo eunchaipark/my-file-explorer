@@ -115,6 +115,7 @@
   box-shadow: var(--shadow-lg);
   font-weight: 500;
   pointer-events: none;
+  animation: appear var(--t-hover);
 }
 .drag-label > svg { color: var(--text-secondary); }
 
@@ -129,6 +130,7 @@ body:has(.ghost) { background: none; }
 
 /* ── 입력 창 ─────────────────────────────────────────────── */
 
+/* 로그인처럼 하던 일을 이어 가려고 묻는 창(`data-top`)은 다른 입력 창 위에 뜬다. */
 .scrim { position: fixed; z-index: 40; inset: 0; background: var(--scrim); animation: appear var(--t-move) var(--ease); }
 .dialog {
   position: fixed;
@@ -145,7 +147,15 @@ body:has(.ghost) { background: none; }
   box-shadow: var(--shadow-lg);
   animation: from-below var(--t-move) var(--ease);
 }
+/* 누를 것이 없는 창은 창 자체가 포커스를 받는다. */
+.dialog:focus-visible { outline: none; }
+.scrim[data-top] { z-index: 52; }
+.dialog[data-top] { z-index: 54; }
 .dialog > header { flex: none; padding: 24px 24px 0; }
+.dialog > header:last-child { padding-bottom: 24px; }
+.dialog > header[data-icon] { display: flex; align-items: center; gap: var(--s-12); }
+.dialog > header > svg { color: var(--text-secondary); }
+.dialog > header > div { min-width: 0; }
 .dialog > header h2 { font-size: var(--f-16); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
 .dialog > header p { margin-top: 4px; color: var(--text-secondary); white-space: pre-line; overflow-wrap: anywhere; word-break: keep-all; }
 .dialog-body { flex: 0 1 auto; min-height: 0; overflow: hidden auto; padding: 16px 24px 0; }
@@ -154,7 +164,21 @@ body:has(.ghost) { background: none; }
 
 .dialog label > span, .dialog-label { display: block; margin-bottom: 4px; color: var(--text-secondary); font-size: var(--f-12); }
 .dialog label + label, .dialog .picker + label { display: block; margin-top: var(--s-16); }
-.problem { margin-top: 4px; color: var(--danger); font-size: var(--f-12); }
+:is(.problem, .note) { margin-top: 4px; color: var(--text-secondary); font-size: var(--f-12); word-break: keep-all; overflow-wrap: anywhere; }
+.problem { color: var(--danger); }
+
+/* 이름이 위에 붙은 입력칸 */
+.entry { min-width: 0; }
+.entry > label { display: block; margin-bottom: 4px; color: var(--text-secondary); font-size: var(--f-12); }
+.entry > div:not(.fold) { position: relative; }
+.entry [data-secret] > .field { padding-right: 36px; }
+.entry .icon-button { position: absolute; top: calc(50% - 12px); right: 6px; }
+.entry:not(:first-child), .entry-pair { margin-top: var(--s-16); }
+.entry-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--s-16) var(--s-12); }
+.entry-pair > .entry { margin-top: 0; }
+.checks { margin-top: var(--s-12); }
+.checks > .setting { width: 100%; min-height: 28px; }
+.checks > .setting > .check { margin-top: calc(1rem - 8px); }
 
 .picker-list { height: 216px; margin-top: 8px; overflow: hidden auto; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-md); }
 .picker-list button { display: flex; align-items: center; gap: var(--s-8); width: 100%; min-height: var(--h-control); padding: 0 8px; border-radius: var(--radius-sm); }
@@ -170,6 +194,10 @@ body:has(.ghost) { background: none; }
 .setting .cut { flex: 1; }
 .dialog-body h3 { margin: 16px 0 4px; color: var(--text-secondary); font-size: var(--f-12); font-weight: 500; }
 .dialog-body h3:first-child { margin-top: 0; }
+
+/* 새 버전에서 바뀐 점 */
+.changes { margin: 0 0 var(--s-8); padding: var(--s-8) var(--s-12) var(--s-8) calc(var(--s-12) + 1.4rem); border-radius: var(--radius-md); background: var(--bg-subtle); font-size: var(--f-12); word-break: keep-all; overflow-wrap: anywhere; }
+.changes > li + li { margin-top: 2px; }
 
 .compare { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-8); }
 .compare > div { min-width: 0; padding: var(--s-12); border: 1px solid var(--border); border-radius: var(--radius-md); }

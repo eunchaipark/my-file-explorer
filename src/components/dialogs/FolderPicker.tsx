@@ -1,11 +1,12 @@
-import { ArrowUp } from 'lucide-react';
+import { ArrowUp, Network } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { host } from '../../lib/host';
+import { host, toAppError } from '../../lib/host';
 import { diskIcon, FOLDER, kindOf, locationIcon } from '../../lib/kinds';
-import { parentOf, pathKey, samePath, serverOf } from '../../lib/paths';
+import { pathKey, samePath, serverOf } from '../../lib/paths';
 import { compareNames } from '../../lib/sort';
-import { useCore } from '../../state/core';
+import { connectionOf, core, trail, useCore } from '../../state/core';
 import { readDir, useDirs } from '../../state/dirs';
+import { Fold } from '../Fold';
 
 interface Props {
   value: string;
@@ -17,13 +18,14 @@ interface Props {
 export function FolderPicker({ value, onChange, problem }: Props) {
   const disks = useCore((state) => state.disks);
   const known = useCore((state) => state.known);
+  const connections = useCore((state) => state.connections);
   const locations = useCore((state) => state.locations);
   const showHidden = useCore((state) => state.settings.showHidden);
   const [dir, setDir] = useState<string | null>(value || null);
   const listed = useDirs((state) => (dir === null ? undefined : state[pathKey(dir)]));
   const timer = useRef(0);
   useEffect(() => {
-    if (dir !== null) void readDir(dir);
+    if (dir !== null) void readDir(dir, false, false);
   }, [dir]);
 
   const type = (text: string) => {
@@ -31,6 +33,8 @@ export function FolderPicker({ value, onChange, problem }: Props) {
     clearTimeout(timer.current);
     timer.current = window.setTimeout(async () => {
       if (!text.trim()) return setDir(null);
+      // 글자를 치는 동안에는 접속하지 않는다. 다 적고 누르면 그때 접속한다.
+      if (connectionOf(core(), text)?.live === false) return;
       const found = await host.resolve(text, null).catch(() => null);
       if (found?.kind === 'folder') setDir(found.path);
     }, 150);
@@ -42,6 +46,7 @@ export function FolderPicker({ value, onChange, problem }: Props) {
 
   const roots = [
     ...known.map((item) => ({ path: item.path, name: item.name, icon: FOLDER.icon })),
+    ...connections.map((item) => ({ path: item.path, name: item.name, icon: Network })),
     ...disks.filter((disk) => disk.ready).map((disk) => ({ path: disk.path, name: disk.name, icon: diskIcon(disk) })),
     ...locations.map((location) => ({ path: location.path, name: location.name, icon: locationIcon(location) })),
   ];
@@ -60,10 +65,10 @@ export function FolderPicker({ value, onChange, problem }: Props) {
           aria-invalid={problem !== null} onChange={(event) => type(event.target.value)}
         />
       </label>
-      {problem && <p className="problem" role="alert">{problem}</p>}
+      <Fold open={problem !== null}><p className="problem" role="alert">{problem}</p></Fold>
       <div className="picker-list" role="listbox" aria-label="폴더 고르기">
         {dir !== null && (
-          <button type="button" onClick={() => enter(parentOf(dir))}>
+          <button type="button" onClick={() => enter(trail(core(), dir).at(-2)?.path ?? null)}>
             <ArrowUp size={16} strokeWidth={1.5} /><span className="cut">상위 폴더</span>
           </button>
         )}
@@ -86,10 +91,12 @@ export function FolderPicker({ value, onChange, problem }: Props) {
   );
 }
 
-/** 적은 것이 실제로 있는 폴더인지 확인한다. */
-export async function checkFolder(text: string): Promise<{ path: string } | { problem: string }> {
+/** 적은 것이 실제로 있는 폴더인지 확인한다. 로그인을 그만두었으면 알릴 까닭도 없다. */
+export async function checkFolder(text: string): Promise<{ path: string } | { problem: string | null }> {
   if (!text.trim()) return { problem: '폴더를 골라 주세요' };
-  const found = await host.resolve(text, null).catch(() => null);
+  const found = await host.resolve(text, null).catch((error) => (toAppError(error).code === 'cancelled' ? 'cancelled' : null));
+  if (found === 'cancelled') return { problem: null };
+  if (found?.kind === 'address') return { problem: '등록하지 않은 주소입니다. 사이드바의 ‘연결’에서 먼저 등록해 주세요' };
   if (found?.kind !== 'folder') return { problem: '폴더를 찾을 수 없습니다' };
   return serverOf(found.path) === null ? { path: found.path } : { problem: '그 안에 있는 폴더를 골라 주세요' };
 }

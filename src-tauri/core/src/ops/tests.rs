@@ -265,10 +265,7 @@ fn folders_with_the_same_name_are_merged() {
         // 건너뛴 파일만 원래 자리에 남는다.
         assert_eq!(lab.tree("C/src"), ["앨범/", "앨범/겹침.jpg"]);
         lab.undo();
-        assert_eq!(
-            lab.tree("C/src"),
-            ["앨범/", "앨범/겹침.jpg", "앨범/새 사진.jpg", "앨범/안/", "앨범/안/깊은.jpg"]
-        );
+        assert_eq!(lab.tree("C/src"), ["앨범/", "앨범/겹침.jpg", "앨범/새 사진.jpg", "앨범/안/", "앨범/안/깊은.jpg"]);
         assert_eq!(lab.tree(dst), ["앨범/", "앨범/겹침.jpg", "앨범/안/", "앨범/안/있던.jpg"]);
     }
 }

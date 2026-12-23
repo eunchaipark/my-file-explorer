@@ -20,6 +20,16 @@ pub enum ErrorCode {
     NoRecycleBin,
     /// 옮긴 뒤 확인했을 때 내용이 원본과 다름
     VerifyFailed,
+    /// 등록했지만 아직 접속하지 않은 주소
+    NotConnected,
+    LoginNeeded,
+    WrongPassword,
+    /// 계정이 막혔거나 비밀번호를 바꿔야 하는 것처럼, 다시 입력해도 소용없음
+    LoginRefused,
+    /// 같은 컴퓨터에 다른 아이디로 이미 접속해 있음
+    LoginConflict,
+    /// 보기 전용으로 연결한 곳
+    ReadOnly,
     Cancelled,
     Unsupported,
     Other,
@@ -76,7 +86,10 @@ impl<T, E: Into<AppError>> At<T> for std::result::Result<T, E> {
 
 impl From<io::Error> for AppError {
     fn from(err: io::Error) -> Self {
-        Self::new(classify(&err), err.to_string())
+        let text = err.to_string();
+        // 화면에 나올 수도 있는 말이라 뒤에 붙는 번호는 뺀다.
+        let message = text.split(" (os error").next().unwrap_or_default().trim_end();
+        Self::new(classify(&err), message)
     }
 }
 
@@ -98,8 +111,11 @@ pub fn classify_code(code: i32) -> Option<ErrorCode> {
     Some(match code {
         2 | 3 => ErrorCode::NotFound,
         5 | 19 | 65 | 395 | 1314 => ErrorCode::AccessDenied,
-        // 다른 컴퓨터에 로그인하지 않았거나 비밀번호가 다른 경우
-        86 | 1244 | 1272 | 1326 | 1327 | 1330 | 1331 | 2202 => ErrorCode::AccessDenied,
+        // 다른 컴퓨터에 로그인하지 못한 경우
+        1244 | 1311 => ErrorCode::LoginNeeded,
+        86 | 1326 => ErrorCode::WrongPassword,
+        1272 | 1327..=1331 | 1385 | 1793 | 1907 | 1909 | 2202 => ErrorCode::LoginRefused,
+        1219 => ErrorCode::LoginConflict,
         32 | 33 | 303 | 391 => ErrorCode::InUse,
         39 | 112 | 1295 => ErrorCode::DiskFull,
         80 | 183 => ErrorCode::AlreadyExists,

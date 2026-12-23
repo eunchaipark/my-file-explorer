@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { Dialogs } from './components/dialogs/Dialogs';
 import { Dock } from './components/Dock';
 import { DragLayer } from './components/DragLayer';
@@ -9,6 +9,7 @@ import { Sidebar } from './components/Sidebar';
 import { TitleBar, titleOf } from './components/TitleBar';
 import { Tooltip } from './components/Tooltip';
 import { useDrag } from './drag';
+import { fadeAway, PANEL, play } from './lib/motion';
 import { useCore } from './state/core';
 import { activeTab, placeOf, tabPane, useTabs } from './state/tabs';
 import { useUi } from './state/ui';
@@ -23,6 +24,9 @@ export function App({ onReady }: { onReady: () => void }) {
   const title = useTabs((state) => (state.tabs.length ? titleOf(useCore.getState(), placeOf(tabPane(activeTab(state), state))).name : ''));
   useEffect(() => void (document.title = title), [title]);
 
+  const main = useRef<HTMLElement>(null);
+  useWiden(main, tab?.id, tab?.panes);
+
   // 숨은 창에서는 화면을 그리는 신호가 오지 않을 수 있어, 첫 화면이 만들어지면 곧바로 창을 보여 준다.
   useLayoutEffect(onReady, []);
 
@@ -32,7 +36,7 @@ export function App({ onReady }: { onReady: () => void }) {
       <div className="shell" data-panel={(showPanel && !split) || undefined} data-over-panel={(panelOver && !split) || undefined}>
         <TitleBar />
         <Sidebar />
-        <main className="main" data-drop-main="">
+        <main ref={main} className="main" data-drop-main="">
           {tab.panes.map((id) => <PaneView key={id} id={id} split={split} />)}
           {draggingTab && !split && <SplitZone />}
           <Dock />
@@ -52,8 +56,32 @@ export function App({ onReady }: { onReady: () => void }) {
   );
 }
 
+/** 나란히 보던 것을 하나로 합치면, 남은 쪽이 제자리에서 빈자리까지 넓어진다. */
+function useWiden(main: React.RefObject<HTMLElement | null>, tab: string | undefined, panes: string[] = []) {
+  const last = useRef({ tab, panes });
+  const from = useRef<DOMRect | null>(null);
+  const [kept] = panes;
+  const paneOf = (id: string) => main.current?.querySelector(`[data-pane="${id}"]`);
+  if (last.current.panes !== panes) {
+    const before = last.current;
+    last.current = { tab, panes };
+    from.current = before.tab === tab && before.panes.length > panes.length ? (paneOf(kept!)?.getBoundingClientRect() ?? null) : null;
+  }
+  useLayoutEffect(() => {
+    const old = from.current;
+    from.current = null;
+    const pane = old && paneOf(kept!);
+    if (!pane) return;
+    const now = pane.getBoundingClientRect();
+    play(pane, [
+      { transform: `translateX(${old.left - now.left}px)`, clipPath: `inset(0 ${now.width - old.width}px 0 0)` },
+      { transform: 'none', clipPath: 'inset(0)' },
+    ], PANEL);
+  }, [panes]);
+}
+
 /** 탭을 끌어 오른쪽 끝에 놓으면 나란히 본다. */
 function SplitZone() {
   const over = useDrag((state) => state.split);
-  return <div className="split-zone" data-over={over || undefined}>나란히 보기</div>;
+  return <div ref={fadeAway} className="split-zone" data-over={over || undefined}>나란히 보기</div>;
 }

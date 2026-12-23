@@ -11,7 +11,8 @@ import { useDirs } from '../state/dirs';
 import { setQuery, type Pane } from '../state/tabs';
 import { report, useUi } from '../state/ui';
 import { FileList } from './FileList';
-import { Problem, Status, turnBack, Waiting } from './Pane';
+import { Fold } from './Fold';
+import { Problem, Status, turnBack, useLost, Waiting } from './Pane';
 import { Button } from './parts';
 
 const NONE: Entry[] = [];
@@ -29,11 +30,13 @@ export function Network({ pane, path }: { pane: Pane; path: string }) {
   }, [source, query]);
   const view = useMemo<FolderView>(() => ({ ...base, mode: 'tiles', sort: 'name', descending: false, group: null }), [base]);
   const { entries } = groups[0]!;
+  const lost = useLost(path, dir);
+  const problem = lost ? null : dir?.error;
 
   return (
     <>
       <div className="pane-body">
-        {dir?.error ? <Problem pane={pane} path={path} error={dir.error} />
+        {problem ? <Problem pane={pane} path={path} error={problem} />
           : !ready && entries.length === 0 ? <Waiting text={serverOf(path) ? '여는 중' : '찾는 중'} onCancel={() => turnBack(pane)} />
           : (
             <FileList
@@ -42,9 +45,13 @@ export function Network({ pane, path }: { pane: Pane; path: string }) {
               onMenu={(at) => void openListMenu(pane.id, at)}
             />
           )}
-        {ready && !dir?.error && entries.length === 0 && <Nothing pane={pane} path={path} searching={query !== ''} />}
+        {ready && !problem && entries.length === 0 && <Nothing pane={pane} path={path} searching={query !== ''} />}
       </div>
-      <Status pane={pane} shown={entries} total={source.length} searching={!ready && entries.length > 0} />
+      <Fold open={lost !== null}>{lost}</Fold>
+      <Status
+        pane={pane} shown={entries} total={source.length} searching={!ready && entries.length > 0}
+        unknown={source.length === 0 && (!ready || !!problem)}
+      />
     </>
   );
 }

@@ -166,7 +166,9 @@ pub fn is_ejectable(path: &Path) -> bool {
     match kind {
         // 빼 둔 디스크도 다시 꽂을 수 있다.
         DRIVE_REMOVABLE | DRIVE_CDROM | DRIVE_NO_ROOT_DIR => return true,
-        DRIVE_FIXED if std::env::var("SystemDrive").is_ok_and(|system| system.eq_ignore_ascii_case(&drive)) => return false,
+        DRIVE_FIXED if std::env::var("SystemDrive").is_ok_and(|system| system.eq_ignore_ascii_case(&drive)) => {
+            return false
+        }
         DRIVE_FIXED => {}
         _ => return false,
     }

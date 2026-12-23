@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
+import { useLeave } from '../lib/motion';
 
 const DELAY = 500;
 
@@ -19,7 +20,6 @@ interface Tip {
 /** `data-tip`이 붙은 것에 마우스를 올리면 나온다. */
 export function Tooltip() {
   const [tip, setTip] = useState<Tip | null>(null);
-  const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let timer = 0;
@@ -29,9 +29,16 @@ export function Tooltip() {
       clearTimeout(timer);
       setTip(null);
     };
+    const at = (event: PointerEvent) => (event.target instanceof Element ? event.target.closest('[data-tip]') : null);
+    // 창이 닫혀서 마우스 아래의 것이 바뀐 것으로는 띄우지 않는다. 마우스를 움직여야 가리킨 것이다.
     const over = (event: PointerEvent) => {
+      if (at(event) === target) return;
+      target = null;
+      hide();
+    };
+    const move = (event: PointerEvent) => {
       x = event.clientX;
-      const next = event.target instanceof Element ? event.target.closest('[data-tip]') : null;
+      const next = at(event);
       if (next === target) return;
       target = next;
       hide();
@@ -41,7 +48,6 @@ export function Tooltip() {
         if (text && next.isConnected && worth(next)) setTip({ text, box: next.getBoundingClientRect(), x });
       }, DELAY);
     };
-    const move = (event: PointerEvent) => void (x = event.clientX);
     document.addEventListener('pointerover', over);
     document.addEventListener('pointermove', move);
     for (const type of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(type, hide, { capture: true, passive: true });
@@ -55,16 +61,19 @@ export function Tooltip() {
     };
   }, []);
 
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (!tip || !element) return;
-    const { offsetWidth: width, offsetHeight: height } = element;
-    const middle = tip.box.width > 200 ? tip.x : tip.box.left + tip.box.width / 2;
-    const left = Math.min(Math.max(8, middle - width / 2), window.innerWidth - width - 8);
-    const below = tip.box.bottom + 6;
-    const top = below + height > window.innerHeight - 4 ? tip.box.top - height - 6 : below;
-    element.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
-  }, [tip]);
+  return tip && <Shown {...tip} />;
+}
 
-  return tip && <div ref={ref} role="tooltip" className="tip">{tip.text}</div>;
+function Shown({ text, box, x }: Tip) {
+  const ref = useLeave<HTMLDivElement>(false);
+  useLayoutEffect(() => {
+    const element = ref.current!;
+    const { offsetWidth: width, offsetHeight: height } = element;
+    const middle = box.width > 200 ? x : box.left + box.width / 2;
+    const left = Math.min(Math.max(8, middle - width / 2), window.innerWidth - width - 8);
+    const below = box.bottom + 6;
+    const top = below + height > window.innerHeight - 4 ? box.top - height - 6 : below;
+    element.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+  }, [box, x]);
+  return <div ref={ref} role="tooltip" className="tip">{text}</div>;
 }

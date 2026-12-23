@@ -3,13 +3,17 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import type {
+  Address,
   AppError,
   Boot,
+  Connection,
+  ConnectionDraft,
   CoreEvent,
   Decision,
   Entry,
   FolderView,
   FrequentFolder,
+  LoginDraft,
   Modifiers,
   NewTemplate,
   Programs,
@@ -23,6 +27,28 @@ import type {
 
 export type Dropped = 'left' | 'windowMoved';
 
+type Args = Record<string, unknown>;
+
+/** `again`이면 문제가 풀렸으니 다시 하고, `declined`면 사용자가 그만둔 것이다. */
+export type Recovery = 'again' | 'declined' | 'pass';
+let recover: (error: AppError) => Promise<Recovery> = () => Promise.resolve('pass');
+/** 로그인처럼 사용자가 답해야 풀리는 문제를 맡을 곳을 정한다. */
+export const recoverWith = (handle: typeof recover) => void (recover = handle);
+
+/** 사용자가 시킨 일. 로그인이나 수정 허용이 필요하면 물어본 다음, 하려던 일을 그대로 이어서 한다. */
+async function ask<T>(cmd: string, args?: Args, keepError = false): Promise<T> {
+  for (;;) {
+    try {
+      return await invoke<T>(cmd, args);
+    } catch (error) {
+      const problem = toAppError(error);
+      const answer = await recover(problem);
+      if (answer === 'again') continue;
+      throw answer === 'declined' && !keepError ? { ...problem, code: 'cancelled' } : problem;
+    }
+  }
+}
+
 export const host = {
   // 창
   boot: () => invoke<Boot>('boot'),
@@ -35,16 +61,24 @@ export const host = {
   dragTabEnd: () => invoke<void>('drag_tab_end'),
   dropTab: (tab: unknown, only: boolean, still: boolean) => invoke<Dropped>('drop_tab', { tab, only, still }),
 
+  // 업데이트
+  checkUpdate: () => invoke<void>('check_update'),
+  /** 잘되면 앱이 꺼졌다 켜지므로 답이 오지 않는다. */
+  installUpdate: () => invoke<void>('install_update'),
+  cancelUpdate: () => invoke<void>('cancel_update'),
+
   // 보기
-  listDir: (id: number, path: string, visit: boolean) => invoke<Entry[]>('list_dir', { id, path, visit }),
+  /** `quiet`이면 사용자가 시킨 것이 아니다. 새로 접속하지도, 로그인을 묻지도 않는다. */
+  listDir: (id: number, path: string, visit: boolean, quiet: boolean) =>
+    quiet ? invoke<Entry[]>('list_dir', { id, path, visit, quiet }) : ask<Entry[]>('list_dir', { id, path, visit, quiet }, true),
   cancel: (id: number) => invoke<void>('cancel', { id }),
   watch: (dirs: string[]) => invoke<void>('watch', { dirs }),
   entry: (path: string) => invoke<Entry>('entry', { path }),
-  resolve: (text: string, base: string | null) => invoke<Resolved>('resolve', { text, base }),
+  resolve: (text: string, base: string | null) => ask<Resolved>('resolve', { text, base }),
   complete: (text: string) => invoke<string[]>('complete', { text }),
-  folderSize: (id: number, path: string) => invoke<void>('folder_size', { id, path }),
+  folderSize: (id: number, path: string) => ask<void>('folder_size', { id, path }),
   search: (id: number, root: string, text: string, includeHidden: boolean) =>
-    invoke<void>('search_in', { id, root, text, includeHidden }),
+    ask<void>('search_in', { id, root, text, includeHidden }),
 
   // 최근 파일과 자주 가는 폴더
   recentFiles: () => invoke<RecentItem[]>('recent_files'),
@@ -55,31 +89,43 @@ export const host = {
 
   // 즐겨찾기
   addFavorite: (path: string, label: string | null = null, at: number | null = null) =>
-    invoke<boolean>('add_favorite', { path, label, at }),
+    ask<boolean>('add_favorite', { path, label, at }),
   removeFavorite: (id: number) => invoke<void>('remove_favorite', { id }),
   renameFavorite: (id: number, label: string) => invoke<void>('rename_favorite', { id, label }),
   moveFavorite: (id: number, to: number) => invoke<void>('move_favorite', { id, to }),
-  relocateFavorite: (from: string, to: string) => invoke<void>('relocate_favorite', { from, to }),
+  relocateFavorite: (from: string, to: string) => ask<void>('relocate_favorite', { from, to }),
+
+  // 연결한 주소. `task`는 기다리다가 그만둘 때 `cancel`에 넘기는 번호다.
+  readAddress: (text: string) => invoke<Address | null>('read_address', { text }),
+  addConnection: (task: number, draft: ConnectionDraft) => invoke<Connection>('add_connection', { task, draft }),
+  editConnection: (task: number, id: number, draft: ConnectionDraft) => invoke<Connection>('edit_connection', { task, id, draft }),
+  logIn: (task: number, path: string, draft: LoginDraft) => invoke<void>('log_in', { task, path, draft }),
+  reconnect: (id: number) => invoke<void>('reconnect', { id }),
+  disconnect: (id: number) => invoke<void>('disconnect', { id }),
+  removeConnection: (id: number) => invoke<void>('remove_connection', { id }),
+  renameConnection: (id: number, label: string) => invoke<void>('rename_connection', { id, label }),
+  moveConnection: (id: number, to: number) => invoke<void>('move_connection', { id, to }),
+  setReadOnly: (id: number, readOnly: boolean) => invoke<void>('set_read_only', { id, readOnly }),
 
   // 파일 작업
-  transfer: (mode: TransferMode, paths: string[], dir: string) => invoke<void>('transfer', { mode, paths, dir }),
-  link: (paths: string[], dir: string) => invoke<string[]>('link', { paths, dir }),
+  transfer: (mode: TransferMode, paths: string[], dir: string) => ask<void>('transfer', { mode, paths, dir }),
+  link: (paths: string[], dir: string) => ask<string[]>('link', { paths, dir }),
   moveTargets: () => invoke<string[]>('move_targets'),
-  trash: (paths: string[]) => invoke<void>('trash', { paths }),
-  delete: (paths: string[]) => invoke<void>('delete', { paths }),
-  rename: (path: string, name: string, admin: boolean) => invoke<string>('rename', { path, name, admin }),
-  renameMany: (paths: string[], base: string) => invoke<string[]>('rename_many', { paths, base }),
-  newFolder: (dir: string, admin: boolean) => invoke<string>('new_folder', { dir, admin }),
-  newFile: (dir: string, ext: string) => invoke<string>('new_file', { dir, ext }),
-  newShortcut: (dir: string) => invoke<void>('new_shortcut', { dir }),
+  trash: (paths: string[]) => ask<void>('trash', { paths }),
+  delete: (paths: string[]) => ask<void>('delete', { paths }),
+  rename: (path: string, name: string, admin: boolean) => ask<string>('rename', { path, name, admin }),
+  renameMany: (paths: string[], base: string) => ask<string[]>('rename_many', { paths, base }),
+  newFolder: (dir: string, admin: boolean) => ask<string>('new_folder', { dir, admin }),
+  newFile: (dir: string, ext: string) => ask<string>('new_file', { dir, ext }),
+  newShortcut: (dir: string) => ask<void>('new_shortcut', { dir }),
   newTemplates: () => invoke<NewTemplate[]>('new_templates'),
-  undo: () => invoke<void>('undo'),
-  redo: () => invoke<void>('redo'),
+  undo: () => ask<void>('undo'),
+  redo: () => ask<void>('redo'),
   pauseJob: (id: number, paused: boolean) => invoke<void>('pause_job', { id, paused }),
   cancelJob: (id: number) => invoke<void>('cancel_job', { id }),
   decide: (id: number, decisions: Decision[]) => invoke<void>('decide', { id, decisions }),
-  retryJob: (id: number) => invoke<void>('retry_job', { id }),
-  elevateJob: (id: number) => invoke<void>('elevate_job', { id }),
+  retryJob: (id: number) => ask<void>('retry_job', { id }),
+  elevateJob: (id: number) => ask<void>('elevate_job', { id }),
   dismissJob: (id: number) => invoke<void>('dismiss_job', { id }),
 
   // 휴지통
@@ -88,22 +134,23 @@ export const host = {
   purge: (ids: string[] | null) => invoke<void>('purge', { ids }),
 
   // 클립보드와 끌어 놓기
-  copy: (paths: string[], cut: boolean) => invoke<void>('copy', { paths, cut }),
-  paste: (dir: string) => invoke<void>('paste', { dir }),
-  dragOut: (paths: string[]) => invoke<void>('drag_out', { paths }),
+  copy: (paths: string[], cut: boolean) => ask<void>('copy', { paths, cut }),
+  paste: (dir: string) => ask<void>('paste', { dir }),
+  dragOut: (paths: string[]) => ask<void>('drag_out', { paths }),
   modifiers: () => invoke<Modifiers>('modifiers'),
 
   // Windows 기능
-  open: (path: string) => invoke<void>('open', { path }),
-  openWith: (path: string, program: string | null) => invoke<void>('open_with', { path, program }),
+  open: (path: string) => ask<void>('open', { path }),
+  openWith: (path: string, program: string | null) => ask<void>('open_with', { path, program }),
   programs: (path: string) => invoke<Programs>('programs', { path }),
-  runAsAdmin: (path: string) => invoke<void>('run_as_admin', { path }),
-  openTerminal: (dir: string) => invoke<void>('open_terminal', { dir }),
-  openInExplorer: (path: string) => invoke<void>('open_in_explorer', { path }),
-  showProperties: (paths: string[]) => invoke<void>('show_properties', { paths }),
+  runAsAdmin: (path: string) => ask<void>('run_as_admin', { path }),
+  openTerminal: (dir: string) => ask<void>('open_terminal', { dir }),
+  openWebsite: (url: string) => invoke<void>('open_website', { url }),
+  openInExplorer: (path: string) => ask<void>('open_in_explorer', { path }),
+  showProperties: (paths: string[]) => ask<void>('show_properties', { paths }),
   windowsMenu: (paths: string[], background: boolean, x: number, y: number) =>
-    invoke<void>('windows_menu', { paths, background, x: x * devicePixelRatio, y: y * devicePixelRatio }),
-  shortcutTarget: (path: string) => invoke<ShortcutTarget | null>('shortcut_target', { path }),
+    ask<void>('windows_menu', { paths, background, x: x * devicePixelRatio, y: y * devicePixelRatio }),
+  shortcutTarget: (path: string) => ask<ShortcutTarget | null>('shortcut_target', { path }),
 
   // 설정
   setSettings: (settings: Settings) => invoke<void>('set_settings', { settings }),

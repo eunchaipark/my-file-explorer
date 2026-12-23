@@ -45,6 +45,11 @@ svg { flex: none; display: block; }
 ::-webkit-scrollbar-thumb:hover { background: var(--text-tertiary) content-box; }
 ::-webkit-scrollbar-corner { background: none; }
 
+/* Edge가 비밀번호 칸에 넣는 버튼은 우리 버튼과 겹친다. */
+input::-ms-reveal, input::-ms-clear { display: none; }
+
+[hidden] { display: none !important; }
+
 /* 넘치는 글자는 언제나 …로 끝난다. */
 .cut { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
@@ -61,10 +66,10 @@ svg { flex: none; display: block; }
   height: 32px;
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
-  transition: background var(--t-hover);
+  transition: background var(--t-hover), opacity var(--t-hover), scale var(--t-hover);
 }
 .icon-button:hover:not(:disabled) { background: var(--bg-hover); }
-.icon-button:active:not(:disabled) { background: var(--bg-active); }
+.icon-button:active:not(:disabled) { background: var(--bg-active); scale: 0.94; }
 .icon-button:disabled { opacity: 0.4; }
 .icon-button[data-small] { width: 24px; height: 24px; }
 
@@ -80,8 +85,9 @@ svg { flex: none; display: block; }
   background: var(--bg-subtle);
   font-weight: 500;
   text-align: center;
-  transition: background var(--t-hover), opacity var(--t-hover);
+  transition: background var(--t-hover), opacity var(--t-hover), scale var(--t-hover);
 }
+.button:active:not(:disabled) { scale: 0.97; }
 .button:hover:not(:disabled) { background: color-mix(in srgb, var(--bg-subtle), var(--text-primary) 5%); }
 .button:active:not(:disabled) { background: color-mix(in srgb, var(--bg-subtle), var(--text-primary) 9%); }
 .button:disabled { opacity: 0.4; }
@@ -119,23 +125,32 @@ svg { flex: none; display: block; }
   border: 1px solid var(--text-tertiary);
   border-radius: var(--radius-xs);
   background: var(--bg-surface);
-  color: transparent;
-}
-.check[data-state="checked"], .check[data-state="indeterminate"] {
-  border-color: var(--accent);
-  background: var(--accent);
   color: var(--on-accent);
+  transition: background var(--t-hover), border-color var(--t-hover), opacity var(--t-hover);
 }
+.check > svg { opacity: 0; scale: 0.6; transition: opacity var(--t-hover), scale var(--t-move) var(--ease); }
+.check:is([data-state="checked"], [data-state="indeterminate"]) { border-color: var(--accent); background: var(--accent); }
+.check:is([data-state="checked"], [data-state="indeterminate"]) > svg { opacity: 1; scale: 1; }
 
-/* 고르는 버튼을 한데 묶은 것 */
+/* 고르는 버튼을 한데 묶은 것. 고른 것의 바탕은 버튼 사이를 미끄러져 다닌다. */
 .segmented {
+  position: relative;
   display: inline-flex;
   flex: none;
   padding: 2px;
   border-radius: var(--radius-sm);
   background: var(--bg-subtle);
 }
+.segmented-mark {
+  position: absolute;
+  inset: 2px auto 2px 0;
+  border-radius: var(--radius-xs);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+}
+:is(.segmented-mark, .tab-mark)[data-move] { transition: transform var(--t-move) var(--ease), width var(--t-move) var(--ease); }
 .segmented button {
+  position: relative;
   display: grid;
   place-items: center;
   min-width: 32px;
@@ -144,16 +159,12 @@ svg { flex: none; display: block; }
   border-radius: var(--radius-xs);
   color: var(--text-secondary);
   white-space: nowrap;
-  transition: background var(--t-hover), color var(--t-hover);
+  transition: color var(--t-hover);
 }
-.segmented button[aria-pressed="true"], .segmented button[data-state="on"] {
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-sm);
-  color: var(--text-primary);
-}
+.segmented button:is(:hover, [aria-pressed="true"]) { color: var(--text-primary); }
 
 .bar { height: 8px; overflow: hidden; border-radius: var(--radius-full); background: var(--bg-track); }
-.bar > i { display: block; height: 100%; border-radius: inherit; background: var(--text-secondary); }
+.bar > i { display: block; height: 100%; border-radius: inherit; background: var(--text-secondary); transition: width var(--t-move) var(--ease); }
 .bar[data-level="low"] > i { background: var(--warning); }
 .bar[data-level="full"] > i { background: var(--danger); }
 
@@ -163,6 +174,15 @@ svg { flex: none; display: block; }
 
 /* 놓을 수 있는 곳만 색이 바뀐다. */
 [data-over] { background: var(--accent-soft) !important; }
+
+/* 펼치고 접는 자리. 처음부터 펼쳐져 있으면 움직이지 않는다. */
+.fold { display: grid; grid-template: 1fr / minmax(0, 1fr); transition: grid-template-rows var(--t-move) var(--ease), opacity var(--t-move) var(--ease); }
+.fold > div { min-height: 0; overflow: clip; overflow-clip-margin: 4px; }
+.fold[data-closed] { grid-template-rows: 0fr; opacity: 0; }
+@starting-style { .fold[data-enter] { grid-template-rows: 0fr; opacity: 0; } }
+
+/* 사라지는 모습이 잠깐 머무는 곳. 무엇보다 위에 있고 누를 수 없다. */
+.stage { position: fixed; z-index: 90; inset: 0; pointer-events: none; }
 
 @keyframes from-right { from { opacity: 0; transform: translateX(4px); } }
 @keyframes from-left { from { opacity: 0; transform: translateX(-4px); } }

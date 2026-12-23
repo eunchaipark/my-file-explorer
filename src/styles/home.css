@@ -1,4 +1,4 @@
-.home { padding: 16px 24px 32px; animation: appear var(--t-move) var(--ease); }
+.home { padding: 16px 24px 32px; }
 .home h2 { font-size: var(--f-16); font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; }
 
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr)); gap: var(--s-8); margin: 13px 0 23px; }
@@ -10,8 +10,9 @@
   min-height: 48px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  transition: background var(--t-hover);
+  transition: background var(--t-hover), scale var(--t-hover);
 }
+.folder-card:has(> button:first-child:active) { scale: 0.985; }
 .folder-card:hover { background: var(--bg-hover); }
 .folder-card > button:first-child { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; padding: 4px 12px; border-radius: inherit; }
 .folder-card > button:first-child > svg { color: var(--text-secondary); }
@@ -22,7 +23,7 @@
 
 .home-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-8); }
 .home-group { padding: 10px 0 4px; color: var(--text-secondary); font-size: var(--f-11); line-height: 1.6364; }
-.home-head + div > .home-group { padding-top: 4px; }
+.recents > div:first-child > .home-group { padding-top: 4px; }
 
 .recent {
   display: grid;
@@ -34,9 +35,10 @@
   margin: 0 -8px;
   padding: 0 8px;
   border-radius: var(--radius-sm);
+  transition: background var(--t-hover);
 }
 .recent:hover { background: var(--bg-hover); }
-.recent[aria-selected="true"] { background: var(--accent-soft); }
+.recent[aria-selected="true"] { background: var(--accent-soft); transition-duration: 0s; }
 .recent .first > svg, .recent .first > img { color: var(--text-secondary); }
 .recent > small { color: var(--text-secondary); font-size: var(--f-12); }
 .recent > small:last-child { text-align: right; white-space: nowrap; }

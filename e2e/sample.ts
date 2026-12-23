@@ -1,6 +1,6 @@
 /** 시안에 나오는 폴더와 파일. 눈으로 비교하고 겹침을 검사할 때 쓴다. */
 
-import type { AppError, Boot, Disk, Entry, FolderView, Location, Settings } from '../src/bindings/core';
+import type { Address, AppError, Boot, Connection, Disk, Entry, FolderView, Location, Settings, UpdateState } from '../src/bindings/core';
 import type { Core } from './shim';
 
 const KB = 1024;
@@ -15,6 +15,8 @@ const ago = (minutes: number) => NOW - minutes * 60_000;
 const HOME = 'C:\\Users\\minji';
 const SITE = `${HOME}\\Projects\\홈페이지 리뉴얼`;
 const PHONE = `${HOME}\\CrossDevice\\민지의 S24`;
+const NAS = '\\\\192.168.0.10\\자료';
+const PHOTOS = `${NAS}\\가족 사진`;
 
 const file = (dir: string, name: string, size: number, modified: number, more: Partial<Entry> = {}): Entry => ({
   name, path: `${dir}\\${name}`, isDir: false, size, modified, created: day(1, 17, 8), hidden: false, system: false,
@@ -32,6 +34,13 @@ const FILES: Record<string, Entry[]> = {
   [HOME]: ['Desktop', 'Documents', 'Downloads', 'Music', 'Pictures', 'Projects', 'Videos'].map((name) => dir(HOME, name, day(1))),
   [`${HOME}\\Desktop`]: [file(`${HOME}\\Desktop`, '회의 메모.txt', 2 * KB, day(0, 14)), file(`${HOME}\\Desktop`, '화면 기록 12월 21일.mov', 84 * MB, day(1, 15))],
   [PHONE]: [dir(PHONE, 'DCIM', day(0)), dir(PHONE, 'Download', day(6)), dir(PHONE, 'Music', day(90))],
+  [NAS]: [dir(NAS, '가족 사진', day(12)), dir(NAS, '문서 보관', day(80)), file(NAS, '공유기 설정.txt', 3 * KB, day(200))],
+  [PHOTOS]: [
+    dir(PHOTOS, '2024 여름', new Date(2025, 6, 20, 11).getTime()), dir(PHOTOS, '2025 가을', new Date(2025, 10, 7, 11).getTime()),
+    dir(PHOTOS, '2026 제주', new Date(2026, 9, 19, 11).getTime()), file(PHOTOS, '가족 모임.mov', 652 * MB, new Date(2026, 10, 21, 11).getTime()),
+    file(PHOTOS, '돌잔치 초대장.hwp', 207 * KB, new Date(2026, 7, 24, 11).getTime()), file(PHOTOS, '사진 목록.xlsx', 57 * KB, new Date(2026, 11, 10, 11).getTime()),
+    file(PHOTOS, '증조할머니 앨범.pdf', 44.1 * MB, new Date(2026, 5, 2, 11).getTime()), file(PHOTOS, '할머니 생신.jpg', 6.1 * MB, new Date(2026, 10, 21, 11).getTime()),
+  ],
   // 네트워크 전체, 컴퓨터, 공유 폴더
   '': [dir('\\', 'NAS', 0), dir('\\', 'LIVINGROOM-PC', 0)],
   '\\\\NAS': [dir('\\\\NAS', '백업', 0), dir('\\\\NAS', '가족 사진', 0)],
@@ -73,6 +82,16 @@ const LOCATIONS: Location[] = [
   { kind: 'linux', name: 'Linux', path: '\\\\wsl.localhost' },
 ];
 
+/** 이어진 것, 아직 누르지 않은 것, 끊긴 것 */
+const connection = (id: number, path: string, name: string, more: Partial<Connection> = {}): Connection => ({
+  id, path, name, renamed: true, user: 'minji', guest: false, saved: true, readOnly: true, live: false, broken: false, space: null, ...more,
+});
+export const CONNECTIONS: Connection[] = [
+  connection(1, NAS, '집 NAS', { live: true, space: { total: 7.9e12, free: 2.61e12 } }),
+  connection(2, '\\\\FILES\\공용', '회사 자료'),
+  connection(3, '\\\\STUDIO\\스튜디오', '작업실 PC', { broken: true }),
+];
+
 const KNOWN = [
   { path: `${HOME}\\Desktop`, name: '바탕화면' }, { path: `${HOME}\\Downloads`, name: '다운로드' }, { path: `${HOME}\\Documents`, name: '문서' },
   { path: `${HOME}\\Pictures`, name: '사진' }, { path: `${HOME}\\Music`, name: '음악' }, { path: `${HOME}\\Videos`, name: '동영상' },
@@ -88,8 +107,14 @@ const VIEW: FolderView = {
 
 const SETTINGS: Settings = {
   showHidden: false, showProtected: false, showExtensions: true, showCheckboxes: false, singleClick: false, compact: false,
-  rightPanel: true, startFolder: null, restoreWindows: true, defaultView: VIEW,
-  sidebar: [{ id: 'favorites', collapsed: false, hidden: false }, { id: 'places', collapsed: false, hidden: false }],
+  rightPanel: true, checkUpdates: true, startFolder: null, restoreWindows: true, defaultView: VIEW,
+  sidebar: (['favorites', 'connections', 'places'] as const).map((id) => ({ id, collapsed: false, hidden: false })),
+};
+
+/** 새 버전이 나와 있을 때 */
+export const NEWER: UpdateState = {
+  version: '0.2.0', supported: true, phase: 'idle', progress: 0,
+  found: { version: '0.3.0', notes: '- 파일을 열지 않고 내용을 미리 봅니다\n- 폴더 크기가 큰 순서대로 보여 줍니다' },
 };
 
 const favorite = (id: number, path: string, name: string) => ({ id, path, name, renamed: false, isDir: true });
@@ -108,8 +133,9 @@ export function sample(change: Partial<Boot> = {}, answers: Answers = {}): Core 
       ...KNOWN.map(({ path, name }, i) => favorite(i + 1, path, name)),
       favorite(7, SITE, '홈페이지 리뉴얼'), favorite(8, 'D:\\영상 원본', '영상 원본'), favorite(9, `${HOME}\\Pictures\\제주 2026`, '제주 2026'),
     ],
-    disks: DISKS, locations: LOCATIONS, known: KNOWN,
-    jobs: [], history: { undo: null, redo: null }, clipboard: { paths: [], cut: false }, textScale: 1, tabs: null, ...change,
+    connections: CONNECTIONS, disks: DISKS, locations: LOCATIONS, known: KNOWN,
+    jobs: [], history: { undo: null, redo: null }, clipboard: { paths: [], cut: false }, textScale: 1, tabs: null,
+    update: { ...NEWER, found: null }, updated: false, ...change,
   };
   const emit = (payload: unknown) => listeners.forEach((handle) => handle('core', payload));
   const problem = (code: AppError['code'], path: string): AppError => ({ code, message: '', path, program: null });
@@ -127,6 +153,12 @@ export function sample(change: Partial<Boot> = {}, answers: Answers = {}): Core 
       return found;
     },
     resolve: ({ text }: { text: string }) => (FILES[key(text)] ? { kind: 'folder', path: text } : { kind: 'missing', path: text }),
+    read_address: ({ text }: { text: string }): Address | null => {
+      const shared = /^\\\\([^\\]+)(?:\\([^\\]+))?/.exec(text);
+      if (shared) return { kind: 'share', path: text, name: shared[2] ? `${shared[2]} (${shared[1]})` : shared[1]!, user: null };
+      const kind = /^(sftp|ftp|https?):\/\/./.exec(text)?.[1];
+      return kind ? { kind: kind === 'sftp' || kind === 'ftp' ? kind : 'website', path: text, name: text, user: null } : null;
+    },
     complete: ({ text }: { text: string }) => {
       const at = text.lastIndexOf('\\');
       return (FILES[key(text.slice(0, at))] ?? []).filter((e) => e.isDir && e.name.toLowerCase().startsWith(text.slice(at + 1).toLowerCase())).map((e) => e.path);
@@ -171,4 +203,4 @@ export function sample(change: Partial<Boot> = {}, answers: Answers = {}): Core 
   };
 }
 
-export { HOME, PHONE, SITE };
+export { HOME, NAS, PHONE, PHOTOS, SITE };

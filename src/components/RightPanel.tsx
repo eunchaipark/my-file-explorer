@@ -1,16 +1,19 @@
-import { useEffect, useState } from 'react';
+import { Network, type LucideIcon } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import * as act from '../actions';
 import type { Disk, Entry } from '../bindings/core';
 import { useCurrentFolder } from './Sidebar';
 import { count, diskSize, fileSize, fullDate, toward, when } from '../lib/format';
 import { host } from '../lib/host';
 import { diskIcon, isProgram, kindOf } from '../lib/kinds';
+import { useSoftChange } from '../lib/motion';
 import { extOf, parentOf, pathKey, samePath } from '../lib/paths';
-import { openDiskMenu } from '../menus';
-import { placeName, shownName, useCore } from '../state/core';
+import { openConnectionMenu, openDiskMenu } from '../menus';
+import { connectionOf, placeName, shownName, useCore } from '../state/core';
 import { useDirs } from '../state/dirs';
 import { programsOf, startMeasuring, stopMeasuring, useMeasured, useProgramNames } from '../state/places';
-import { activePane, folder, go, placeOf, useTabs } from '../state/tabs';
+import { activePane, folder, go, pathOf, placeOf, useTabs } from '../state/tabs';
+import type { At } from '../state/ui';
 import { Bar, Button, FileIcon, levelOf, LevelText } from './parts';
 
 /** 하나를 고르면 그 정보, 아니면 디스크 용량 */
@@ -21,8 +24,10 @@ export function RightPanel() {
     return !['trash', 'network'].includes(placeOf(pane).kind) && pane.selected.size === 1 ? [...pane.selected][0]! : null;
   });
   const entry = useEntry(chosen);
+  const panel = useRef<HTMLElement>(null);
+  useSoftChange(panel, entry ? 'info' : 'disks');
   return (
-    <aside className="panel" aria-label="오른쪽 패널" data-area="panel">
+    <aside ref={panel} className="panel" aria-label="오른쪽 패널" data-area="panel">
       {entry ? <Info entry={entry} /> : <Disks />}
     </aside>
   );
@@ -47,16 +52,33 @@ function useEntry(path: string | null): Entry | null {
 function Disks() {
   const disks = useCore((state) => state.disks);
   const ready = disks.filter((disk) => disk.ready);
+  const path = useTabs((state) => (state.tabs.length ? pathOf(activePane(state)) : null));
+  const connection = useCore((state) => (path === null ? undefined : connectionOf(state, path)));
+  const space = connection?.space;
   return (
     <>
       <h2>저장 공간</h2>
-      {ready.map((disk, index) => <DiskCard key={disk.path} disk={disk} first={index === 0} />)}
+      {connection && space && (
+        <DiskCard
+          key={connection.path} disk={{ path: connection.path, name: connection.name, ...space }} icon={Network} first
+          onMenu={(at) => openConnectionMenu(connection, at)}
+        />
+      )}
+      {ready.map((disk, index) => (
+        <DiskCard key={disk.path} disk={disk} icon={diskIcon(disk)} first={index === 0 && !space} onMenu={(at) => openDiskMenu(disk, at)} />
+      ))}
     </>
   );
 }
 
-function DiskCard({ disk, first }: { disk: Disk; first: boolean }) {
-  const Icon = diskIcon(disk);
+interface DiskCardProps {
+  disk: Pick<Disk, 'path' | 'name' | 'total' | 'free'>;
+  icon: LucideIcon;
+  first: boolean;
+  onMenu: (at: At) => void;
+}
+
+function DiskCard({ disk, icon: Icon, first, onMenu }: DiskCardProps) {
   const level = levelOf(disk);
   const used = disk.total - disk.free;
   return (
@@ -65,7 +87,7 @@ function DiskCard({ disk, first }: { disk: Disk; first: boolean }) {
       onClick={() => go(activePane().id, folder(disk.path))}
       onContextMenu={(event) => {
         event.preventDefault();
-        openDiskMenu(disk, { x: event.clientX, y: event.clientY });
+        onMenu({ x: event.clientX, y: event.clientY });
       }}
     >
       <div className="disk-head">

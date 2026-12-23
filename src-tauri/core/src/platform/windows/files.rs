@@ -66,7 +66,11 @@ unsafe extern "system" fn on_progress(
     data: *const c_void,
 ) -> COPYPROGRESSROUTINE_PROGRESS {
     let progress = unsafe { &mut *(data as *mut Progress) };
-    if (progress.0)(done as u64) { PROGRESS_CONTINUE } else { PROGRESS_CANCEL }
+    if (progress.0)(done as u64) {
+        PROGRESS_CONTINUE
+    } else {
+        PROGRESS_CANCEL
+    }
 }
 
 /// 이미 있는 파일에는 쓰지 않는다. 날짜, 속성, 숨은 정보(대체 스트림)까지 함께 복사한다.
@@ -77,14 +81,7 @@ pub fn copy_file(from: &Path, to: &Path, progress: &mut dyn FnMut(u64) -> bool) 
     }
     let mut progress = Progress(progress);
     unsafe {
-        CopyFileExW(
-            &exact(from),
-            &exact(to),
-            Some(on_progress),
-            Some(&raw mut progress as *const c_void),
-            None,
-            flags,
-        )
+        CopyFileExW(&exact(from), &exact(to), Some(on_progress), Some(&raw mut progress as *const c_void), None, flags)
     }
     .map_err(io_error)
 }
@@ -224,9 +221,8 @@ pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
 /// 읽기 전용 파일도 지운다. 폴더를 가리키는 링크면 링크만 지운다.
 pub fn remove_file(path: &Path) -> io::Result<()> {
     let is_dir = attributes(path)? & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
-    let remove = || unsafe {
-        if is_dir { RemoveDirectoryW(&exact(path)) } else { DeleteFileW(&exact(path)) }.map_err(io_error)
-    };
+    let remove =
+        || unsafe { if is_dir { RemoveDirectoryW(&exact(path)) } else { DeleteFileW(&exact(path)) }.map_err(io_error) };
     unlocked(path, remove).1
 }
 

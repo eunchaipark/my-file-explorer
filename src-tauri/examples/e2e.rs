@@ -2,6 +2,8 @@
 //!
 //! 표준 입력으로 `{id, window, cmd, args}`를 한 줄씩 받아 `{id, ok}`나 `{id, error}`로 답하고,
 //! 알림은 `{window, event, payload}`로, 새로 열린 창은 `{opened}`로 알린다.
+//!
+//! 업데이트는 환경 변수 `EXPLORER_UPDATES`에 적힌 주소에 물어보고, `EXPLORER_UPDATE_KEY`로 서명을 확인한다.
 
 use my_file_explorer_lib::{configure, on_event, save_windows};
 use serde_json::{json, Value};
@@ -21,7 +23,20 @@ use tauri::{
 
 fn main() {
     let data_dir = PathBuf::from(std::env::args_os().nth(1).expect("설정을 둘 폴더를 넘겨 주세요"));
-    let app = configure(mock_builder(), Some(data_dir), None).build(mock_context(noop_assets())).expect("시작하지 못했습니다");
+    let mut context = mock_context(noop_assets());
+    let given = |name| std::env::var(name).ok();
+    context.config_mut().plugins.0.insert(
+        "updater".into(),
+        json!({
+            "pubkey": given("EXPLORER_UPDATE_KEY").unwrap_or_default(),
+            "endpoints": given("EXPLORER_UPDATES").into_iter().collect::<Vec<_>>(),
+            "requireSignedVersion": true,
+        }),
+    );
+    if let Some(version) = given("EXPLORER_VERSION") {
+        context.package_info_mut().version = version.parse().expect("버전이 아닙니다");
+    }
+    let app = configure(mock_builder(), Some(data_dir), None).build(context).expect("시작하지 못했습니다");
 
     let handle = app.handle().clone();
     thread::spawn(move || {
@@ -68,7 +83,9 @@ fn answer(handle: &AppHandle<MockRuntime>, line: &str) {
             cmd: asked["cmd"].as_str().unwrap_or_default().to_string(),
             callback: CallbackFn(0),
             error: CallbackFn(1),
-            url: if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" }.parse().expect("정해진 주소"),
+            url: if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" }
+                .parse()
+                .expect("정해진 주소"),
             body: InvokeBody::Json(asked["args"].take()),
             headers: Default::default(),
             invoke_key: INVOKE_KEY.to_string(),

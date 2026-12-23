@@ -18,6 +18,8 @@ const TICK: Duration = Duration::from_secs(2);
 const GATHER: Duration = Duration::from_millis(400);
 /// 아무 일이 없어도 이만큼 지나면 남은 용량을 다시 읽는다.
 const DISKS_AT_LEAST: Duration = Duration::from_secs(30);
+/// 오래 쓰지 않은 연결이 있는지 보는 간격
+const TIDY: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 pub struct System {
@@ -63,6 +65,16 @@ impl System {
 
 pub fn clipboard() -> Clipboard {
     platform::clipboard().unwrap_or_default()
+}
+
+/// 오래 쓰지 않은 연결을 끊는다. 서버가 답하지 않으면 오래 걸리므로 다른 일과 섞지 않는다.
+pub fn tidy<R: Runtime>(handle: AppHandle<R>) {
+    let tidy = move || loop {
+        thread::sleep(TIDY);
+        let app = handle.state::<Arc<App>>();
+        app.connections.tidy(&|path| app.engine.uses(path));
+    };
+    thread::Builder::new().name("tidy".into()).spawn(tidy).expect("연결을 살피는 스레드를 만들지 못했습니다");
 }
 
 pub fn watch<R: Runtime>(handle: AppHandle<R>) {

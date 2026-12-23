@@ -3,7 +3,8 @@ members = ["core"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.1"
+# 앱의 버전은 ../package.json 한 곳에만 적는다.
+version = "0.0.0"
 edition = "2021"
 rust-version = "1.91"
 
@@ -37,6 +38,12 @@ tauri = { version = "2.13", features = ["test"] }
 
 [target.'cfg(windows)'.dependencies]
 tauri-plugin-single-instance = "2.5"
+# Windows의 인증서와 프록시 설정을 그대로 쓴다.
+tauri-plugin-updater = { version = "2.14", default-features = false, features = ["native-tls", "system-proxy"] }
+
+# 리눅스에서는 시험만 한다.
+[target.'cfg(not(windows))'.dependencies]
+tauri-plugin-updater = { version = "2.14", default-features = false, features = ["rustls-tls"] }
 
 [profile.release]
 codegen-units = 1

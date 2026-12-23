@@ -71,10 +71,8 @@ impl Engine {
         // 새 이름이 아직 바꾸지 않은 다른 파일과 겹치면 임시 이름을 거친다.
         let overlaps = pairs.iter().any(|(from, to)| from != to && sources.contains(&paths::key(to)));
         let result = if overlaps {
-            let steps: Vec<_> = pairs
-                .iter()
-                .map(|(from, to)| (from, partial_path(from.parent().unwrap_or(from)), to))
-                .collect();
+            let steps: Vec<_> =
+                pairs.iter().map(|(from, to)| (from, partial_path(from.parent().unwrap_or(from)), to)).collect();
             steps
                 .iter()
                 .try_for_each(|(from, aside, _)| move_one(from, aside))

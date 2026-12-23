@@ -95,8 +95,10 @@ fn patiently(mut op: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     let mut wait = Duration::from_millis(20);
     loop {
         match op() {
-            Err(e) if AppError::from(io::Error::from_raw_os_error(e.raw_os_error().unwrap_or(0))).code == ErrorCode::InUse
-                && wait < Duration::from_millis(700) =>
+            Err(e)
+                if AppError::from(io::Error::from_raw_os_error(e.raw_os_error().unwrap_or(0))).code
+                    == ErrorCode::InUse
+                    && wait < Duration::from_millis(700) =>
             {
                 thread::sleep(wait);
                 wait *= 2;

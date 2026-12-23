@@ -160,10 +160,24 @@ impl<'a> Planner<'a> {
         let merge = meta.is_dir() && there.as_ref().is_some_and(Metadata::is_dir);
         if !merge {
             let conflict = there.map(|there| self.conflict(from, meta, to, &there));
-            nodes.push(Node { from: from.into(), to: to.into(), kind: NodeKind::Rename, size: 0, replace: false, conflict });
+            nodes.push(Node {
+                from: from.into(),
+                to: to.into(),
+                kind: NodeKind::Rename,
+                size: 0,
+                replace: false,
+                conflict,
+            });
             return Ok(());
         }
-        nodes.push(Node { from: from.into(), to: to.into(), kind: NodeKind::Dir, size: 0, replace: false, conflict: None });
+        nodes.push(Node {
+            from: from.into(),
+            to: to.into(),
+            kind: NodeKind::Dir,
+            size: 0,
+            replace: false,
+            conflict: None,
+        });
         for (path, meta) in children(from)? {
             let to = to.join(path.file_name().unwrap_or_default());
             self.rename(&path, &to, &meta, nodes)?;
@@ -205,7 +219,11 @@ impl<'a> Planner<'a> {
     }
 
     fn check(&self) -> Result<()> {
-        if (self.cancelled)() { Err(AppError::cancelled()) } else { Ok(()) }
+        if (self.cancelled)() {
+            Err(AppError::cancelled())
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -246,8 +264,7 @@ impl Plan {
     /// 사용자의 답을 반영한다. 답이 없는 것은 건너뛴다. 조용히 덮어쓰는 길은 없다.
     pub fn decide(&mut self, decisions: &[Decision]) {
         let choices: HashMap<u32, ConflictChoice> = decisions.iter().map(|d| (d.id, d.choice)).collect();
-        let mut taken: HashSet<String> =
-            self.items.iter().flat_map(|i| &i.nodes).map(|n| paths::key(&n.to)).collect();
+        let mut taken: HashSet<String> = self.items.iter().flat_map(|i| &i.nodes).map(|n| paths::key(&n.to)).collect();
         for item in &mut self.items {
             let mut kept: Vec<Node> = Vec::with_capacity(item.nodes.len());
             let mut skipped: Vec<PathBuf> = Vec::new();

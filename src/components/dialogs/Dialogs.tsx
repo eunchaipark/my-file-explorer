@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import type { Favorite } from '../../bindings/core';
+import { useEffect, useRef, useState } from 'react';
+import { undo } from '../../actions';
 import { host, toAppError } from '../../lib/host';
 import { explain } from '../../lib/messages';
 import { splitName } from '../../lib/paths';
@@ -7,21 +7,44 @@ import { useCore } from '../../state/core';
 import { activePane, folder, go } from '../../state/tabs';
 import { closeDialog, notify, report, useUi, type Dialog as Open } from '../../state/ui';
 import { Conflicts } from './Conflicts';
-import { Dialog } from './Dialog';
+import { ConnectDialog } from './ConnectDialog';
+import { Dialog, Scrim } from './Dialog';
 import { Failures } from './Failures';
 import { checkFolder, FolderPicker } from './FolderPicker';
+import { LoginDialog } from './LoginDialog';
 import { SettingsDialog } from './SettingsDialog';
+import { Fold } from '../Fold';
+import { Installing } from '../Update';
 import { Button, splitMiddle } from '../parts';
 
 /** 지금 떠 있는 입력 창. 같은 이름을 묻는 창은 작업이 멈춰 있는 동안 늘 나온다. */
 export function Dialogs() {
   const dialog = useUi((state) => state.dialog);
-  const asking = useCore((state) => state.jobs.find((job) => job.phase === 'needsDecision' && job.window === state.window));
+  const question = useUi((state) => state.question);
+  const clash = useCore((state) => state.jobs.find((job) => job.phase === 'needsDecision' && job.window === state.window));
+  const installing = useCore((state) => state.update.phase === 'installing');
   return (
     <>
-      {asking && <Conflicts key={asking.id} job={asking} />}
+      {(clash || dialog) && <Scrim />}
+      {clash && <Conflicts key={clash.id} job={clash} />}
       {dialog && <One dialog={dialog} />}
+      {(question || installing) && <Scrim top />}
+      {question?.kind === 'login' && <LoginDialog key={question.connection.id} {...question} />}
+      {question?.kind === 'allow' && <Allow name={question.connection.name} answer={question.answer} />}
+      {installing && <Installing />}
     </>
+  );
+}
+
+/** 보기 전용으로 연결한 곳을 바꾸려 할 때 */
+function Allow({ name, answer }: { name: string; answer: (yes: boolean) => void }) {
+  const yes = useRef<HTMLButtonElement>(null);
+  return (
+    <Dialog
+      title="보기 전용으로 연결되어 있습니다" top start={yes} onClose={() => answer(false)} onSubmit={() => answer(true)}
+      body={`‘${name}’에 있는 파일을 올리고, 이름을 바꾸고, 지울 수 있게 할까요?`}
+      footer={<><Cancel onClick={() => answer(false)} /><Button ref={yes} type="submit" kind="primary">수정 허용</Button></>}
+    />
   );
 }
 
@@ -31,8 +54,12 @@ function One({ dialog }: { dialog: Open }) {
       return <Confirm {...dialog} />;
     case 'addFavorite':
       return <AddFavorite path={dialog.path} />;
-    case 'renameFavorite':
-      return <RenameFavorite favorite={dialog.favorite} />;
+    case 'label':
+      return <Label {...dialog} />;
+    case 'connect':
+      return <ConnectDialog address={dialog.address} pane={dialog.pane} />;
+    case 'editConnection':
+      return <ConnectDialog address={null} pane={null} connection={dialog.connection} />;
     case 'relocate':
       return <Relocate path={dialog.path} />;
     case 'pickFolder':
@@ -85,21 +112,22 @@ function AddFavorite({ path }: { path: string | null }) {
   );
 }
 
-function RenameFavorite({ favorite }: { favorite: Favorite }) {
-  const [label, setLabel] = useState(favorite.name);
+/** 즐겨찾기와 연결의 표시 이름을 바꾼다. */
+function Label({ name, body, hint, done }: Open & { kind: 'label' }) {
+  const [label, setLabel] = useState(name);
   const submit = () => {
     closeDialog();
-    void host.renameFavorite(favorite.id, label.trim()).catch(report);
+    void done(label.trim()).catch(report);
   };
   return (
     <Dialog
-      title="표시 이름 변경" body="실제 폴더 이름은 그대로입니다." onSubmit={submit}
+      title="표시 이름 변경" body={body} onSubmit={submit}
       footer={<><Cancel /><Button type="submit" kind="primary">변경</Button></>}
     >
       <label>
         <span>표시 이름</span>
         <input
-          className="field" value={label} placeholder="비워 두면 폴더 이름을 씁니다" spellCheck={false} autoFocus
+          className="field" value={label} placeholder={hint} spellCheck={false} autoFocus
           onFocus={(event) => event.target.select()} onChange={(event) => setLabel(event.target.value)}
         />
       </label>
@@ -143,7 +171,7 @@ function RenameMany({ paths, name }: { paths: string[]; name: string }) {
     try {
       await host.renameMany(paths, base.trim());
       closeDialog();
-      notify(`${paths.length}개의 이름을 바꿨습니다`, { label: '실행 취소', run: () => void host.undo() });
+      notify(`${paths.length}개의 이름을 바꿨습니다`, { label: '실행 취소', run: undo });
     } catch (error) {
       setProblem(explain(toAppError(error)));
       setBusy(false);
@@ -162,8 +190,10 @@ function RenameMany({ paths, name }: { paths: string[]; name: string }) {
           onFocus={(event) => event.target.select()} onChange={(event) => { setBase(event.target.value); setProblem(null); }}
         />
       </label>
-      {problem ? <p className="problem" role="alert">{problem}</p>
-        : base.trim() && <p className="preview-names">{example(1)}, {example(2)}{paths.length > 2 && ', …'}</p>}
+      <Fold open={problem !== null}><p className="problem" role="alert">{problem}</p></Fold>
+      <Fold open={problem === null && base.trim() !== ''}>
+        <p className="preview-names">{example(1)}, {example(2)}{paths.length > 2 && ', …'}</p>
+      </Fold>
     </Dialog>
   );
 }

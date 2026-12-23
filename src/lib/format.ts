@@ -86,5 +86,8 @@ export function toward(word: string): string {
   return `${word}${any && !rieul ? '으로' : '로'}`;
 }
 
+/** `집 NAS와`, `자료실과` */
+export const withAnd = (word: string) => `${word}${endsWithConsonant(word).any ? '과' : '와'}`;
+
 /** `파일을`, `폴더를` */
 export const object = (word: string) => `${word}${endsWithConsonant(word).any ? '을' : '를'}`;

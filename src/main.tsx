@@ -18,6 +18,7 @@ import { appWindow, host } from './lib/host';
 import { applyBoot } from './state/core';
 import { applyTextScale } from './state/scale';
 import { restoreTabs } from './state/tabs';
+import { notify } from './state/ui';
 
 const root = createRoot(document.getElementById('root')!);
 
@@ -41,6 +42,7 @@ async function start() {
   listenToKeys();
   root.render(<App onReady={() => void host.ready()} />);
   void listenOutsideDrops();
+  if (boot.updated) notify(`${boot.update.version} 버전으로 업데이트했습니다`);
 }
 
 void start();

@@ -5,12 +5,14 @@ import { host } from '../../lib/host';
 import { changeSettings, core, placeName, useCore } from '../../state/core';
 import { activePane, paneView } from '../../state/tabs';
 import { closeDialog, confirm, notify, openDialog, report } from '../../state/ui';
+import { Fold } from '../Fold';
 import { Button, CheckRow, IconButton } from '../parts';
+import { UpdateSettings } from '../Update';
 import { Dialog } from './Dialog';
 
 type Toggle = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings];
 
-const SECTIONS: Record<SidebarSectionId, string> = { favorites: '즐겨찾기', places: '위치' };
+const SECTIONS: Record<SidebarSectionId, string> = { favorites: '즐겨찾기', connections: '연결', places: '위치' };
 
 /** 폴더를 고르거나 다시 묻고 나면 설정으로 돌아온다. */
 const back = () => openDialog({ kind: 'settings' });
@@ -51,7 +53,7 @@ export function SettingsDialog() {
   const reset = () => ask(
     { title: '설정과 폴더 보기를 처음 상태로 되돌립니다', body: '즐겨찾기와 최근 기록은 그대로 둡니다.', action: '되돌리기' },
     async () => {
-      changeSettings(core().defaults);
+      await changeSettings(core().defaults);
       await host.setView(null, core().defaults.defaultView);
     },
     '처음 상태로 되돌렸습니다',
@@ -62,7 +64,9 @@ export function SettingsDialog() {
       <h3>표시</h3>
       {toggle('showExtensions', '파일 확장자 보기')}
       {toggle('showHidden', '숨긴 항목 보기')}
-      {settings.showHidden && toggle('showProtected', '보호된 시스템 파일 보기', 'Windows가 쓰는 파일입니다. 지우거나 바꾸면 컴퓨터가 켜지지 않을 수 있습니다.')}
+      <Fold open={settings.showHidden}>
+        {toggle('showProtected', '보호된 시스템 파일 보기', 'Windows가 쓰는 파일입니다. 지우거나 바꾸면 컴퓨터가 켜지지 않을 수 있습니다.')}
+      </Fold>
       {toggle('showCheckboxes', '선택 확인란')}
       {toggle('compact', '간단히 보기', '목록의 줄 사이를 좁힙니다.')}
 
@@ -114,6 +118,9 @@ export function SettingsDialog() {
           모두 지우기
         </Button>
       </div>
+
+      <h3>업데이트</h3>
+      <UpdateSettings />
     </Dialog>
   );
 }

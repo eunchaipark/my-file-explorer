@@ -4,6 +4,7 @@ use super::*;
 use crate::{
     listing,
     model::{Location, LocationKind, Resolved},
+    secret::Secret,
 };
 use std::{fs, sync::Mutex};
 use windows::Win32::System::Registry::{
@@ -31,6 +32,28 @@ fn typed_paths_are_expanded() {
     assert_eq!(expand("D:"), Path::new(r"D:\"));
     assert_eq!(expand(r"%SystemRoot%\system32"), Path::new(&std::env::var("SystemRoot").unwrap()).join("system32"));
     assert_eq!(expand(r"\\nas\자료\보고서"), Path::new(r"\\nas\자료\보고서"));
+}
+
+#[test]
+fn passwords_are_kept_by_windows_and_forgotten_on_request() {
+    let key = format!(r"\\explorer-test-{}\자료", std::process::id());
+    assert!(saved_password(&key).is_none());
+    for text in ["pw", "비밀 번호 \u{1f511} \\\"'", ""] {
+        save_password(&key, "minji", &Secret::new(text)).unwrap();
+        assert_eq!(saved_password(&key), Some(Secret::new(text)));
+    }
+    assert!(saved_password(&format!("{key}2")).is_none());
+    forget_password(&key);
+    assert!(saved_password(&key).is_none());
+    // 이미 지웠어도 괜찮다.
+    forget_password(&key);
+}
+
+#[test]
+fn only_websites_are_opened_as_addresses() {
+    for other in ["", "calc.exe", r"C:\Windows\notepad.exe", "file:///C:/a", "https:", "http://a b", "ms-settings:"] {
+        assert_eq!(open_website(other).unwrap_err().code, ErrorCode::Unsupported, "{other}");
+    }
 }
 
 #[test]
@@ -312,9 +335,8 @@ impl Lab {
 
     fn set(&self, key: &str, name: &str, kind: REG_VALUE_TYPE, data: &[u8]) {
         let (key, name) = (HSTRING::from(key), HSTRING::from(name));
-        let result = unsafe {
-            RegSetKeyValueW(self.0, &key, &name, kind.0, Some(data.as_ptr().cast()), data.len() as u32)
-        };
+        let result =
+            unsafe { RegSetKeyValueW(self.0, &key, &name, kind.0, Some(data.as_ptr().cast()), data.len() as u32) };
         assert_eq!(result, ERROR_SUCCESS);
     }
 }
@@ -349,7 +371,11 @@ fn phones_and_clouds_in_the_explorer_list_are_found() {
     add("{33333333-3333-3333-3333-333333333333}", "숨긴 것", 1, 0, r"%SystemRoot%");
     add("{44444444-4444-4444-4444-444444444444}", "사라진 것", 1, 1, &paths::display(&root.join("없는 폴더")));
     add("{55555555-5555-5555-5555-555555555555}", "또 OneDrive", 67, 1, &paths::display(&cloud));
-    registry.text(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace\{66666666-6666-6666-6666-666666666666}", "", "휴지통");
+    registry.text(
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace\{66666666-6666-6666-6666-666666666666}",
+        "",
+        "휴지통",
+    );
     let place = |kind, name: &str, path: &Path| Location { kind, name: name.into(), path: paths::display(path) };
     assert_eq!(
         locations::synced_folders(registry.0),
@@ -365,7 +391,11 @@ fn a_cloud_folder_can_be_named_by_its_number() {
     registry.text(&format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace\{id}"), "", "x");
     registry.number(&class, "System.IsPinnedToNameSpaceTree", 1);
     // 문서 폴더의 번호
-    registry.text(&format!(r"{class}\Instance\InitPropertyBag"), "TargetKnownFolder", "{FDD39AD0-238F-46AF-ADB4-6C85480369C7}");
+    registry.text(
+        &format!(r"{class}\Instance\InitPropertyBag"),
+        "TargetKnownFolder",
+        "{FDD39AD0-238F-46AF-ADB4-6C85480369C7}",
+    );
     let documents = known_folder(&FOLDERID_Documents).unwrap();
     let found = locations::synced_folders(registry.0);
     assert_eq!(found.len(), 1);
@@ -393,7 +423,9 @@ fn the_network_is_always_there_and_can_be_read() {
     let network = locations().into_iter().find(|location| location.kind == LocationKind::Network).unwrap();
     // 컴퓨터가 하나도 없어도 오류는 아니다. 찾은 것은 모두 컴퓨터다.
     let found = listing::list(Path::new(&network.path), &|| false, &mut |_| {}).unwrap();
-    assert!(found.iter().all(|entry| entry.is_dir && paths::server(Path::new(&entry.path)) == Some(entry.name.as_str())));
+    assert!(found
+        .iter()
+        .all(|entry| entry.is_dir && paths::server(Path::new(&entry.path)) == Some(entry.name.as_str())));
     // 없는 컴퓨터는 어디를 열다가 생긴 일인지 알려 준다.
     let missing = listing::list(Path::new(r"\\no-such-computer-8c1f"), &|| false, &mut |_| {}).unwrap_err();
     assert_eq!(missing.path.as_deref(), Some(r"\\no-such-computer-8c1f"));

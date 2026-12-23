@@ -9,18 +9,18 @@ import type { LucideIcon } from 'lucide-react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { create } from 'zustand';
 import * as act from './actions';
-import type { Favorite, Modifiers } from './bindings/core';
+import type { Connection, Favorite, Modifiers } from './bindings/core';
 import { appWindow, host } from './lib/host';
 import { FOLDER, kindOf } from './lib/kinds';
 import { nameOf } from './lib/paths';
 import { openDropMenu } from './menus';
-import { core, placeName } from './state/core';
+import { core, isRemote, placeName } from './state/core';
 import * as tabs from './state/tabs';
 import { report } from './state/ui';
 
 export type Payload =
   | { kind: 'files'; paths: string[]; allFolders: boolean; name: string; icon: LucideIcon; byRight: boolean }
-  | { kind: 'place'; place: tabs.Place; name: string; icon: LucideIcon; favorite?: Favorite }
+  | { kind: 'place'; place: tabs.Place; name: string; icon: LucideIcon; favorite?: Favorite; connection?: Connection }
   | { kind: 'tab'; id: string; name: string; icon: LucideIcon };
 
 interface Drag {
@@ -31,13 +31,15 @@ interface Drag {
   stripAt: number | null;
   /** 즐겨찾기에서 끼워 넣을 자리 */
   favoriteAt: number | null;
+  /** 연결한 주소 사이에서 끼워 넣을 자리 */
+  connectionAt: number | null;
   /** 나란히 보기로 놓을 자리 위에 있는지 */
   split: boolean;
   /** 창 밖에 있는지. 그때는 작은 창이 포인터를 따라다닌다. */
   outside: boolean;
 }
 
-const IDLE: Drag = { payload: null, label: '', stripAt: null, favoriteAt: null, split: false, outside: false };
+const IDLE: Drag = { payload: null, label: '', stripAt: null, favoriteAt: null, connectionAt: null, split: false, outside: false };
 
 export const useDrag = create<Drag>()(() => IDLE);
 
@@ -47,6 +49,7 @@ type Target =
   | { kind: 'strip'; at: number }
   | { kind: 'zone'; opens: 'tab' | 'window'; element: Element }
   | { kind: 'favorite'; at: number }
+  | { kind: 'connection'; at: number }
   | { kind: 'split' };
 
 type Action = 'move' | 'copy' | 'link' | 'menu';
@@ -75,11 +78,11 @@ function placeLabel() {
 
 /** 탭 줄의 이 자리에 끼워 넣으면 몇 번째가 되는지 */
 export function stripIndex(x: number): number {
-  const all = [...document.querySelectorAll('.tab:not([data-dragging])')];
-  const at = all.findIndex((element) => {
-    const box = element.getBoundingClientRect();
-    return x < box.left + box.width / 2;
-  });
+  const strip = document.querySelector('.tabs')!;
+  const all = [...strip.querySelectorAll<HTMLElement>('.tab:not([data-dragging])')];
+  // 자리를 옮기며 미끄러지는 중이어도 다 옮긴 자리로 셈한다.
+  const inside = x - strip.getBoundingClientRect().left + strip.scrollLeft;
+  const at = all.findIndex((element) => inside < element.offsetLeft + element.offsetWidth / 2);
   return at < 0 ? all.length : at;
 }
 
@@ -94,6 +97,13 @@ function targetAt(payload: Payload, x: number, y: number): Target | null {
     if (y < strip.bottom) return { kind: 'strip', at: stripIndex(x) };
     const main = closest('main')?.getBoundingClientRect();
     return main && x > main.right - main.width * 0.3 ? { kind: 'split' } : null;
+  }
+
+  const over = closest('connection');
+  if (over && payload.kind === 'place' && payload.connection) {
+    const box = over.getBoundingClientRect();
+    const index = Number(value(over, 'connection'));
+    return { kind: 'connection', at: y < box.top + box.height / 2 ? index : index + 1 };
   }
 
   const favorite = closest('favorite');
@@ -173,7 +183,7 @@ function update(x: number, y: number) {
       const action = next.path ? actionFor(payload, next.path) : null;
       if (action) text = `${count} ${VERB[action]} · ${next.name ?? placeName(core(), next.path)}`;
       else next = null;
-    } else if (next?.kind === 'trash') text = `${count} 휴지통으로 이동`;
+    } else if (next?.kind === 'trash') text = `${count} ${payload.paths.some(isRemote) ? '삭제' : '휴지통으로 이동'}`;
   }
   if (next?.kind === 'favorite' && !(payload.kind === 'place' && payload.favorite)) text = '즐겨찾기에 등록';
   if (next?.kind === 'zone') text = next.opens === 'tab' ? '새 탭으로 열기' : '새 창으로 열기';
@@ -184,6 +194,7 @@ function update(x: number, y: number) {
     label: text,
     stripAt: next?.kind === 'strip' && payload.kind === 'place' ? next.at : null,
     favoriteAt: next?.kind === 'favorite' ? next.at : null,
+    connectionAt: next?.kind === 'connection' ? next.at : null,
     split: next?.kind === 'split',
     outside: false,
   });
@@ -241,6 +252,7 @@ function drop() {
     case 'place':
       if (to.kind === 'strip') tabs.openTab(payload.place, { index: to.at });
       if (to.kind === 'favorite') dropFavorite(payload, to.at);
+      if (to.kind === 'connection') reorder(core().connections, payload.connection!, to.at, host.moveConnection);
       return;
     case 'tab':
       if (to.kind === 'split') tabs.splitWithTab(payload.id);
@@ -275,9 +287,14 @@ function dropFavorite(payload: Payload & { kind: 'place' }, at: number) {
     if (payload.place.kind === 'folder') void act.addFavorite(payload.place.path, at);
     return;
   }
-  const from = core().favorites.findIndex((favorite) => favorite.id === payload.favorite!.id);
+  reorder(core().favorites, payload.favorite, at, host.moveFavorite);
+}
+
+/** 사이드바의 `at`번째 앞으로 옮긴다. */
+function reorder<T extends { id: number }>(all: T[], { id }: T, at: number, move: (id: number, to: number) => Promise<void>) {
+  const from = all.findIndex((item) => item.id === id);
   const to = from < at ? at - 1 : at;
-  if (from !== to) void host.moveFavorite(payload.favorite.id, to).catch(report);
+  if (from !== to) void move(id, to).catch(report);
 }
 
 // ── 창 안에서 끌기 ────────────────────────────────────────────
@@ -329,7 +346,7 @@ export function watchDrag(event: ReactPointerEvent, payload: () => Payload | nul
     } else {
       point = { x: e.clientX, y: e.clientY };
       highlight(null);
-      useDrag.setState({ stripAt: null, favoriteAt: null, split: false, outside: true });
+      useDrag.setState({ stripAt: null, favoriteAt: null, connectionAt: null, split: false, outside: true });
       ghost.ask(now.name, true);
     }
     outside = !inside;

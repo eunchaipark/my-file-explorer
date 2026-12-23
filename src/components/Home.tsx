@@ -6,6 +6,7 @@ import { watchDrag } from '../drag';
 import { daysAgo, diskSize, fullDate, when, whenInGroup } from '../lib/format';
 import { matches } from '../lib/hangul';
 import { diskIcon, FOLDER, kindOf, type KindGroup } from '../lib/kinds';
+import { useSoftChange } from '../lib/motion';
 import { nameOf } from '../lib/paths';
 import { openDiskMenu, openFrequentMenu, openRecentMenu } from '../menus';
 import { useCore } from '../state/core';
@@ -43,6 +44,8 @@ export function Home({ pane }: { pane: Pane }) {
   const [all, setAll] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const typed = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useSoftChange(list, kind);
   useEffect(() => refreshHome(true), []);
 
   const query = pane.query.trim();
@@ -116,22 +119,24 @@ export function Home({ pane }: { pane: Pane }) {
               <h2>최근 파일</h2>
               <Segmented label="종류 고르기" value={kind} options={KINDS} onChange={setKind} />
             </div>
-            {shown.map((item, index) => {
-              const label = dayGroup(item.time);
-              const head = label !== group && <p className="home-group">{(group = label)}</p>;
-              return (
-                <div key={item.path} style={{ display: 'contents' } as CSSProperties}>
-                  {head}
-                  <RecentRow pane={pane} item={item} index={index} />
+            <div ref={list} className="recents">
+              {shown.map((item, index) => {
+                const label = dayGroup(item.time);
+                const head = label !== group && <p className="home-group">{(group = label)}</p>;
+                return (
+                  <div key={item.path} style={{ display: 'contents' } as CSSProperties}>
+                    {head}
+                    <RecentRow pane={pane} item={item} index={index} />
+                  </div>
+                );
+              })}
+              {files.length === 0 && (
+                <div className="home-none">
+                  <p>{query ? '일치하는 항목이 없습니다' : kind === 'all' ? '최근에 연 파일이 여기에 나타납니다' : '이 종류의 최근 파일이 없습니다'}</p>
+                  {query && <Button onClick={() => searchDeep(pane.id)}>내 폴더 전체에서 찾기</Button>}
                 </div>
-              );
-            })}
-            {files.length === 0 && (
-              <div className="home-none">
-                <p>{query ? '일치하는 항목이 없습니다' : kind === 'all' ? '최근에 연 파일이 여기에 나타납니다' : '이 종류의 최근 파일이 없습니다'}</p>
-                {query && <Button onClick={() => searchDeep(pane.id)}>내 폴더 전체에서 찾기</Button>}
-              </div>
-            )}
+              )}
+            </div>
             {!query && files.length > shown.length && !all && <Button onClick={() => setAll(true)}>더 보기</Button>}
           </div>
         )}

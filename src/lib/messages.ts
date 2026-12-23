@@ -1,7 +1,7 @@
 /** 문제가 생겼을 때 보여 줄 말. 무엇이 안 되는지 한 줄로 적는다. */
 
 import type { AppError, Job } from '../bindings/core';
-import { count } from './format';
+import { count, withAnd } from './format';
 import { computerOf, isLinux, nameOf, serverOf } from './paths';
 
 /** 파일을 옮기거나 고치다 생긴 문제 */
@@ -16,12 +16,44 @@ export function explain(error: AppError): string {
       return `${error.program ? `${error.program}에서` : '다른 프로그램이'} 사용하고 있어 바꿀 수 없습니다`;
     case 'diskFull':
       return '공간이 부족해 복사를 멈췄습니다';
-    case 'disconnected':
-      return '연결이 끊긴 디스크입니다';
+    case 'disconnected': {
+      const computer = error.path && computerOf(error.path);
+      return computer ? `${withAnd(computer)} 연결이 끊겼습니다` : '연결이 끊긴 디스크입니다';
+    }
+    case 'notConnected':
+      return '아직 연결하지 않은 주소입니다';
+    case 'loginNeeded':
+    case 'wrongPassword':
+      return '로그인이 필요합니다';
+    case 'readOnly':
+      return '보기 전용으로 연결되어 있습니다';
     case 'noRecycleBin':
       return '휴지통에 넣을 수 없는 위치입니다';
     default:
       return error.message;
+  }
+}
+
+/** 주소에 연결하거나 로그인하지 못한 까닭. `path`는 연결하려던 주소다. */
+export function explainConnect(error: AppError, path: string): string {
+  const computer = computerOf(path) || nameOf(path);
+  switch (error.code) {
+    case 'wrongPassword':
+      return '아이디나 비밀번호가 맞지 않습니다';
+    case 'loginNeeded':
+      return '아이디와 비밀번호를 입력해야 열 수 있습니다';
+    case 'accessDenied':
+      return '이 아이디로는 볼 수 없는 폴더입니다';
+    case 'loginConflict':
+      return `${computer}에 이미 다른 아이디로 접속해 있습니다. 그 연결을 끊은 다음 다시 시도해 주세요`;
+    case 'notFound':
+      return `${computer}에서 공유 폴더를 찾을 수 없습니다`;
+    case 'disconnected':
+      return `${computer}에 연결할 수 없습니다. 주소와 네트워크를 확인해 주세요`;
+    case 'notConnected':
+      return '아직 연결하지 않았습니다';
+    default:
+      return error.message || `${computer}에 연결할 수 없습니다`;
   }
 }
 
@@ -31,8 +63,8 @@ export function explainFolder(error: AppError, path: string): string {
   if (computer !== null) {
     if (isLinux(computer) && error.code !== 'notFound') return 'Linux를 열 수 없습니다';
     if (computer === '') return '네트워크를 볼 수 없습니다';
-    if (error.code === 'accessDenied') {
-      return `‘${computer}’에서 볼 권한이 없습니다. 로그인이 필요하면 기본 탐색기로 열어 로그인해 주세요`;
+    if (['accessDenied', 'loginNeeded', 'wrongPassword', 'loginRefused'].includes(error.code)) {
+      return `‘${computer}’에 로그인해야 볼 수 있습니다`;
     }
     if (serverOf(path) !== null || error.code === 'disconnected') {
       return `‘${computer}’에 연결할 수 없습니다. 주소와 네트워크를 확인해 주세요`;
@@ -76,7 +108,7 @@ export function doing(job: Job): [what: string, doing: string] {
     case 'paused':
       return [what, '일시 정지'];
     case 'disconnected':
-      return ['', '연결이 끊긴 디스크를 기다리는 중'];
+      return ['', '연결이 끊겨 기다리는 중'];
     case 'diskFull':
       return ['', '공간이 부족해 복사를 멈췄습니다'];
     case 'done':

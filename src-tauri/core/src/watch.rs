@@ -33,6 +33,7 @@ struct State {
     wanted: HashMap<String, Vec<PathBuf>>,
     /// 잠시 놓아준 폴더. 그 안을 감시하면 Windows에서 폴더를 옮길 수 없다
     released: Vec<PathBuf>,
+    paused: Active,
     active: Arc<Mutex<Active>>,
     /// 감시하면 Windows가 ‘사용 중’으로 보고 USB를 꺼내 주지 않는다. 그런 폴더는 가끔 들여다보기만 한다
     glanced: Arc<Mutex<Glanced>>,
@@ -70,8 +71,8 @@ impl DirWatcher {
         let (looking, changed) = (glanced.clone(), tx.clone());
         thread::spawn(move || keep_glancing(&looking, &woken, &changed));
         let watcher = notify::recommended_watcher(handler(active.clone(), tx)).ok();
-        let (wanted, released) = (HashMap::new(), Vec::new());
-        Self(Mutex::new(State { watcher, wanted, released, active, glanced, is_ejectable, wake }))
+        let (wanted, released, paused) = (HashMap::new(), Vec::new(), Active::new());
+        Self(Mutex::new(State { watcher, wanted, released, paused, active, glanced, is_ejectable, wake }))
     }
 
     /// 창 하나가 지금 보고 있는 폴더를 알려 준다. 빈 목록이면 감시를 그만둔다.
@@ -83,6 +84,25 @@ impl DirWatcher {
             state.wanted.insert(window.to_string(), dirs);
         }
         state.sync();
+    }
+
+    /// 다시 부를 때까지 그 폴더 안을 감시하지 않는다. 접속하지 않은 주소에 쓴다.
+    pub fn pause(&self, dir: &Path) {
+        let mut state = self.0.lock();
+        state.paused.insert(paths::key(dir), dir.to_path_buf());
+        state.sync();
+    }
+
+    pub fn resume(&self, dir: &Path) {
+        let mut state = self.0.lock();
+        if state.paused.remove(&paths::key(dir)).is_some() {
+            state.sync();
+        }
+    }
+
+    /// 이제 등록한 주소가 아니다. 감시를 바로 시작하지는 않고, 다음에 열면 여느 폴더처럼 본다.
+    pub fn forget(&self, dir: &Path) {
+        self.0.lock().paused.remove(&paths::key(dir));
     }
 
     pub fn release(&self, dir: &Path) -> Released<'_> {
@@ -109,7 +129,7 @@ impl State {
             .wanted
             .values()
             .flatten()
-            .filter(|dir| !self.released.iter().any(|r| paths::is_inside(dir, r)))
+            .filter(|dir| !self.released.iter().chain(self.paused.values()).any(|r| paths::is_inside(dir, r)))
             .map(|dir| (paths::key(dir), dir.clone()))
             .partition(|(_, dir)| (self.is_ejectable)(dir));
         {
@@ -238,9 +258,9 @@ mod tests {
         // 바뀐 것이 없으면 알리지 않는다.
         assert!(rx.recv_timeout(GLANCE * 4).is_err());
         fs::write(inner.join("a.txt"), "1").unwrap();
-        assert_eq!(wait(&rx).unwrap(), [inner.clone()]);
+        assert_eq!(wait(&rx).unwrap(), std::slice::from_ref(&inner));
         fs::write(inner.join("a.txt"), "길어진 내용").unwrap();
-        assert_eq!(wait(&rx).unwrap(), [inner.clone()]);
+        assert_eq!(wait(&rx).unwrap(), std::slice::from_ref(&inner));
         // 열어 두고 있지 않으므로 바깥 폴더째 옮기거나 디스크를 뺄 수 있고, 사라진 것도 알아챈다.
         fs::rename(&outer, tmp.path().join("옮김")).unwrap();
         assert_eq!(wait(&rx).unwrap(), [inner]);
