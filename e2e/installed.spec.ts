@@ -92,20 +92,21 @@ const test = start.extend<{ app: App; shoot: (name: string) => Promise<void> }>(
     rmSync(home, { recursive: true, force: true, maxRetries: 5 });
     expect(app.problems, '화면에서 난 오류').toEqual([]);
   },
-  /** Windows에서는 창의 테두리까지 보이게 바탕화면째로 찍는다. */
+  /** Windows에서는 창의 테두리까지 보이게 바탕화면째로 찍고, 안 되면 창의 안쪽만 찍는다. */
   shoot: async ({ app }, use) => {
     const dir = join(ROOT, 'node_modules/.installed');
     mkdirSync(dir, { recursive: true });
     await use(async (name) => {
       await app.settled();
       const file = join(dir, `${name}.png`);
-      if (!WINDOWS) return void (await app.page.screenshot({ path: file }));
-      run('powershell', '-NoProfile', '-Command', `
+      const desktop = WINDOWS && spawnSync('powershell', ['-NoProfile', '-Command', `
+        $ErrorActionPreference = 'Stop'
         Add-Type -AssemblyName System.Windows.Forms, System.Drawing
         $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
         $image = New-Object Drawing.Bitmap $screen.Width, $screen.Height
         [Drawing.Graphics]::FromImage($image).CopyFromScreen($screen.Location, [Drawing.Point]::Empty, $screen.Size)
-        $image.Save('${file}')`);
+        $image.Save('${file}')`]);
+      if (!desktop || desktop.status !== 0) await app.page.screenshot({ path: file });
     });
   },
 });
