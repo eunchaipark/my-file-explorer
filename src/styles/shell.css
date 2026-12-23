@@ -38,7 +38,6 @@
   background: var(--bg-surface);
   box-shadow: var(--shadow-sm);
 }
-.tab-mark[data-move] { transition: transform var(--t-move) var(--ease), width var(--t-move) var(--ease); }
 
 .tab {
   container: tab / inline-size;
@@ -49,6 +48,7 @@
   height: var(--h-control);
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
+  transition: background var(--t-hover), color var(--t-hover), opacity var(--t-hover);
 }
 .tab[aria-selected="true"] { color: var(--text-primary); font-weight: 500; }
 .tab-body > svg { color: var(--text-secondary); }
@@ -133,16 +133,15 @@
   height: 100%;
   padding: 16px 12px;
   overflow: hidden auto;
-  transition: opacity var(--t-panel) var(--ease);
+  transition: opacity var(--t-panel) var(--ease), visibility var(--t-panel), translate var(--t-panel) var(--ease);
 }
 .shell:not([data-panel]) .panel { opacity: 0; visibility: hidden; }
 
 /* 창이 좁으면 접고, 버튼을 누르면 목록 위에 띄운다. */
 @container app (width < 108rem) {
   .shell[data-panel] .panel-slot { width: 8px; }
-  .panel { opacity: 0; visibility: hidden; }
-  .shell[data-over-panel] .panel-slot { overflow: visible; }
-  .shell[data-over-panel] .panel {
+  .panel-slot { overflow: visible; }
+  .shell .panel {
     position: absolute;
     z-index: 20;
     top: var(--h-title);
@@ -153,10 +152,11 @@
     border-radius: var(--radius-lg);
     background: var(--bg-app);
     box-shadow: var(--shadow-lg);
-    opacity: 1;
-    visibility: visible;
-    animation: from-right var(--t-panel) var(--ease);
+    opacity: 0;
+    visibility: hidden;
+    translate: 8px 0;
   }
+  .shell[data-over-panel] .panel { opacity: 1; visibility: visible; translate: none; }
 }
 
 .panel h2 { padding: 0 4px; font-size: var(--f-16); font-weight: 600; line-height: 1; letter-spacing: -0.01em; }
@@ -171,8 +171,9 @@
 }
 .panel h2 + .card { margin-top: var(--s-16); }
 
-.disk-card { transition: box-shadow var(--t-hover); }
-.disk-card:hover:not(:disabled) { box-shadow: var(--shadow-md); }
+.disk-card { transition: box-shadow var(--t-hover), scale var(--t-hover); }
+.disk-card:hover { box-shadow: var(--shadow-md); }
+.disk-card:active { scale: 0.99; }
 .disk-head { display: flex; align-items: center; gap: var(--s-8); min-height: 24px; font-weight: 500; }
 .disk-head > svg { color: var(--text-secondary); }
 .disk-head > .cut { flex: 1; }

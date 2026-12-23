@@ -64,6 +64,36 @@ enum Spec {
     Apply(Step),
 }
 
+impl Spec {
+    /// 읽거나 바꾸는 자리
+    fn paths(&self) -> Vec<PathBuf> {
+        match self {
+            Spec::Transfer(_, pairs) => pairs.iter().flat_map(|pair| [pair.from.clone(), pair.target()]).collect(),
+            _ => self.changed(),
+        }
+    }
+
+    /// 바꾸는 자리. 복사는 원본을 바꾸지 않는다.
+    fn changed(&self) -> Vec<PathBuf> {
+        match self {
+            Spec::Transfer(Mode::Copy, pairs) => pairs.iter().map(Pair::target).collect(),
+            Spec::Transfer(Mode::Move, _) => self.paths(),
+            Spec::Trash(list) | Spec::Delete(list) => list.clone(),
+            Spec::Restore(_) => Vec::new(),
+            Spec::Apply(step) => step_paths(step),
+        }
+    }
+}
+
+fn step_paths(step: &Step) -> Vec<PathBuf> {
+    let touched = |action: &Action| match action {
+        Action::Moved { from, to } => vec![from.clone(), to.clone()],
+        Action::Created(path) | Action::Trashed { path, .. } => vec![path.clone()],
+        Action::FavoriteAdded(_) | Action::FavoriteRemoved(_) => Vec::new(),
+    };
+    step.actions.iter().flat_map(touched).collect()
+}
+
 #[derive(Default)]
 struct Control {
     paused: bool,
@@ -140,10 +170,7 @@ impl Engine {
 
     pub fn transfer(self: &Arc<Self>, window: &str, mode: Mode, from: Vec<PathBuf>, dir: PathBuf) -> u64 {
         let _ = self.store.add_move_target(&dir, now_ms());
-        let pairs = from
-            .into_iter()
-            .map(|from| Pair { from, to: Target::Into(dir.clone()), finish: false })
-            .collect();
+        let pairs = from.into_iter().map(|from| Pair { from, to: Target::Into(dir.clone()), finish: false }).collect();
         self.start(window, Spec::Transfer(mode, pairs))
     }
 
@@ -362,6 +389,28 @@ impl Engine {
         self.jobs().iter().any(|job| !matches!(job.phase, JobPhase::Done | JobPhase::Cancelled))
     }
 
+    /// 이 폴더 안의 것을 아직 옮기거나 지우는 중인지
+    pub fn uses(&self, dir: &Path) -> bool {
+        let jobs: Vec<_> = self.jobs.lock().values().cloned().collect();
+        let unfinished = |job: &Arc<Job>| !matches!(job.view.lock().phase, JobPhase::Done | JobPhase::Cancelled);
+        jobs.iter()
+            .filter(|job| unfinished(job))
+            .any(|job| job.spec.paths().iter().any(|path| paths::is_inside(path, dir)))
+    }
+
+    /// 다시 시도하거나 되돌릴 때 건드릴 자리
+    pub fn retry_paths(&self, id: u64) -> Vec<PathBuf> {
+        self.jobs.lock().get(&id).map(|job| job.spec.changed()).unwrap_or_default()
+    }
+
+    pub fn undo_paths(&self) -> Vec<PathBuf> {
+        self.history.lock().next_undo().map(step_paths).unwrap_or_default()
+    }
+
+    pub fn redo_paths(&self) -> Vec<PathBuf> {
+        self.history.lock().next_redo().map(step_paths).unwrap_or_default()
+    }
+
     pub fn pause(&self, id: u64, paused: bool) {
         self.control(id, |control| control.paused = paused);
     }
@@ -482,7 +531,8 @@ impl Engine {
             }
             let mut view = job.view.lock();
             view.progress = if meter.total == 0 { 0.0 } else { meter.done as f64 / meter.total as f64 };
-            view.eta_secs = (meter.speed > 0.0).then(|| ((meter.total - meter.done) as f64 / meter.speed).ceil() as u64);
+            view.eta_secs =
+                (meter.speed > 0.0).then(|| ((meter.total - meter.done) as f64 / meter.speed).ceil() as u64);
         }
         self.publish_soon();
     }
@@ -494,10 +544,15 @@ impl Engine {
         let mut actions = Vec::new();
         let result = match &job.spec {
             Spec::Transfer(mode, pairs) => self.run_transfer(job, *mode, pairs, &mut actions),
-            Spec::Trash(paths) => self.run_each(job, paths, |path| {
-                let _released = self.watcher.release(path);
-                transfer::trash(path)
-            }, &mut actions),
+            Spec::Trash(paths) => self.run_each(
+                job,
+                paths,
+                |path| {
+                    let _released = self.watcher.release(path);
+                    transfer::trash(path)
+                },
+                &mut actions,
+            ),
             Spec::Delete(paths) => self.run_delete(job, paths),
             Spec::Restore(ids) => self.run_restore(job, ids, &mut actions),
             Spec::Apply(step) => self.run_apply(job, step, &mut actions),
@@ -579,7 +634,9 @@ impl Engine {
                 .flatten()
                 .map(paths::display)
                 .collect(),
-            Spec::Trash(list) | Spec::Delete(list) => list.iter().filter_map(|p| p.parent()).map(paths::display).collect(),
+            Spec::Trash(list) | Spec::Delete(list) => {
+                list.iter().filter_map(|p| p.parent()).map(paths::display).collect()
+            }
             _ => BTreeSet::new(),
         };
         if !dirs.is_empty() {
@@ -592,11 +649,7 @@ impl Engine {
 
     fn fail(&self, job: &Job, path: &Path, error: AppError) {
         let error = who_uses(path, error);
-        job.view.lock().failures.push(Failure {
-            path: paths::display(path),
-            name: paths::file_name(path),
-            error,
-        });
+        job.view.lock().failures.push(Failure { path: paths::display(path), name: paths::file_name(path), error });
         self.publish_soon();
     }
 
@@ -616,7 +669,11 @@ impl Engine {
             }
             parking_lot::MutexGuard::unlocked(&mut control, || self.phase(job, before));
         }
-        if control.cancelled { Err(Flow::Cancelled) } else { Ok(()) }
+        if control.cancelled {
+            Err(Flow::Cancelled)
+        } else {
+            Ok(())
+        }
     }
 
     fn cancelled(&self, job: &Job) -> bool {
@@ -663,7 +720,11 @@ impl Engine {
         if !control.cancelled {
             job.changed.wait_for(&mut control, Duration::from_millis(500));
         }
-        if control.cancelled { Err(Flow::Cancelled) } else { Ok(()) }
+        if control.cancelled {
+            Err(Flow::Cancelled)
+        } else {
+            Ok(())
+        }
     }
 
     /// 같은 디스크를 쓰는 앞선 작업이 끝나기를 기다린다. 멈춰 둔 작업은 길을 막지 않는다.
@@ -689,14 +750,9 @@ impl Engine {
         }
     }
 
-    fn run_transfer(
-        &self,
-        job: &Arc<Job>,
-        mode: Mode,
-        pairs: &[Pair],
-        actions: &mut Vec<Action>,
-    ) -> Result<(), Flow> {
-        let mut plan = Planner::new(mode, &*self.volumes, &|| self.cancelled(job)).build(pairs).map_err(|_| Flow::Cancelled)?;
+    fn run_transfer(&self, job: &Arc<Job>, mode: Mode, pairs: &[Pair], actions: &mut Vec<Action>) -> Result<(), Flow> {
+        let mut plan =
+            Planner::new(mode, &*self.volumes, &|| self.cancelled(job)).build(pairs).map_err(|_| Flow::Cancelled)?;
         for (pair, error) in std::mem::take(&mut plan.failures) {
             self.fail(job, &pair.from.clone(), error);
             job.retry.lock().push(pair);
@@ -874,7 +930,8 @@ impl Engine {
         for (node, stamp) in copied {
             let result = match transfer::stamp(&node.from) {
                 Ok(now) if now != stamp => {
-                    Err(AppError::new(ErrorCode::VerifyFailed, "옮기는 동안 원본이 바뀌어 그대로 두었습니다").at(&node.from))
+                    Err(AppError::new(ErrorCode::VerifyFailed, "옮기는 동안 원본이 바뀌어 그대로 두었습니다")
+                        .at(&node.from))
                 }
                 Ok(_) if doubtful => transfer::finish_move(&node.from, &node.to, &mut |_| true),
                 Ok(_) => platform::remove_file(&node.from).at(&node.from),

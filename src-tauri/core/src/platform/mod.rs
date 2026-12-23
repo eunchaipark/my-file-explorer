@@ -16,6 +16,7 @@ use crate::{
     error::{AppError, ErrorCode, Result},
     model::TrashEntry,
     paths,
+    secret::Secret,
 };
 use std::path::{Path, PathBuf};
 
@@ -37,6 +38,18 @@ pub enum Elevated {
     Trash(Vec<PathBuf>),
     Delete(Vec<PathBuf>),
     NewFolder(PathBuf),
+}
+
+/// 다른 컴퓨터에 누구로 접속할지
+#[derive(Debug, Clone)]
+pub enum Login {
+    /// 지금 Windows에 로그인한 사람
+    Windows,
+    Guest,
+    User {
+        name: String,
+        password: Secret,
+    },
 }
 
 /// 끌어 놓는 동안 눌려 있는 키와 마우스 오른쪽 버튼

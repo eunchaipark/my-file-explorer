@@ -1,23 +1,25 @@
-import { useMemo } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import * as act from '../actions';
-import type { AppError, Entry, SortKey } from '../bindings/core';
-import { count, fileSize, fullDate, when } from '../lib/format';
+import type { AppError, Connection, Entry, SortKey } from '../bindings/core';
+import { count, fileSize, fullDate, when, withAnd } from '../lib/format';
 import { matches } from '../lib/hangul';
 import { host } from '../lib/host';
 import { kindOf } from '../lib/kinds';
 import { menu } from '../lib/menu';
-import { explainFolder } from '../lib/messages';
+import { explainConnect, explainFolder } from '../lib/messages';
 import { computerOf, isInside, parentOf, pathKey, samePath } from '../lib/paths';
 import { groupEntries, sortEntries } from '../lib/sort';
 import { openListMenu, SORT_KEYS } from '../menus';
-import { changeView, placeName, useCore, viewOf } from '../state/core';
-import { retryDir, useDirs } from '../state/dirs';
+import { askLogin, isBroken, mayChange, needsLogin } from '../state/connections';
+import { changeView, connectionOf, placeName, useCore, viewOf } from '../state/core';
+import { retryDir, useDirs, type Dir } from '../state/dirs';
 import {
-  cancelSearch, changeOrder, folderOf, focusPane, go, HOME, placeOf, searchDeep, setQuery, step, useTabs, type Pane,
+  cancelSearch, changeOrder, folderOf, focusPane, go, goUp, HOME, pathOf, placeOf, searchDeep, setQuery, step, useTabs, type Pane,
 } from '../state/tabs';
 import { openDialog, openMenu, report, useUi } from '../state/ui';
 import { FileList } from './FileList';
 import type { ListColumn } from './FileRow';
+import { Fold } from './Fold';
 import { Home } from './Home';
 import { Network } from './Network';
 import { Button } from './parts';
@@ -42,7 +44,7 @@ export function PaneView({ id, split }: { id: string; split: boolean }) {
   // 옮길 때마다 새로 그려서 스크롤이 섞이지 않게 하고, 들어오는 움직임을 보여 준다.
   const key = `${pane.turn}${pane.found ? 'found' : ''}`;
   return (
-    <section className="pane" data-area="list" data-pane={id} onPointerDownCapture={() => focusPane(id)}>
+    <section className="pane" data-area="list" data-pane={id} data-motion={pane.motion ?? undefined} onPointerDownCapture={() => focusPane(id)}>
       <Toolbar pane={pane} split={split} />
       {pane.found || place.kind === 'folder' ? <Folder key={key} pane={pane} split={split} />
         : place.kind === 'home' ? <Home key={key} pane={pane} />
@@ -97,10 +99,13 @@ function Folder({ pane, split }: { pane: Pane; split: boolean }) {
     changeView(root, { columns: view.columns.map((column) => (column.key === key ? { ...column, width } : column)) });
   const showEmpty = matched.length === 0 && ready;
 
+  const lost = useLost(path, dir);
+  const problem = !found && !lost ? dir?.error : null;
+
   return (
     <>
       <div className="pane-body">
-        {dir?.error && !found ? <Problem pane={pane} path={path!} error={dir.error} />
+        {problem ? <Problem pane={pane} path={path!} error={problem} />
           : !ready && matched.length === 0 ? (
             <Waiting text={found ? '찾는 중' : '여는 중'} onCancel={() => (found ? cancelSearch(pane.id) : turnBack(pane))} />
           )
@@ -119,9 +124,10 @@ function Folder({ pane, split }: { pane: Pane; split: boolean }) {
               }))))}
             />
           )}
-        {showEmpty && !dir?.error && <Nothing pane={pane} path={path} />}
+        {showEmpty && !problem && <Nothing pane={pane} path={path} />}
       </div>
-      <Status pane={pane} shown={matched} total={visible.length} />
+      <Fold open={lost !== null}>{lost}</Fold>
+      <Status pane={pane} shown={matched} total={visible.length} unknown={visible.length === 0 && (!ready || !!problem)} />
     </>
   );
 }
@@ -144,18 +150,84 @@ export function Waiting({ text, onCancel }: { text: string; onCancel: () => void
   );
 }
 
+/** 등록한 곳을 보던 중에 끊겼으면, 목록은 그대로 두고 아래에 알릴 것 */
+export function useLost(path: string | null, dir: Dir | undefined): ReactNode {
+  const connection = useCore((state) => (path === null ? undefined : connectionOf(state, path)));
+  const lost = connection && dir?.listed && (dir.error ? isBroken(dir.error) : connection.broken);
+  return lost ? <Lost connection={connection} error={dir.error} /> : null;
+}
+
+function Lost({ connection, error }: { connection: Connection; error: AppError | null }) {
+  const [busy, setBusy] = useState(false);
+  const login = error !== null && needsLogin(error);
+  const resume = async () => {
+    setBusy(true);
+    await (login ? askLogin(connection, error) : act.reconnect(connection));
+    setBusy(false);
+  };
+  return (
+    <div className="notice" role="status">
+      <span className="cut">{login ? '로그인이 필요합니다' : `${withAnd(connection.name)} 연결이 끊겼습니다`}</span>
+      <Button disabled={busy} onClick={() => void resume()}>{busy ? '연결하는 중' : login ? '로그인' : '다시 연결'}</Button>
+    </div>
+  );
+}
+
+/** 등록한 주소를 열지 못했을 때. 로그인하거나 다시 이어지면 보려던 폴더가 바로 열린다. */
+function Unreachable({ pane, connection, path, error }: { pane: Pane; connection: Connection; path: string; error: AppError }) {
+  const { code } = error;
+  const isRoot = samePath(path, connection.path);
+  const logIn = async () => {
+    if (await askLogin(connection, error)) retryDir(path);
+  };
+  const login = needsLogin(error);
+  const again = <Button onClick={() => retryDir(path)}>{code === 'notConnected' ? '연결' : '다시 연결'}</Button>;
+  const edit = <Button onClick={() => openDialog({ kind: 'editConnection', connection })}>주소 편집</Button>;
+  const up = <Button onClick={() => goUp(pane.id)}>상위 폴더</Button>;
+  return (
+    <div className="empty" role="alert">
+      <p>
+        {login ? `${withAnd(connection.name)} 연결하려면 로그인해야 합니다`
+          : isRoot || isBroken(error) ? explainConnect(error, connection.path) : explainFolder(error, path)}
+      </p>
+      <div>
+        {login ? <><Button onClick={() => void logIn()}>로그인</Button>{edit}</>
+          : code === 'accessDenied' ? <><Button onClick={() => void logIn()}>다른 아이디로 로그인</Button>{!isRoot && up}</>
+          : code === 'notConnected' ? again
+          : isRoot || isBroken(error) ? <>{again}{edit}</> : up}
+      </div>
+    </div>
+  );
+}
+
 export function Problem({ pane, path, error }: { pane: Pane; path: string; error: AppError }) {
+  const connection = useCore((state) => connectionOf(state, path));
+  if (connection) return <Unreachable pane={pane} connection={connection} path={path} error={error} />;
+  return <Closed pane={pane} path={path} error={error} />;
+}
+
+function Closed({ pane, path, error }: { pane: Pane; path: string; error: AppError }) {
   const favorite = useCore((state) => state.favorites.find((item) => samePath(item.path, path)));
   const onWindows = useCore((state) => state.onWindows);
   const phone = useCore((state) => state.locations.some((item) => item.kind === 'phone' && isInside(path, item.path)));
   // 다른 기기에 있는 것은 켜지거나 이어지면 다시 열 수 있다.
   const remote = computerOf(path) !== null || (phone && error.code === 'disconnected');
+  const login = computerOf(path) !== null && (needsLogin(error) || error.code === 'accessDenied');
+  const inExplorer = () => {
+    // 거기서 로그인하고 돌아오면 바로 다시 연다.
+    window.addEventListener('focus', () => {
+      const now = useTabs.getState().panes[pane.id];
+      if (login && now && pathOf(now) === path) retryDir(path);
+    }, { once: true });
+    void host.openInExplorer(path).catch(report);
+  };
   return (
     <div className="empty" role="alert">
       <p>{phone && remote ? '휴대폰에 연결할 수 없습니다. 휴대폰이 켜져 있는지 확인해 주세요' : explainFolder(error, path)}</p>
       <div>
-        {remote && <Button onClick={() => retryDir(path)}>다시 연결</Button>}
-        {remote && !phone && error.code !== 'accessDenied' && (
+        {login && <Button onClick={() => void act.connectTo(path, pane.id)}>주소 연결</Button>}
+        {remote && !login && <Button onClick={() => retryDir(path)}>다시 연결</Button>}
+        {remote && !phone && !login && (
           <Button onClick={() => useUi.setState({ typingPath: pane.id })}>주소 편집</Button>
         )}
         {error.code === 'notFound' && favorite && (
@@ -164,8 +236,8 @@ export function Problem({ pane, path, error }: { pane: Pane; path: string; error
             <Button onClick={() => void act.removeFavorite(favorite.id)}>즐겨찾기 해제</Button>
           </>
         )}
-        {error.code === 'accessDenied' && onWindows && (
-          <Button onClick={() => void host.openInExplorer(path).catch(report)}>기본 탐색기로 열기</Button>
+        {(login || error.code === 'accessDenied') && onWindows && (
+          <Button onClick={inExplorer}>기본 탐색기로 열기</Button>
         )}
         {!remote && (error.code !== 'notFound' || !favorite) && <Button onClick={() => go(pane.id, HOME)}>홈으로</Button>}
       </div>
@@ -175,13 +247,14 @@ export function Problem({ pane, path, error }: { pane: Pane; path: string; error
 
 function Nothing({ pane, path }: { pane: Pane; path: string | null }) {
   const searching = pane.found !== null || pane.query.trim() !== '';
+  const locked = useCore((state) => path !== null && connectionOf(state, path)?.readOnly === true);
   return (
     <div className="empty" style={{ pointerEvents: 'none' }}>
       <p>{searching ? '일치하는 항목이 없습니다' : '비어 있는 폴더입니다'}</p>
       <div style={{ pointerEvents: 'auto' }}>
         {searching && !pane.found && <Button onClick={() => searchDeep(pane.id)}>하위 폴더 찾기</Button>}
         {searching && <Button onClick={() => setQuery(pane.id, '')}>검색 지우기</Button>}
-        {!searching && path !== null && <Button onClick={() => void act.newFolder(path)}>새 폴더</Button>}
+        {!searching && path !== null && !locked && <Button onClick={() => void act.newFolder(path)}>새 폴더</Button>}
       </div>
     </div>
   );
@@ -193,16 +266,20 @@ interface StatusProps {
   total: number;
   /** 아직 더 나올 수 있는지 */
   searching?: boolean;
+  /** 아직 열지 못해 몇 개인지 모르는지 */
+  unknown?: boolean;
 }
 
 /** 항목 수, 고른 개수와 크기 */
-export function Status({ pane, shown, total, searching }: StatusProps) {
+export function Status({ pane, shown, total, searching, unknown }: StatusProps) {
   const chosen = useMemo(() => (pane.selected.size ? shown.filter((entry) => pane.selected.has(entry.path)) : []), [shown, pane.selected]);
   const bytes = chosen.reduce((sum, entry) => sum + (entry.isDir ? 0 : entry.size), 0);
   const { found } = pane;
+  const path = folderOf(pane);
+  const locked = useCore((state) => path !== null && connectionOf(state, path)?.readOnly === true);
   return (
     <footer className="status" role="status">
-      <span className="cut">
+      <span className="cut" hidden={unknown}>
         {found ? (found.done ? `${count(shown.length)}개 찾음` : `${count(shown.length)}개 찾음 · ${count(found.scanned)}개 확인 중`)
           : shown.length === total ? `항목 ${count(total)}개` : `항목 ${count(total)}개 중 ${count(shown.length)}개`}
         {searching && ' · 찾는 중'}
@@ -211,6 +288,9 @@ export function Status({ pane, shown, total, searching }: StatusProps) {
         <span className="cut">
           {count(chosen.length)}개 선택{chosen.some((entry) => !entry.isDir) && ` · ${fileSize(bytes)}`}
         </span>
+      )}
+      {locked && (
+        <button type="button" className="status-lock" data-tip="눌러서 수정 허용" onClick={() => void mayChange([path!]).catch(report)}>보기 전용</button>
       )}
       {found && !found.done && <button type="button" className="status-button" onClick={() => cancelSearch(pane.id)}>그만 찾기</button>}
     </footer>

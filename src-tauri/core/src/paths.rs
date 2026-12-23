@@ -57,6 +57,33 @@ pub fn server(path: &Path) -> Option<&str> {
     (!name.contains(['\\', '/']) && !matches!(name, "?" | ".")).then_some(name)
 }
 
+/// 이 컴퓨터의 Linux로 이어진 주소. `\\`로 시작해도 다른 컴퓨터가 아니다.
+fn is_linux(server: &str) -> bool {
+    ["wsl.localhost", "wsl$"].iter().any(|name| server.eq_ignore_ascii_case(name))
+}
+
+/// 접속하는 단위. `\\서버\폴더\안쪽`이면 `\\서버\폴더`, `\\서버`면 그대로다.
+/// 다른 컴퓨터의 주소가 아니면 `None`
+pub fn share(path: &Path) -> Option<PathBuf> {
+    let shown = display(path);
+    let mut parts = shown.strip_prefix(r"\\")?.split('\\').filter(|part| !part.is_empty());
+    let server = parts.next().filter(|name| !matches!(*name, "?" | ".") && !is_linux(name))?;
+    Some(PathBuf::from(match parts.next() {
+        Some(folder) => format!(r"\\{server}\{folder}"),
+        None => format!(r"\\{server}"),
+    }))
+}
+
+/// 주소를 짧게 부르는 이름. `\\서버\폴더\안쪽`이면 `안쪽 (서버)`
+pub fn address_name(path: &Path) -> String {
+    let shown = display(path);
+    let Some(rest) = shown.strip_prefix(r"\\") else { return file_name(path) };
+    match rest.trim_end_matches('\\').split_once('\\') {
+        Some((server, folder)) => format!("{} ({server})", folder.rsplit('\\').next().unwrap_or(folder)),
+        None => rest.trim_end_matches('\\').to_string(),
+    }
+}
+
 /// `..`과 `.`을 정리한다. 파일이 없어도 되고, 링크를 따라가지 않는다.
 pub fn normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
@@ -175,6 +202,23 @@ mod tests {
         for folder in [r"\\nas\자료", r"\\?\C:\a", r"\\?", r"\\.", r"C:\", "/home", ""] {
             assert_eq!(server(folder), None, "{folder}");
         }
+    }
+
+    #[test]
+    fn addresses_are_split_into_what_is_logged_in_to() {
+        let share = |text: &str| share(Path::new(text)).map(|share| display(&share));
+        assert_eq!(share(r"\\nas\자료\사진\2026").as_deref(), Some(r"\\nas\자료"));
+        assert_eq!(share(r"\\nas\자료\").as_deref(), Some(r"\\nas\자료"));
+        assert_eq!(share(r"\\?\UNC\nas\자료\사진").as_deref(), Some(r"\\nas\자료"));
+        assert_eq!(share(r"\\192.168.0.10").as_deref(), Some(r"\\192.168.0.10"));
+        for local in
+            [r"\\", r"\\?\C:\a", r"\\.\C:", r"\\wsl.localhost\Ubuntu\home", r"\\wsl$\Ubuntu", r"C:\a", "/home/a", ""]
+        {
+            assert_eq!(share(local), None, "{local}");
+        }
+        assert_eq!(address_name(Path::new(r"\\nas\자료\사진")), "사진 (nas)");
+        assert_eq!(address_name(Path::new(r"\\192.168.0.10\자료")), "자료 (192.168.0.10)");
+        assert_eq!(address_name(Path::new(r"\\nas")), "nas");
     }
 
     #[test]

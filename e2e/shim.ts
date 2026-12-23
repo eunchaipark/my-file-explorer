@@ -70,6 +70,11 @@ function install(label: string) {
   });
 }
 
+/** 움직임이 모두 끝날 때까지 기다린다. 움직이는 중에는 자리를 잴 수 없다. */
+export const settled = (page: Page) => page.evaluate(() => Promise.all(document.getAnimations()
+  .filter((animation) => animation.effect!.getComputedTiming().endTime !== Infinity)
+  .map((animation) => animation.finished.catch(() => {}))).then(() => {}));
+
 export async function connect(page: Page, core: Core, label = 'w1') {
   await page.exposeFunction('__core', (cmd: string, args: Record<string, unknown>) =>
     core.invoke(label, cmd, args).then((ok) => ({ ok: ok ?? null }), (error) => ({ error })));

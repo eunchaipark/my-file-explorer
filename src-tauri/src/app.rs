@@ -1,10 +1,11 @@
 //! 모든 창이 함께 쓰는 것.
 
-use crate::{system::System, windows::Windows};
+use crate::{system::System, update::Updates, windows::Windows};
 use explorer_core::{
+    connections::Connections,
     error::{AppError, Result},
     model::{CoreEvent, KnownFolder},
-    ops::{Engine, SystemVolumes},
+    ops::Engine,
     paths, platform,
     store::{now_ms, Store},
     watch::DirWatcher,
@@ -24,8 +25,10 @@ use tauri::{AppHandle, Emitter, EventTarget, Manager, Runtime};
 pub struct App {
     pub engine: Arc<Engine>,
     pub store: Arc<Store>,
+    pub connections: Arc<Connections>,
     pub windows: Windows,
     pub system: System,
+    pub updates: Updates,
     /// 창마다 읽거나 찾는 중인 일. (창, 번호)
     tasks: Mutex<HashMap<(String, u64), Arc<AtomicBool>>>,
 }
@@ -55,15 +58,20 @@ impl App {
         let store = Arc::new(Store::open(&data_dir.join("explorer.db"))?);
         store.prune(now_ms())?;
         register_first_favorites(&store, platform::known_folders())?;
+        let updates = Updates::new(handle, &store)?;
 
         let changed = handle.clone();
         let watcher = Arc::new(DirWatcher::new(move |dirs| {
             emit(&changed, CoreEvent::Dirs(dirs.iter().map(|dir| paths::display(dir)).collect()));
         }));
+        let listener = handle.clone();
+        let connections = Arc::new(Connections::new(store.clone(), watcher.clone(), move |list| {
+            emit(&listener, CoreEvent::Connections(list));
+        })?);
         let sender = handle.clone();
         let engine = Engine::new(
             store.clone(),
-            Arc::new(SystemVolumes),
+            connections.clone(),
             watcher,
             Arc::new(move |event| {
                 // 옮기거나 지우면 남은 용량도 바뀐다.
@@ -75,10 +83,11 @@ impl App {
                 emit(&sender, event);
             }),
         );
-        let app =
-            App { engine, store, windows: Windows::default(), system: System::default(), tasks: Mutex::default() };
-        handle.manage(Arc::new(app));
+        let (windows, system, tasks) = (Windows::default(), System::default(), Mutex::default());
+        handle.manage(Arc::new(App { engine, store, connections, windows, system, updates, tasks }));
         crate::system::watch(handle.clone());
+        crate::system::tidy(handle.clone());
+        crate::update::watch(handle.clone());
         Ok(())
     }
 

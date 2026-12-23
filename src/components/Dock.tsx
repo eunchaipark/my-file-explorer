@@ -1,15 +1,17 @@
-import { Copy, FolderOpen, Pause, Pencil, Play, RotateCcw, Scissors, Trash2, X } from 'lucide-react';
+import { Copy, Download, FolderOpen, Pause, Pencil, Play, RotateCcw, Scissors, Trash2, X } from 'lucide-react';
 import { useEffect } from 'react';
 import * as act from '../actions';
 import type { Job } from '../bindings/core';
 import { remaining } from '../lib/format';
 import { host } from '../lib/host';
 import { doing } from '../lib/messages';
+import { sinkAway } from '../lib/motion';
 import { openMoveMenu } from '../menus';
-import { changeSettings, useCore } from '../state/core';
+import { changeSettings, connectionOf, isRemote, useCore } from '../state/core';
 import { activePane, placeOf, setSelection, useTabs, type Pane } from '../state/tabs';
 import { openDialog, report, useUi } from '../state/ui';
 import { useShallow } from 'zustand/react/shallow';
+import { Fold } from './Fold';
 import { Bar, Button, IconButton, Name } from './parts';
 
 const isOver = (job: Job) => job.phase === 'done' || job.phase === 'cancelled';
@@ -45,17 +47,12 @@ export function Dock() {
 
 function Jobs({ jobs }: { jobs: Job[] }) {
   const open = useUi((state) => state.jobsOpen);
-  const [first] = jobs;
-  if (jobs.length === 1 || !open) {
-    return (
-      <div className="pill jobs" data-one="" role="status">
-        <JobLine job={first!} more={jobs.length - 1} />
-      </div>
-    );
-  }
+  const [first, ...rest] = jobs;
+  const spread = open && rest.length > 0;
   return (
-    <div className="pill jobs" role="status">
-      {jobs.map((job) => <JobLine key={job.id} job={job} more={job === first ? -1 : 0} />)}
+    <div ref={sinkAway} className="pill jobs" data-one={rest.length ? undefined : ''} role="status">
+      <JobLine job={first!} more={spread ? -1 : rest.length} />
+      <Fold open={spread}>{rest.map((job) => <JobLine key={job.id} job={job} more={0} />)}</Fold>
     </div>
   );
 }
@@ -106,13 +103,15 @@ function JobLine({ job, more }: { job: Job; more: number }) {
 /** 두 개 이상 고르면 나오는 버튼들. 개수와 크기는 맨 아래 줄에 있다. */
 function Tools({ pane }: { pane: Pane }) {
   const paths = [...pane.selected];
+  const connection = useCore((state) => connectionOf(state, paths[0]!));
+  const locked = connection?.readOnly === true;
   const tool = (label: string, Icon: typeof Copy, run: (event: React.MouseEvent<HTMLElement>) => void) => (
     <button type="button" className="button" aria-label={label} data-tip={label} onClick={run}>
       <Icon size={16} strokeWidth={1.5} /><span>{label}</span>
     </button>
   );
   return (
-    <div className="pill" data-tools="" role="toolbar" aria-label="고른 항목">
+    <div ref={sinkAway} className="pill" data-tools="" role="toolbar" aria-label="고른 항목">
       {placeOf(pane).kind === 'trash' ? (
         <>
           {tool('복원', RotateCcw, () => void host.restore(paths).catch(report))}
@@ -120,14 +119,15 @@ function Tools({ pane }: { pane: Pane }) {
         </>
       ) : (
         <>
-          {tool('잘라내기', Scissors, () => act.copyFiles(paths, true))}
+          {connection && tool('내려받기', Download, () => act.download(paths))}
+          {!locked && tool('잘라내기', Scissors, () => act.copyFiles(paths, true))}
           {tool('복사', Copy, () => act.copyFiles(paths, false))}
-          {tool('다른 폴더로', FolderOpen, (event) => {
+          {!locked && tool('다른 폴더로', FolderOpen, (event) => {
             const { x, y, width, height } = event.currentTarget.getBoundingClientRect();
             void openMoveMenu(paths, { x, y, width, height });
           })}
-          {tool('이름 변경', Pencil, () => act.renameSelected(pane))}
-          {tool('휴지통으로 이동', Trash2, () => act.trashFiles(paths))}
+          {!locked && tool('이름 변경', Pencil, () => void act.renameSelected(pane))}
+          {!locked && tool(paths.some(isRemote) ? '삭제' : '휴지통으로 이동', Trash2, () => act.trashFiles(paths))}
         </>
       )}
       <IconButton icon={X} label="선택 해제" keys="Esc" onClick={() => setSelection(pane.id, [])} />
@@ -145,7 +145,7 @@ function ToastView() {
   }, [toast]);
   if (!toast) return null;
   return (
-    <div key={toast.id} className="toast" role="status">
+    <div key={toast.id} ref={sinkAway} className="toast" role="status">
       <span>{toast.text}</span>
       {toast.action && (
         <button

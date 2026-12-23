@@ -2,7 +2,7 @@
 
 use crate::{
     error::Result,
-    model::{Favorite, FolderView, FolderViews, Settings},
+    model::{Favorite, FolderView, FolderViews, Settings, SidebarSectionId},
     paths,
 };
 use parking_lot::Mutex;
@@ -18,7 +18,8 @@ const RECENT_DAYS: i64 = 90;
 const RECENT_MAX: i64 = 1000;
 
 /// 버전마다 한 번씩 차례로 실행한다. 이미 배포한 줄은 고치지 않고 뒤에 더한다.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
     CREATE TABLE favorites (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         path_key TEXT NOT NULL UNIQUE,
@@ -36,7 +37,22 @@ const MIGRATIONS: &[&str] = &["
     CREATE TABLE move_targets (path_key TEXT PRIMARY KEY, path TEXT NOT NULL, at INTEGER NOT NULL);
     CREATE TABLE windows (label TEXT PRIMARY KEY, state TEXT NOT NULL, position INTEGER NOT NULL);
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-"];
+",
+    // 비밀번호는 여기에 두지 않는다. Windows 자격 증명 관리자에 맡긴다.
+    "
+    CREATE TABLE connections (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        path_key TEXT NOT NULL UNIQUE,
+        path TEXT NOT NULL,
+        label TEXT,
+        user TEXT,
+        guest INTEGER NOT NULL,
+        saved INTEGER NOT NULL,
+        read_only INTEGER NOT NULL,
+        position INTEGER NOT NULL
+    );
+",
+];
 
 pub fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
@@ -53,10 +69,28 @@ pub struct RemovedFavorite {
     pub position: i64,
 }
 
+/// 등록한 주소에 대해 적어 두는 것
+#[derive(Debug, Clone, PartialEq)]
+pub struct Registered {
+    pub id: i64,
+    pub path: PathBuf,
+    pub label: Option<String>,
+    pub user: Option<String>,
+    pub guest: bool,
+    /// 비밀번호를 맡겨 두었는지
+    pub saved: bool,
+    pub read_only: bool,
+}
+
 pub struct Visit {
     pub path: PathBuf,
     pub count: u32,
     pub last: i64,
+}
+
+/// 빈 이름은 없는 것으로 본다.
+fn trimmed(label: &str) -> Option<&str> {
+    Some(label.trim()).filter(|label| !label.is_empty())
 }
 
 fn is_broken(file: &Path) -> bool {
@@ -146,7 +180,9 @@ impl Store {
         let count: i64 = tx.query_row("SELECT COUNT(*) FROM favorites", [], |r| r.get(0))?;
         let position = at.unwrap_or(count).clamp(0, count);
         let known: bool =
-            tx.query_row("SELECT EXISTS (SELECT 1 FROM favorites WHERE path_key = ?1)", [paths::key(path)], |r| r.get(0))?;
+            tx.query_row("SELECT EXISTS (SELECT 1 FROM favorites WHERE path_key = ?1)", [paths::key(path)], |r| {
+                r.get(0)
+            })?;
         if known {
             return Ok(false);
         }
@@ -187,16 +223,19 @@ impl Store {
 
     /// 빈 이름을 넣으면 실제 이름으로 돌아간다.
     pub fn rename_favorite(&self, id: i64, label: &str) -> Result<()> {
-        let label = Some(label.trim()).filter(|l| !l.is_empty());
-        self.0.lock().execute("UPDATE favorites SET label = ?2 WHERE id = ?1", params![id, label])?;
+        self.0.lock().execute("UPDATE favorites SET label = ?2 WHERE id = ?1", params![id, trimmed(label)])?;
         Ok(())
     }
 
     pub fn move_favorite(&self, id: i64, to: usize) -> Result<()> {
+        self.reorder("favorites", id, to)
+    }
+
+    fn reorder(&self, table: &str, id: i64, to: usize) -> Result<()> {
         let mut db = self.0.lock();
         let tx = db.transaction()?;
         let mut ids: Vec<i64> = {
-            let mut query = tx.prepare("SELECT id FROM favorites ORDER BY position, id")?;
+            let mut query = tx.prepare(&format!("SELECT id FROM {table} ORDER BY position, id"))?;
             let rows = query.query_map([], |r| r.get(0))?;
             rows.collect::<rusqlite::Result<_>>()?
         };
@@ -204,7 +243,7 @@ impl Store {
         ids.remove(from);
         ids.insert(to.min(ids.len()), id);
         for (position, id) in ids.iter().enumerate() {
-            tx.execute("UPDATE favorites SET position = ?2 WHERE id = ?1", params![id, position as i64])?;
+            tx.execute(&format!("UPDATE {table} SET position = ?2 WHERE id = ?1"), params![id, position as i64])?;
         }
         tx.commit()?;
         Ok(())
@@ -245,6 +284,73 @@ impl Store {
         }
         tx.commit()?;
         Ok(changed)
+    }
+
+    // ── 연결한 주소 ───────────────────────────────────────────
+
+    pub fn connections(&self) -> Result<Vec<Registered>> {
+        let db = self.0.lock();
+        let mut query =
+            db.prepare("SELECT id, path, label, user, guest, saved, read_only FROM connections ORDER BY position, id")?;
+        let rows = query.query_map([], |r| {
+            Ok(Registered {
+                id: r.get(0)?,
+                path: PathBuf::from(r.get::<_, String>(1)?),
+                label: r.get(2)?,
+                user: r.get(3)?,
+                guest: r.get(4)?,
+                saved: r.get(5)?,
+                read_only: r.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// 맨 아래에 더하고 번호를 돌려준다. `new`의 번호는 쓰지 않는다.
+    pub fn add_connection(&self, new: &Registered) -> Result<i64> {
+        let db = self.0.lock();
+        db.execute(
+            "INSERT INTO connections (path_key, path, label, user, guest, saved, read_only, position)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, (SELECT COALESCE(MAX(position), -1) + 1 FROM connections))",
+            params![
+                paths::key(&new.path),
+                paths::display(&new.path),
+                new.label.as_deref().and_then(trimmed),
+                new.user,
+                new.guest,
+                new.saved,
+                new.read_only
+            ],
+        )?;
+        Ok(db.last_insert_rowid())
+    }
+
+    /// 차례만 두고 모두 새로 적는다.
+    pub fn set_connection(&self, now: &Registered) -> Result<()> {
+        self.0.lock().execute(
+            "UPDATE connections SET path_key = ?2, path = ?3, label = ?4, user = ?5, guest = ?6, saved = ?7, read_only = ?8
+             WHERE id = ?1",
+            params![
+                now.id,
+                paths::key(&now.path),
+                paths::display(&now.path),
+                now.label.as_deref().and_then(trimmed),
+                now.user,
+                now.guest,
+                now.saved,
+                now.read_only
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn move_connection(&self, id: i64, to: usize) -> Result<()> {
+        self.reorder("connections", id, to)
+    }
+
+    pub fn remove_connection(&self, id: i64) -> Result<()> {
+        self.0.lock().execute("DELETE FROM connections WHERE id = ?1", [id])?;
+        Ok(())
     }
 
     // ── 폴더 방문 ─────────────────────────────────────────────
@@ -385,21 +491,28 @@ impl Store {
     }
 
     pub fn settings(&self) -> Result<Settings> {
-        Ok(self.get("settings")?.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default())
+        read_settings(&self.0.lock())
     }
 
     pub fn set_settings(&self, settings: &Settings) -> Result<()> {
-        self.set("settings", &serde_json::to_string(settings)?)
+        write(&self.0.lock(), "settings", &serde_json::to_string(settings)?)
+    }
+
+    /// 저장된 설정에서 일부만 바꾼다. 읽고 쓰는 사이에 다른 것이 끼어들어 서로 덮어쓰지 않는다.
+    pub fn change_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<Settings> {
+        let db = self.0.lock();
+        let mut settings = read_settings(&db)?;
+        change(&mut settings);
+        write(&db, "settings", &serde_json::to_string(&settings)?)?;
+        Ok(settings)
     }
 
     pub fn get(&self, key: &str) -> Result<Option<String>> {
-        let db = self.0.lock();
-        Ok(db.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()?)
+        read(&self.0.lock(), key)
     }
 
     pub fn set(&self, key: &str, value: &str) -> Result<()> {
-        self.0.lock().execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)", params![key, value])?;
-        Ok(())
+        write(&self.0.lock(), key, value)
     }
 
     // ── 열려 있던 창 ──────────────────────────────────────────
@@ -440,12 +553,36 @@ impl Store {
     }
 }
 
+fn read(db: &Connection, key: &str) -> Result<Option<String>> {
+    Ok(db.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()?)
+}
+
+fn write(db: &Connection, key: &str, value: &str) -> Result<()> {
+    db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)", params![key, value])?;
+    Ok(())
+}
+
+fn read_settings(db: &Connection) -> Result<Settings> {
+    let mut settings: Settings = read(db, "settings")?.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    // 예전 버전에서 저장한 설정에는 ‘연결’ 구역이 없다. 즐겨찾기 바로 아래에 둔다.
+    let has = |id| settings.sidebar.iter().position(|section| section.id == id);
+    if has(SidebarSectionId::Connections).is_none() {
+        let at = has(SidebarSectionId::Favorites).map_or(0, |favorites| favorites + 1);
+        settings.sidebar.insert(at, SidebarSectionId::Connections.into());
+    }
+    Ok(settings)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn dir(name: &str) -> PathBuf {
-        if cfg!(windows) { Path::new(r"C:\t").join(name) } else { Path::new("/t").join(name) }
+        if cfg!(windows) {
+            Path::new(r"C:\t").join(name)
+        } else {
+            Path::new("/t").join(name)
+        }
     }
 
     fn names(store: &Store) -> Vec<String> {
@@ -480,6 +617,18 @@ mod tests {
         drop(store);
         assert_eq!(Store::open(&file).unwrap().favorites().unwrap().len(), 1);
         assert!(std::fs::read_to_string(dir.path().join("explorer.broken.db")).unwrap().starts_with("데이터베이스"));
+    }
+
+    #[test]
+    fn changes_made_at_the_same_time_do_not_undo_each_other() {
+        let store = Store::in_memory().unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| (0..=300).for_each(|n| drop(store.change_settings(|s| s.compact = n % 2 == 0).unwrap())));
+            scope
+                .spawn(|| (0..=300).for_each(|n| drop(store.change_settings(|s| s.show_hidden = n % 2 == 0).unwrap())));
+        });
+        let settings = store.settings().unwrap();
+        assert!(settings.compact && settings.show_hidden);
     }
 
     #[test]

@@ -1,15 +1,16 @@
 import { ChevronRight, Ellipsis, Star } from 'lucide-react';
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { openTyped, toggleFavorite } from '../actions';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { openTyped, toggleFavorite, type TypedProblem } from '../actions';
 import { host, toAppError } from '../lib/host';
 import { explain } from '../lib/messages';
-import { crumbs, serverOf, type Crumb } from '../lib/paths';
-import { isFavorite, placeName, useCore } from '../state/core';
+import { sinkAway } from '../lib/motion';
+import { serverOf } from '../lib/paths';
+import { core, isFavorite, trail, useCore } from '../state/core';
 import { useScale } from '../state/scale';
-import { focusList } from '../state/shown';
+import { focusList, returnFocus } from '../state/shown';
 import { focusPane, folder, go, openTab, pathOf, placeOf, type Pane } from '../state/tabs';
-import { openMenu, useUi } from '../state/ui';
-import { IconButton } from './parts';
+import { openMenu, report, useUi } from '../state/ui';
+import { Button, IconButton, useLate } from './parts';
 import { useSize } from './useSize';
 
 const pen = document.createElement('canvas').getContext('2d')!;
@@ -37,11 +38,7 @@ export function PathBar({ pane }: { pane: Pane }) {
   const typing = useUi((state) => state.typingPath === pane.id);
   const place = placeOf(pane);
   const path = pathOf(pane);
-  const stop = () => {
-    useUi.setState({ typingPath: null });
-    focusList();
-  };
-  if (typing) return <div className="path"><PathField pane={pane} start={path ?? ''} onDone={stop} /></div>;
+  if (typing) return <div className="path"><PathField pane={pane} start={path ?? ''} /></div>;
   return (
     <div className="path">
       {path !== null && <Crumbs pane={pane} path={path} />}
@@ -61,16 +58,14 @@ function Crumbs({ pane, path }: { pane: Pane; path: string }) {
   const scale = useScale((state) => state.value);
   const favorite = useCore((state) => isFavorite(state, path));
   const [fonts, setFonts] = useState(0);
-  const names = useCore((state) => state.disks.length + state.known.length + state.locations.length);
-  const [all, setAll] = useState<(Crumb & { shown: string })[]>([]);
+  const names = useCore((state) => trail(state, path).map((crumb) => crumb.name).join('\n'));
+  const all = useMemo(() => trail(core(), path), [path, names]);
   const [count, setCount] = useState(1);
 
   useEffect(() => void document.fonts.ready.then(() => setFonts(1)), []);
   useLayoutEffect(() => {
-    const list = crumbs(path).map((crumb) => ({ ...crumb, shown: placeName(useCore.getState(), crumb.path) }));
-    setAll(list);
-    if (width) setCount(visibleCount(list.map((crumb) => crumb.shown), width - 32, scale));
-  }, [path, width, scale, fonts, names]);
+    if (width) setCount(visibleCount(all.map((crumb) => crumb.name), width - 32, scale));
+  }, [all, width, scale, fonts]);
 
   const hidden = all.slice(0, -count);
   return (
@@ -83,7 +78,7 @@ function Crumbs({ pane, path }: { pane: Pane; path: string }) {
               onClick={(event) => {
                 const box = event.currentTarget.getBoundingClientRect();
                 openMenu({ x: box.left, y: box.bottom + 4 }, all.map((crumb) => ({
-                  label: crumb.shown, run: () => go(pane.id, folder(crumb.path)),
+                  label: crumb.name, run: () => go(pane.id, folder(crumb.path)),
                 })));
               }}
             />
@@ -95,13 +90,13 @@ function Crumbs({ pane, path }: { pane: Pane; path: string }) {
             {i > 0 && <ChevronRight size={16} strokeWidth={1.5} />}
             <button
               type="button"
-              data-tip={crumb.shown}
+              data-tip={crumb.name}
               data-drop-dir={serverOf(crumb.path) === null ? crumb.path : undefined}
               aria-current={i === list.length - 1 ? 'page' : undefined}
               onClick={() => (i === list.length - 1 ? typePath(pane) : go(pane.id, folder(crumb.path)))}
               onAuxClick={(event) => event.button === 1 && openTab(folder(crumb.path), { activate: false })}
             >
-              {crumb.shown}
+              {crumb.name}
             </button>
           </Fragment>
         ))}
@@ -112,7 +107,7 @@ function Crumbs({ pane, path }: { pane: Pane; path: string }) {
           aria-label={favorite ? '즐겨찾기 해제' : '즐겨찾기 등록'} data-tip={favorite ? '즐겨찾기 해제' : '즐겨찾기 등록'}
           onClick={() => toggleFavorite(path)}
         >
-          <Star size={16} strokeWidth={1.5} fill={favorite ? 'currentColor' : 'none'} />
+          <Star size={16} strokeWidth={1.5} />
         </button>
       )}
       <div className="path-space" onClick={() => typePath(pane)} />
@@ -121,18 +116,29 @@ function Crumbs({ pane, path }: { pane: Pane; path: string }) {
 }
 
 /** 경로를 직접 적는 칸. 적는 대로 아래에 이어질 폴더가 나온다. */
-function PathField({ pane, start, onDone }: { pane: Pane; start: string; onDone: () => void }) {
+function PathField({ pane, start }: { pane: Pane; start: string }) {
   const [text, setText] = useState(start);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<TypedProblem | null>(null);
   const [list, setList] = useState<string[]>([]);
   const [at, setAt] = useState(-1);
+  const [opening, setOpening] = useState(false);
+  const late = useLate(opening);
   const input = useRef<HTMLInputElement>(null);
   const asked = useRef(0);
+  const live = useRef(true);
 
   useEffect(() => {
+    live.current = true;
     input.current?.focus();
     input.current?.select();
+    return () => void (live.current = false);
   }, []);
+  const close = () => {
+    live.current = false;
+    useUi.setState({ typingPath: null });
+    // 주소를 연결하는 창이 떴으면 포커스는 그 창의 것이다.
+    if (!useUi.getState().dialog) focusList();
+  };
 
   const change = (value: string) => {
     setText(value);
@@ -143,14 +149,23 @@ function PathField({ pane, start, onDone }: { pane: Pane; start: string; onDone:
     void host.complete(value).then((found) => mine === asked.current && setList(found.slice(0, 12)), () => setList([]));
   };
   const open = async (value: string) => {
+    if (opening) return;
+    asked.current++;
+    setOpening(true);
     try {
-      const failed = await openTyped(pane.id, value);
-      if (failed) {
-        setList([]);
-        setProblem(failed);
-      } else onDone();
+      const failed = await openTyped(pane.id, value, () => live.current);
+      if (!live.current) return;
+      if (!failed) return close();
+      setList([]);
+      setProblem(failed);
     } catch (error) {
-      setProblem(explain(toAppError(error)));
+      const failed = toAppError(error);
+      if (!live.current) return report(failed);
+      if (failed.code === 'cancelled') return close();
+      setList([]);
+      setProblem({ text: explain(failed) });
+    } finally {
+      if (live.current) setOpening(false);
     }
   };
 
@@ -165,11 +180,17 @@ function PathField({ pane, start, onDone }: { pane: Pane; start: string; onDone:
         spellCheck={false}
         autoComplete="off"
         onChange={(event) => change(event.target.value)}
-        onBlur={onDone}
+        onBlur={() => {
+          // 로그인을 묻는 창이 잠깐 가져간 것이면 하던 일을 이어서 한다.
+          if (useUi.getState().question) return;
+          live.current = false;
+          useUi.setState({ typingPath: null });
+          setTimeout(returnFocus);
+        }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
           if (event.key === 'Enter') void open(list[at] ?? text);
-          else if (event.key === 'Escape') onDone();
+          else if (event.key === 'Escape') close();
           else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
             const next = at + (event.key === 'ArrowDown' ? 1 : -1);
@@ -180,10 +201,21 @@ function PathField({ pane, start, onDone }: { pane: Pane; start: string; onDone:
           }
         }}
       />
-      {(list.length > 0 || problem) && (
-        <div className="suggest" onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}>
-          {problem && <p role="alert">{problem}</p>}
-          {!problem && list.map((path, i) => (
+      {(list.length > 0 || problem || late) && (
+        <div
+          ref={sinkAway} className="suggest"
+          onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}
+        >
+          {problem ? (
+            <div className="suggest-note">
+              <p className="problem" role="alert">{problem.text}</p>
+              {problem.url && (
+                <Button onClick={() => void host.openWebsite(problem.url!).then(close, report)}>브라우저에서 열기</Button>
+              )}
+            </div>
+          ) : late ? (
+            <div className="suggest-note"><p role="status">여는 중</p><Button onClick={close}>취소</Button></div>
+          ) : list.map((path, i) => (
             <button key={path} type="button" tabIndex={-1} className="cut" aria-selected={i === at} onClick={() => void open(path)}>
               <bdi>{path}</bdi>
             </button>

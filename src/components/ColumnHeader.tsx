@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import { ChevronUp } from 'lucide-react';
 import type { PointerEvent } from 'react';
 import type { FolderView, SortKey } from '../bindings/core';
 import { textScale } from '../state/scale';
@@ -16,11 +16,10 @@ const MAX = 480;
 
 /** 열 제목. 누르면 정렬하고, 왼쪽 경계를 끌면 너비가 바뀐다. */
 export function ColumnHeader({ view, columns, onSort, onResize }: Props) {
-  const Arrow = view.descending ? ChevronDown : ChevronUp;
   const title = (key: ListColumn['key'] | 'name', label: string) => (
     <button type="button" disabled={key === 'where'} onClick={() => key !== 'where' && onSort(key)}>
       <span className="cut">{label}</span>
-      {view.sort === key && <Arrow size={14} strokeWidth={1.5} />}
+      {view.sort === key && <ChevronUp size={14} strokeWidth={1.5} data-down={view.descending || undefined} />}
     </button>
   );
 

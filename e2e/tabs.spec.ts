@@ -153,6 +153,7 @@ test('폴더를 끌면 새 탭과 새 창 자리가 나타나고, 사이드바�
   await expect(here(page)).toHaveText('속');
   expect(app.has('A/속')).toBe(true);
 
+  await app.settled();
   const last = (await tabs(page).last().boundingBox())!;
   await app.drag(app.side('문서'), { x: last.x + last.width - 10, y: last.y + 16 });
   await expect.poll(() => titles(page).then((all) => all.at(-1))).toBe('문서');

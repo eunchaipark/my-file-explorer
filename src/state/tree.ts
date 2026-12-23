@@ -1,7 +1,8 @@
 /** 사이드바에서 펼쳐 놓은 폴더 */
 
 import { create } from 'zustand';
-import { crumbs, pathKey } from '../lib/paths';
+import { pathKey } from '../lib/paths';
+import { connectionOf, core, trail } from './core';
 import { readDir } from './dirs';
 import { watchExpanded } from './tabs';
 
@@ -17,7 +18,8 @@ export function setExpanded(key: string, path: string, expanded: boolean) {
   const { open } = useTree.getState();
   if (expanded) {
     change({ ...open, [key]: path });
-    void readDir(path);
+    // 사용자가 펼친 것이므로 등록한 주소면 접속한다.
+    void readDir(path, false, false);
   } else {
     // 접으면 그 아래에서 펼친 것도 함께 접는다.
     change(Object.fromEntries(Object.entries(open).filter(([other]) => other !== key && !other.startsWith(`${key}>`))));
@@ -26,15 +28,28 @@ export function setExpanded(key: string, path: string, expanded: boolean) {
 
 export const nodeKey = (parent: string, path: string) => `${parent}>${pathKey(path)}`;
 
-/** 디스크부터 이 폴더까지 차례로 펼친다. */
-export function expandTo(path: string) {
-  const open = { ...useTree.getState().open };
-  const list = crumbs(path);
-  let key = `disk:${pathKey(list[0]!.path)}`;
-  list.forEach((crumb, i) => {
-    if (i > 0) key = nodeKey(key, crumb.path);
-    open[key] = crumb.path;
-    void readDir(crumb.path);
+export const diskKey = (path: string) => `disk:${pathKey(path)}`;
+export const connectionKey = (id: number) => `connection:${id}`;
+
+/** 맨 위부터 이 폴더까지 트리에서의 열쇠 */
+function keysTo(path: string): { key: string; path: string }[] {
+  const connection = connectionOf(core(), path);
+  let key = '';
+  return trail(core(), path).map((crumb, i) => {
+    key = i > 0 ? nodeKey(key, crumb.path) : connection ? connectionKey(connection.id) : diskKey(crumb.path);
+    return { key, path: crumb.path };
   });
-  change(open);
 }
+
+/** 디스크나 연결한 주소부터 이 폴더까지 차례로 펼친다. */
+export function expandTo(path: string) {
+  const list = keysTo(path);
+  change({ ...useTree.getState().open, ...Object.fromEntries(list.map((item) => [item.key, item.path])) });
+  for (const item of list) void readDir(item.path, false, false);
+}
+
+/** 이 폴더가 펼친 트리 안에 나와 있는지 */
+export const isInTree = (open: Record<string, string>, path: string) => {
+  const above = keysTo(path).slice(0, -1);
+  return above.length > 0 && above.every(({ key }) => key in open);
+};

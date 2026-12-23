@@ -1,15 +1,17 @@
 //! Windows가 아닌 곳에서 개발하고 테스트할 때 쓰는 최소한의 구현.
 //! Windows 메뉴처럼 대신할 것이 없는 기능은 `Unsupported`를 돌려준다.
 
-use super::{Elevated, Flags, Modifiers};
+use super::{Elevated, Flags, Login, Modifiers};
 use crate::{
     error::{AppError, ErrorCode, Result},
-    model::{Clipboard, Disk, DiskKind, KnownFolder, Location, NewTemplate, Program, Programs, ShortcutTarget},
+    model::{Clipboard, Disk, DiskKind, KnownFolder, Location, NewTemplate, Program, Programs, ShortcutTarget, Space},
     ops::Volume,
     paths,
+    secret::Secret,
 };
 use parking_lot::Mutex;
 use std::{
+    collections::HashMap,
     ffi::CString,
     fs::{self, File, Metadata},
     io::{self, Read, Write},
@@ -60,6 +62,110 @@ pub fn network(_server: &str, _found: &mut dyn FnMut(String) -> bool) -> Result<
     windows_only()
 }
 
+// ── 공유 폴더 ─────────────────────────────────────────────────
+//
+// 다른 컴퓨터를 흉내 낸다. 환경 변수 `EXPLORER_SHARES`가 가리키는 폴더 아래의 `컴퓨터/폴더`를 공유 폴더로 본다.
+// 공유 폴더 안의 `.login`에 `아이디 비밀번호`를 적어 두면 로그인해야 열린다. `guest`라고 적은 줄이 있으면 손님도 받는다.
+// 컴퓨터나 폴더를 치우면 네트워크가 끊긴 것과 같다. 접속하고 끊은 일은 `.log`에 적는다.
+
+static SHARES: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// 접속해 있는 공유 폴더와 그 아이디
+static SESSIONS: Mutex<Option<HashMap<PathBuf, String>>> = Mutex::new(None);
+
+/// 시험에서 공유 폴더를 둘 곳을 정한다.
+pub fn pretend_shares(dir: &Path) {
+    *SHARES.lock() = Some(dir.to_path_buf());
+}
+
+fn shares() -> Option<PathBuf> {
+    SHARES.lock().clone().or_else(|| std::env::var_os("EXPLORER_SHARES").map(PathBuf::from))
+}
+
+fn note(line: &str) {
+    let log = shares().map(|dir| File::options().create(true).append(true).open(dir.join(".log")));
+    if let Some(Ok(mut log)) = log {
+        // 함께 도는 시험들이 같은 파일에 적는다. 한 번에 써야 줄이 섞이지 않는다.
+        let _ = log.write_all(format!("{line}\n").as_bytes());
+    }
+}
+
+pub fn share_of(path: &Path) -> Option<PathBuf> {
+    let root = shares()?;
+    let inside: PathBuf = path.strip_prefix(&root).ok()?.components().take(2).collect();
+    (!inside.as_os_str().is_empty()).then(|| root.join(inside))
+}
+
+pub fn connect(share: &Path, login: &Login) -> Result<()> {
+    let who = match login {
+        Login::Windows => "",
+        Login::Guest => "guest",
+        Login::User { name, .. } => name.as_str(),
+    };
+    let result = admit(share, who, login);
+    let answer = result.as_ref().err().map_or("ok".to_string(), |e| format!("{:?}", e.code));
+    note(&format!("connect {} {who:?} {answer}", paths::file_name(share)));
+    if result.is_ok() {
+        SESSIONS.lock().get_or_insert_default().insert(share.to_path_buf(), who.to_string());
+    }
+    result
+}
+
+fn admit(share: &Path, who: &str, login: &Login) -> Result<()> {
+    let computer = share.parent().filter(|dir| shares().as_deref() != Some(*dir)).unwrap_or(share);
+    if !computer.is_dir() {
+        return Err(AppError::new(ErrorCode::Disconnected, "네트워크 경로를 찾지 못했습니다"));
+    }
+    if !share.is_dir() {
+        return Err(AppError::new(ErrorCode::NotFound, "네트워크 이름을 찾을 수 없습니다"));
+    }
+    let taken = |other: &PathBuf, user: &String| other.starts_with(computer) && other != share && user != who;
+    if SESSIONS.lock().get_or_insert_default().iter().any(|(other, user)| taken(other, user)) {
+        return Err(AppError::new(ErrorCode::LoginConflict, "다른 아이디로 접속해 있습니다"));
+    }
+    let Ok(accounts) = fs::read_to_string(share.join(".login")) else { return Ok(()) };
+    let welcome = match login {
+        Login::Windows => return Err(AppError::new(ErrorCode::AccessDenied, "액세스가 거부되었습니다")),
+        Login::Guest => accounts.lines().any(|line| line == "guest"),
+        Login::User { name, password } => {
+            accounts.lines().any(|line| line.split_once(' ') == Some((name.as_str(), password.reveal())))
+        }
+    };
+    if welcome {
+        Ok(())
+    } else {
+        Err(AppError::new(ErrorCode::WrongPassword, "사용자 이름 또는 암호가 올바르지 않습니다"))
+    }
+}
+
+pub fn disconnect(share: &Path) -> Result<()> {
+    note(&format!("disconnect {}", paths::file_name(share)));
+    SESSIONS.lock().get_or_insert_default().remove(share);
+    Ok(())
+}
+
+pub fn space(path: &Path) -> Option<Space> {
+    path.is_dir().then_some(Space { total: 4_000_000_000_000, free: 1_200_000_000_000 })
+}
+
+/// 자격 증명 관리자를 대신한다.
+fn vault(key: &str) -> Option<PathBuf> {
+    Some(shares()?.join(".vault").join(key.replace('/', "_")))
+}
+
+pub fn save_password(key: &str, _user: &str, password: &Secret) -> Result<()> {
+    let file = vault(key).ok_or_else(|| AppError::unsupported("비밀번호를 맡길 곳이 없습니다"))?;
+    fs::create_dir_all(file.parent().unwrap_or(&file))?;
+    Ok(fs::write(file, password.reveal())?)
+}
+
+pub fn saved_password(key: &str) -> Option<Secret> {
+    fs::read_to_string(vault(key)?).ok().map(Secret::new)
+}
+
+pub fn forget_password(key: &str) {
+    let _ = vault(key).map(fs::remove_file);
+}
+
 // ── 디스크 ────────────────────────────────────────────────────
 
 pub fn disks() -> Vec<Disk> {
@@ -90,6 +196,9 @@ pub fn disk_signature() -> u64 {
 }
 
 pub fn volume_of(path: &Path) -> Volume {
+    if let Some(root) = share_of(path) {
+        return Volume { id: paths::display(&root), root };
+    }
     let mut at = path.ancestors().find(|p| p.exists()).unwrap_or(path).to_path_buf();
     let device = |p: &Path| fs::metadata(p).map(|m| m.dev()).ok();
     let id = device(&at);
@@ -100,11 +209,14 @@ pub fn volume_of(path: &Path) -> Volume {
 }
 
 pub fn volume_alive(volume: &Volume) -> bool {
+    if share_of(&volume.root).is_some() {
+        return volume.root.is_dir();
+    }
     fs::metadata(&volume.root).is_ok_and(|m| format!("{:?}", Some(m.dev())) == volume.id)
 }
 
-pub fn is_connected(_path: &Path) -> bool {
-    true
+pub fn is_connected(path: &Path) -> bool {
+    share_of(path).is_none_or(|share| share.is_dir())
 }
 
 /// 다른 운영체제는 폴더를 지켜보고 있어도 디스크를 꺼내 준다.
@@ -112,8 +224,8 @@ pub fn is_ejectable(_path: &Path) -> bool {
     false
 }
 
-pub fn responds(_path: &Path) -> bool {
-    true
+pub fn responds(path: &Path) -> bool {
+    is_connected(path)
 }
 
 // ── 파일 ──────────────────────────────────────────────────────
@@ -169,10 +281,13 @@ impl UncachedReader {
 pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
     let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(io::Error::other);
     let (from, to) = (c(from)?, c(to)?);
-    let done = unsafe {
-        libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE)
-    };
-    if done == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+    let done =
+        unsafe { libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE) };
+    if done == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 pub fn remove_file(path: &Path) -> io::Result<()> {
@@ -230,6 +345,10 @@ pub fn recent_files() -> Vec<(PathBuf, i64)> {
 
 pub fn open(path: &Path) -> Result<()> {
     Ok(Command::new("xdg-open").arg(path).spawn().map(drop)?)
+}
+
+pub fn open_website(_url: &str) -> Result<()> {
+    windows_only()
 }
 
 pub fn programs(_path: &Path) -> Programs {
@@ -310,7 +429,7 @@ pub fn clipboard_signature() -> u32 {
     CLIPBOARD.lock().as_ref().map_or(0, |c| c.paths.len() as u32 * 2 + u32::from(c.cut))
 }
 
-pub fn drag_out(_paths: &[PathBuf], _owner: isize) -> Result<()> {
+pub fn drag_out(_paths: &[PathBuf], _movable: bool, _owner: isize) -> Result<()> {
     windows_only()
 }
 

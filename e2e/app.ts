@@ -5,7 +5,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { connect, type Core } from './shim';
+import { connect, settled, type Core } from './shim';
 
 /** 속도를 잴 때는 `E2E_BUILD=release`로 배포용 빌드를 쓴다. */
 const HOST = join(import.meta.dirname, '../src-tauri/target', process.env.E2E_BUILD ?? 'debug', 'examples/e2e');
@@ -21,9 +21,12 @@ class Host implements Core {
   readonly windows: string[] = [];
   errors = '';
 
-  constructor(home: string) {
+  constructor(home: string, env: Record<string, string>) {
     this.process = spawn(HOST, [join(home, '.app')], {
-      env: { ...process.env, HOME: home, XDG_DATA_HOME: join(home, '.local/share'), RUST_BACKTRACE: '1', TZ: 'Asia/Seoul' },
+      env: {
+        ...process.env, HOME: home, XDG_DATA_HOME: join(home, '.local/share'), EXPLORER_SHARES: join(home, 'shares'),
+        RUST_BACKTRACE: '1', TZ: 'Asia/Seoul', ...env,
+      },
     });
     this.process.stderr.on('data', (text) => void (this.errors += text));
     createInterface({ input: this.process.stdout }).on('line', (line) => {
@@ -56,11 +59,14 @@ class Host implements Core {
     return this.windows[count - 1]!;
   }
 
+  /** 앱이 끝날 때까지 기다린다. */
+  over(): Promise<void> {
+    return this.process.exitCode === null ? new Promise((done) => void this.process.once('exit', () => done())) : Promise.resolve();
+  }
+
   stop(): Promise<void> {
-    return new Promise((done) => {
-      this.process.once('exit', () => done());
-      this.process.stdin.end();
-    });
+    this.process.stdin.end();
+    return this.over();
   }
 }
 
@@ -89,16 +95,20 @@ export class App {
   /** 없으면 null. 바꾸는 동안에는 옛 파일이 휴지통으로 가고 새 파일이 들어온다. */
   read = (name: string) => (this.has(name) ? readFileSync(this.path(name), 'utf8') : null);
 
-  async start() {
-    this.host = new Host(this.home);
+  /** `env`는 앱에 넘기는 환경 변수 */
+  async start(env: Record<string, string> = {}) {
+    this.host = new Host(this.home, env);
     this.page = await this.open(1);
   }
 
+  /** 앱이 스스로 끝날 때까지 기다린다. */
+  over = () => this.host.over();
+
   /** 앱을 끄고 다시 켠다. */
-  async restart() {
+  async restart(env: Record<string, string> = {}) {
     await this.page.waitForTimeout(700);
     await this.stop();
-    await this.start();
+    await this.start(env);
   }
 
   async stop() {
@@ -143,11 +153,14 @@ export class App {
   side = (name: string, page = this.page) => page.locator('.side-item').filter({ hasText: name }).first();
   toast = (page = this.page) => page.locator('.toast');
 
+  settled = (page = this.page) => settled(page);
+
   /** 끌어 놓기. 놓기 전에 `before`를 부른다. */
   async drag(from: Locator, to: Locator | { x: number; y: number }, options: { keys?: string[]; button?: 'left' | 'right'; hold?: number; before?: () => Promise<void> } = {}) {
     const { page } = this;
     // 움직이는 중이면 멈출 때까지 기다린다.
     await from.hover({ position: { x: 24, y: 10 } });
+    await settled(page);
     const start = (await from.boundingBox())!;
     const box = 'x' in to ? { ...to, width: 0, height: 0 } : (await to.boundingBox())!;
     await page.mouse.move(start.x + 24, start.y + start.height / 2);

@@ -209,6 +209,7 @@ test('끌어서 폴더에 넣고, Ctrl을 누르면 복사하고, 다른 디스�
     const label = page.locator('.drag-label');
     await app.drag(app.row('가.txt'), app.row('폴더'), { before: () => expect(label).toHaveText('1개 이동 · 폴더') });
     await expect.poll(() => app.has('A/폴더/가.txt') && !app.has('A/가.txt')).toBe(true);
+    await expect(app.row('가.txt')).toHaveCount(0);
     await app.drag(app.row('나.txt'), app.row('폴더'), { keys: ['Control'], before: () => expect(label).toHaveText('1개 복사 · 폴더') });
     await expect.poll(() => app.has('A/폴더/나.txt') && app.has('A/나.txt')).toBe(true);
 

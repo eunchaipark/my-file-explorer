@@ -1,4 +1,8 @@
 node_modules
 dist
+release
 src-tauri/target
 src-tauri/gen
+src-tauri/release.conf.json
+# 업데이트에 서명하는 열쇠는 절대 올리지 않는다.
+*.key

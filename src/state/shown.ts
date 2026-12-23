@@ -21,6 +21,12 @@ const lists = new Map<string, ShownList>();
 /** 메뉴나 입력 창이 닫히면 쓰던 목록으로 포커스를 돌려준다. */
 export const focusList = () => lists.get(activePane().id)?.focus();
 
+/** 떠 있던 것이 사라진 뒤에 부른다. 그 사이에 이름 입력칸처럼 다른 것이 포커스를 받았으면 그대로 둔다. */
+export function returnFocus() {
+  const now = document.activeElement;
+  if (!now || now === document.body) focusList();
+}
+
 export const shownList = (pane: string) => lists.get(pane);
 
 export function registerList(pane: string, list: ShownList): () => void {

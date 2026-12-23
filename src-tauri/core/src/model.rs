@@ -1,7 +1,7 @@
 //! 화면과 주고받는 값. 화면이 쓰는 타입(src/bindings/core.ts)을 여기에서 만든다.
 //! 시각은 모두 1970년 이후 밀리초, 크기는 바이트다.
 
-use crate::error::AppError;
+use crate::{error::AppError, secret::Secret};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -58,6 +58,90 @@ pub struct Favorite {
     pub name: String,
     pub renamed: bool,
     pub is_dir: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct Space {
+    pub total: u64,
+    pub free: u64,
+}
+
+/// 사용자가 등록한 주소
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct Connection {
+    pub id: i64,
+    /// `\\192.168.0.10\자료`
+    pub path: String,
+    /// 사용자가 정한 표시 이름이 없으면 주소로 만든 이름
+    pub name: String,
+    pub renamed: bool,
+    pub user: Option<String>,
+    pub guest: bool,
+    /// 비밀번호를 Windows 자격 증명 관리자에 맡겨 두었는지
+    pub saved: bool,
+    pub read_only: bool,
+    /// 지금 접속해 있는지
+    pub live: bool,
+    /// 연결하지 못했거나 사용자가 끊음
+    pub broken: bool,
+    /// 알려 주지 않는 서버도 있다
+    pub space: Option<Space>,
+}
+
+/// 주소 연결 창과 주소 편집 창에서 적은 것
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct ConnectionDraft {
+    pub address: String,
+    /// 비어 있으면 주소로 만든 이름을 쓴다
+    pub name: String,
+    pub login: LoginDraft,
+    pub read_only: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct LoginDraft {
+    pub guest: bool,
+    /// 비어 있으면 지금 Windows에 로그인한 사람으로 접속한다
+    pub user: String,
+    /// 없으면 저장해 둔 비밀번호를 쓴다
+    #[ts(type = "string | null")]
+    pub password: Option<Secret>,
+    /// 비밀번호를 저장할지
+    pub save: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub enum AddressKind {
+    /// 공유 폴더(SMB)
+    Share,
+    Sftp,
+    Ftp,
+    /// 인터넷 주소. 파일 목록을 보여 줄 수 없다
+    Website,
+}
+
+/// 입력한 주소에서 알아낸 것
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct Address {
+    pub kind: AddressKind,
+    /// 앱이 여는 경로. 공유 폴더가 아니면 입력한 그대로다
+    pub path: String,
+    /// 표시 이름을 정하지 않았을 때 쓰는 이름
+    pub name: String,
+    /// 주소에 함께 적힌 아이디
+    pub user: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -188,11 +272,18 @@ pub struct SidebarSection {
     pub hidden: bool,
 }
 
+impl From<SidebarSectionId> for SidebarSection {
+    fn from(id: SidebarSectionId) -> Self {
+        Self { id, collapsed: false, hidden: false }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "core.ts")]
 pub enum SidebarSectionId {
     Favorites,
+    Connections,
     Places,
 }
 
@@ -207,6 +298,8 @@ pub struct Settings {
     pub single_click: bool,
     pub compact: bool,
     pub right_panel: bool,
+    /// 새 버전이 나왔는지 앱이 스스로 물어볼지
+    pub check_updates: bool,
     /// 앱을 켤 때 먼저 보일 폴더. 없으면 홈
     pub start_folder: Option<String>,
     pub restore_windows: bool,
@@ -217,7 +310,6 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        let section = |id| SidebarSection { id, collapsed: false, hidden: false };
         Self {
             show_hidden: false,
             show_protected: false,
@@ -226,9 +318,12 @@ impl Default for Settings {
             single_click: false,
             compact: false,
             right_panel: true,
+            check_updates: true,
             start_folder: None,
             restore_windows: true,
-            sidebar: vec![section(SidebarSectionId::Favorites), section(SidebarSectionId::Places)],
+            sidebar: [SidebarSectionId::Favorites, SidebarSectionId::Connections, SidebarSectionId::Places]
+                .map(SidebarSection::from)
+                .into(),
             default_view: FolderView::default(),
         }
     }
@@ -410,11 +505,24 @@ pub struct Clipboard {
 #[serde(rename_all = "camelCase", tag = "kind")]
 #[ts(export, export_to = "core.ts")]
 pub enum Resolved {
-    Folder { path: String },
-    File { path: String, folder: String },
+    Folder {
+        path: String,
+    },
+    File {
+        path: String,
+        folder: String,
+    },
     /// 인터넷 주소. 파일 목록을 보여 줄 수 없다
-    Website { url: String },
-    Missing { path: String },
+    Website {
+        url: String,
+    },
+    /// 아직 등록하지 않은 주소. 등록한 뒤에만 접속한다
+    Address {
+        address: String,
+    },
+    Missing {
+        path: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -458,6 +566,44 @@ pub struct TabDrop {
     pub x: f64,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub enum UpdatePhase {
+    #[default]
+    Idle,
+    Checking,
+    Downloading,
+    /// 옮기던 파일을 다 옮길 때까지 기다림
+    Waiting,
+    /// 곧 앱이 꺼졌다가 새 버전으로 다시 켜짐
+    Installing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct NewVersion {
+    pub version: String,
+    /// 바뀐 점
+    pub notes: String,
+}
+
+/// 새 버전이 있는지와, 받아서 설치하는 일이 어디까지 왔는지
+#[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct UpdateState {
+    /// 지금 쓰는 버전
+    pub version: String,
+    /// 새 버전을 어디서 받을지 아는 앱인지. 직접 빌드한 앱은 모른다
+    pub supported: bool,
+    pub found: Option<NewVersion>,
+    pub phase: UpdatePhase,
+    /// 내려받은 만큼. 1이 전부
+    pub progress: f64,
+}
+
 /// 창이 처음 뜰 때 받는 것
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -471,6 +617,7 @@ pub struct Boot {
     pub defaults: Settings,
     pub folder_views: FolderViews,
     pub favorites: Vec<Favorite>,
+    pub connections: Vec<Connection>,
     pub disks: Vec<Disk>,
     pub locations: Vec<Location>,
     pub known: Vec<KnownFolder>,
@@ -480,6 +627,9 @@ pub struct Boot {
     pub history: HistoryState,
     pub clipboard: Clipboard,
     pub text_scale: f64,
+    pub update: UpdateState,
+    /// 업데이트하고 처음 켜졌는지. 맨 앞 창에만 한 번 알린다
+    pub updated: bool,
     /// 지난번에 열려 있던 탭들
     #[ts(type = "unknown")]
     pub tabs: serde_json::Value,
@@ -500,6 +650,7 @@ pub enum CoreEvent {
     /// 자리가 바뀐 항목. (예전 경로, 새 경로)
     Moved(Vec<(String, String)>),
     Favorites(Vec<Favorite>),
+    Connections(Vec<Connection>),
     Disks(Vec<Disk>),
     Locations(Vec<Location>),
     Settings(Settings),
@@ -509,6 +660,7 @@ pub enum CoreEvent {
     Trash,
     /// Windows에서 정한 글자 크기. 1이 100%
     TextScale(f64),
+    Update(UpdateState),
 
     // 여기부터는 부탁한 창에만 보낸다.
     Listing(ListingPart),

@@ -132,13 +132,14 @@ pub fn clipboard_signature() -> u32 {
 }
 
 /// 다른 프로그램으로 끌어 놓는다. 놓을 때까지 돌아오지 않으며, 창을 만든 스레드에서 불러야 한다.
-/// 무엇을 할지는 받는 쪽이 정하고, 원본을 옮기는 일도 받는 쪽이 한다.
-pub fn drag_out(paths: &[PathBuf], owner: isize) -> Result<()> {
+/// 무엇을 할지는 받는 쪽이 정하고, 원본을 옮기는 일도 받는 쪽이 한다. `movable`이 거짓이면 복사만 하게 한다.
+pub fn drag_out(paths: &[PathBuf], movable: bool, owner: isize) -> Result<()> {
     // 놓은 뒤에도 받는 쪽이 내용을 가져갈 수 있어, 한 번 준비하면 앱을 끌 때까지 둔다.
     thread_local!(static OLE: bool = unsafe { OleInitialize(None) }.is_ok());
     OLE.with(|_| ());
     let data = data_object(paths)?;
-    let allowed = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
+    let copied = DROPEFFECT_COPY | DROPEFFECT_LINK;
+    let allowed = if movable { copied | DROPEFFECT_MOVE } else { copied };
     unsafe { SHDoDragDrop(Some(HWND(owner as *mut _)), &data, None, allowed) }?;
     Ok(())
 }

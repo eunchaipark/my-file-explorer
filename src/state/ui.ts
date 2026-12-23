@@ -1,7 +1,7 @@
 /** 이 창 위에 잠깐 뜨는 것들. 메뉴, 알림, 입력 창 */
 
 import { create } from 'zustand';
-import type { AppError, Favorite } from '../bindings/core';
+import type { Address, AppError, Connection } from '../bindings/core';
 import type { MenuEntry } from '../lib/menu';
 import { explain } from '../lib/messages';
 import { toAppError } from '../lib/host';
@@ -29,7 +29,9 @@ export interface OpenMenu {
 export type Dialog =
   | { kind: 'confirm'; title: string; body?: string; action: string; danger?: boolean; answer: (yes: boolean) => void }
   | { kind: 'addFavorite'; path: string | null }
-  | { kind: 'renameFavorite'; favorite: Favorite }
+  | { kind: 'label'; name: string; body: string; hint: string; done: (label: string) => Promise<void> }
+  | { kind: 'connect'; address: Address | null; pane: string | null }
+  | { kind: 'editConnection'; connection: Connection }
   | { kind: 'relocate'; path: string }
   | { kind: 'pickFolder'; title: string; action: string; start: string | null; done: (path: string) => void }
   | { kind: 'renameMany'; paths: string[]; name: string }
@@ -37,10 +39,15 @@ export type Dialog =
   | { kind: 'settings' }
   | { kind: 'closing' };
 
+/** 하던 일을 이어 가려면 사용자가 답해야 하는 것 */
+export type Asking = { kind: 'login'; connection: Connection; error: AppError } | { kind: 'allow'; connection: Connection };
+
 interface Ui {
   toast: Toast | null;
   menu: OpenMenu | null;
   dialog: Dialog | null;
+  /** 다른 입력 창이 떠 있어도 그 위에 나온다. */
+  question: (Asking & { answer: (yes: boolean) => void }) | null;
   /** 창이 좁아 접혀 있던 오른쪽 패널을 잠깐 연 것 */
   panelOver: boolean;
   /** 여러 작업을 펼쳐 보는지 */
@@ -54,7 +61,7 @@ interface Ui {
 }
 
 export const useUi = create<Ui>()(() => ({
-  toast: null, menu: null, dialog: null, panelOver: false, jobsOpen: false, renaming: null, typingPath: null, searching: null,
+  toast: null, menu: null, dialog: null, question: null, panelOver: false, jobsOpen: false, renaming: null, typingPath: null, searching: null,
 }));
 
 const set = useUi.setState;

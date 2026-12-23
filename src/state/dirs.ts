@@ -8,8 +8,10 @@ import { isInside, pathKey, serverOf } from '../lib/paths';
 export interface Dir {
   path: string;
   entries: Entry[];
-  /** 한 번이라도 끝까지 읽었는지 */
+  /** 읽기가 한 번은 끝났는지. 열지 못한 것도 끝난 것이다. */
   ready: boolean;
+  /** 목록을 끝까지 읽은 적이 있는지 */
+  listed: boolean;
   error: AppError | null;
 }
 
@@ -19,6 +21,7 @@ export const useDirs = create<Record<string, Dir>>()(() => ({}));
 
 interface Reading {
   id: number;
+  quiet: boolean;
   /** 읽는 동안 또 바뀌어서 다시 읽어야 하는지 */
   again: boolean;
   done: Promise<void>;
@@ -30,7 +33,7 @@ const recency = new Set<string>();
 /** 지금 화면에 있는 폴더. 이것들은 기억에서 지우지 않는다. */
 let shown = new Set<string>();
 
-const empty = (path: string): Dir => ({ path, entries: [], ready: false, error: null });
+const empty = (path: string): Dir => ({ path, entries: [], ready: false, listed: false, error: null });
 
 function touch(key: string) {
   recency.delete(key);
@@ -63,25 +66,40 @@ export function reconcile(before: Entry[], after: Entry[]): Entry[] {
   return merged.length === before.length && merged.every((entry, i) => entry === before[i]) ? before : merged;
 }
 
-export function readDir(path: string, visit = false): Promise<void> {
+/** `visit`은 사용자가 이 폴더로 들어올 때 참이다. `quiet`이면 새로 접속하거나 로그인을 묻지 않는다. */
+export function readDir(path: string, visit = false, quiet = !visit): Promise<void> {
   const key = pathKey(path);
   touch(key);
   const running = reading.get(key);
+  if (running?.quiet && !quiet) {
+    // 뒤에서 읽다가 접속하지 않은 곳이라 그만두었으면, 이번에는 접속해서 읽는다.
+    return running.done.then(() => (useDirs.getState()[key]?.error ? readDir(path, visit, quiet) : undefined));
+  }
   if (running) {
     running.again ||= !visit;
     return running.done;
   }
   if (!useDirs.getState()[key]) put(key, empty(path));
   const id = nextId();
-  const done = host.listDir(id, path, visit).then(
-    (entries) => finish(key, id, (dir) => ({ path, entries: reconcile(dir.entries, entries), ready: true, error: null })),
+  const done = host.listDir(id, path, visit, quiet).then(
+    (entries) => finish(key, id, (dir) => ({ path, entries: reconcile(dir.entries, entries), ready: true, listed: true, error: null })),
     (error) => {
       const problem = toAppError(error);
-      finish(key, id, (dir) => (problem.code === 'cancelled' ? dir : { ...dir, ready: true, error: problem }));
+      // 오래 쓰지 않아 끊어 둔 곳이면 보던 목록을 그대로 둔다. 다음에 누를 때 저절로 이어진다.
+      const kept = (dir: Dir) => problem.code === 'cancelled' || (problem.code === 'notConnected' && dir.listed);
+      finish(key, id, (dir) => (kept(dir) ? dir : { ...dir, ready: true, error: problem }));
     },
   );
-  reading.set(key, { id, again: false, done });
+  reading.set(key, { id, quiet, again: false, done });
   return done;
+}
+
+/** 다시 이어진 곳처럼, 보고 있는 폴더 가운데 `wanted`인 것을 새로 읽는다. */
+export function readAgain(wanted: (path: string) => boolean) {
+  for (const key of shown) {
+    const dir = useDirs.getState()[key];
+    if (dir && !reading.has(key) && wanted(dir.path)) void readDir(dir.path);
+  }
 }
 
 /** 열지 못했던 곳을 처음부터 다시 연다. */
@@ -98,7 +116,7 @@ function finish(key: string, id: number, change: (dir: Dir) => Dir) {
   const dir = useDirs.getState()[key];
   if (!dir) return;
   const next = change(dir);
-  if (next.entries !== dir.entries || next.ready !== dir.ready || next.error !== dir.error) put(key, next);
+  if (next.entries !== dir.entries || next.ready !== dir.ready || next.listed !== dir.listed || next.error !== dir.error) put(key, next);
   if (run.again) void readDir(dir.path);
   const extra = [...recency].filter((other) => !shown.has(other)).slice(0, Math.max(0, recency.size - MAX));
   forget(extra);

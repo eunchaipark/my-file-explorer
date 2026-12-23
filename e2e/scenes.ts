@@ -1,8 +1,9 @@
 /** 겹침 검사와 눈으로 보는 비교에 함께 쓰는 화면들. 이름은 아주 길게, 상태는 여러 가지로 둔다. */
 
 import { expect, type Page } from '@playwright/test';
-import type { Boot, Conflict, Job } from '../src/bindings/core';
-import { HOME, LONG, NOW, SITE } from './sample';
+import type { AppError, Boot, Conflict, Job } from '../src/bindings/core';
+import { CONNECTIONS, HOME, LONG, NEWER, NOW, PHOTOS, SITE } from './sample';
+import { problem } from './windows';
 
 const visit = (path: string | null, kind = 'folder') => ({ visits: [{ place: path === null ? { kind } : { kind, path }, scroll: 0, selected: [], cursor: null }], at: 0 });
 const tab = (...panes: ReturnType<typeof visit>[]) => ({ panes, focus: 0, pinned: false });
@@ -17,6 +18,8 @@ const conflict = (id: number, name: string): Conflict => ({
 
 export interface Scene {
   boot?: Partial<Boot>;
+  /** 이 명령에는 이렇게 답한다. */
+  answers?: Record<string, () => unknown>;
   act?: (page: Page) => Promise<void>;
 }
 
@@ -25,6 +28,15 @@ const setting = async (page: Page) => {
   await page.getByRole('button', { name: '더보기' }).first().click();
   await page.locator('.menu-item', { hasText: '설정' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
+};
+const OFFICE = '\\\\FILES\\공용';
+const fail = (code: AppError['code'], path = OFFICE) => () => Promise.reject(problem(code, path));
+/** 두 번째 것은 이름이 아주 길고 끊겨 있다. */
+const wordy = CONNECTIONS.map((item) => (item.path === OFFICE ? { ...item, name: `${LONG} 공용 저장소`, broken: true } : item));
+const fillConnect = async (page: Page) => {
+  await page.getByRole('button', { name: '주소 연결' }).click();
+  await page.getByLabel('주소', { exact: true }).fill('\\\\아주-긴-이름을-가진-사무실-공용-저장소-2026\\고객 만족도 조사');
+  await expect(page.getByText('공유 폴더(SMB)로 연결합니다')).toBeVisible();
 };
 const view = (n: number) => async (page: Page) => page.keyboard.press(`Control+Shift+${n}`);
 
@@ -110,5 +122,49 @@ export const SCENES: Record<string, Scene> = {
     await page.locator('.row', { hasText: '고객' }).nth(1).click({ button: 'right' });
     await expect(page.locator('.menu')).toBeVisible();
   } },
+  '연결한 폴더': { boot: { ...open(PHOTOS), connections: wordy }, act: (page) => page.locator('.row').nth(4).click() },
+  '끊긴 연결': {
+    boot: { ...open(PHOTOS), connections: CONNECTIONS.map((item) => ({ ...item, name: `${LONG} 공용 저장소`, broken: item.id === 1 })) },
+    act: (page) => expect(page.locator('.notice')).toBeVisible(),
+  },
+  '아직 연결하지 않은 곳': { boot: open(OFFICE), answers: { list_dir: fail('notConnected') } },
+  '연결하지 못한 곳': { boot: { ...open(OFFICE), connections: wordy }, answers: { list_dir: fail('disconnected') } },
+  '주소 연결': { act: fillConnect },
+  '주소 연결 실패': { answers: { add_connection: fail('loginConflict') }, act: async (page) => {
+    await fillConnect(page);
+    await page.getByLabel('아이디').fill('minji');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('alert')).toBeVisible();
+  } },
+  '주소 편집': { act: async (page) => {
+    await page.locator('.side-item', { hasText: '집 NAS' }).click({ button: 'right' });
+    await page.locator('.menu-item', { hasText: '주소 편집' }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+  } },
+  '로그인': { boot: { connections: wordy }, answers: { list_dir: fail('loginNeeded'), log_in: fail('wrongPassword') }, act: async (page) => {
+    await page.locator('.side-item', { hasText: '공용 저장소' }).click();
+    await page.getByLabel('비밀번호', { exact: true }).fill('1234567890'.repeat(8));
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('alert')).toBeVisible();
+  } },
+  '수정 허용': { boot: { ...open(PHOTOS), connections: [{ ...CONNECTIONS[0]!, name: `${LONG} 공용 저장소` }] }, act: async (page) => {
+    await page.getByRole('button', { name: '보기 전용' }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+  } },
+  '연결 메뉴': { act: async (page) => {
+    await page.locator('.side-item', { hasText: '집 NAS' }).click({ button: 'right' });
+    await expect(page.locator('.menu')).toBeVisible();
+  } },
+  '새 버전': { boot: { update: NEWER } },
+  '업데이트 내려받는 중': { boot: { update: { ...NEWER, phase: 'downloading', progress: 0.43 } } },
+  '업데이트가 기다리는 중': { boot: { update: { ...NEWER, phase: 'waiting' } } },
+  '업데이트 설치': { boot: { update: { ...NEWER, phase: 'installing' } } },
+  '설정의 업데이트': {
+    boot: { update: { ...NEWER, found: { version: '0.3.0', notes: `- ${LONG}\n- ${'https://'.repeat(20)}` } } },
+    act: async (page) => {
+      await setting(page);
+      await page.getByText('새 버전 자동으로 확인').scrollIntoViewIfNeeded();
+    },
+  },
   '비어 있음': { boot: { ...open(`${SITE}\\사진 원본`), favorites: [], disks: [] } },
 };

@@ -106,7 +106,7 @@ fn error(err: tauri::Error) -> AppError {
 pub fn restore<R: Runtime>(handle: &AppHandle<R>, folder: Option<&Path>) -> Result<()> {
     let app = app(handle);
     let mut windows = app.store.windows()?;
-    if !app.store.settings()?.restore_windows {
+    if !app.store.settings()?.restore_windows && !app.updates.is_fresh() {
         windows.clear();
     }
     app.store.forget_windows()?;
@@ -149,9 +149,10 @@ fn one_tab(folder: &Path) -> Value {
 /// 원래 창에서 조금 비켜난 자리에 같은 크기로 연다.
 pub fn open_beside<R: Runtime>(handle: &AppHandle<R>, beside: Option<&str>, tabs: Value) -> Result<()> {
     const STEP: i32 = 32;
-    let frame = beside.and_then(|label| handle.get_webview_window(label)).and_then(|window| frame_of(&window)).map(
-        |frame| Frame { x: frame.x + STEP, y: frame.y + STEP, ..frame },
-    );
+    let frame = beside
+        .and_then(|label| handle.get_webview_window(label))
+        .and_then(|window| frame_of(&window))
+        .map(|frame| Frame { x: frame.x + STEP, y: frame.y + STEP, ..frame });
     open(handle, Saved { frame, maximized: false, tabs })
 }
 
@@ -179,7 +180,9 @@ fn open<R: Runtime>(handle: &AppHandle<R>, saved: Saved) -> Result<()> {
         .on_document_title_changed(|window, title| {
             let _ = window.set_title(&title);
         })
-        .on_navigation(|url| matches!(url.host_str(), Some("tauri.localhost" | "localhost")) || url.scheme() == "tauri");
+        .on_navigation(|url| {
+            matches!(url.host_str(), Some("tauri.localhost" | "localhost")) || url.scheme() == "tauri"
+        });
     let window = builder.build().map_err(error)?;
     match saved.frame.filter(|frame| is_visible(&window, *frame)) {
         Some(frame) => {
@@ -206,8 +209,16 @@ fn is_visible<R: Runtime>(window: &WebviewWindow<R>, frame: Frame) -> bool {
     window.available_monitors().unwrap_or_default().iter().any(|monitor| {
         let (at, size) = (monitor.position(), monitor.size());
         let (right, bottom) = (at.x + size.width as i32, at.y + size.height as i32);
-        frame.x + GRIP_WIDTH < right && frame.x + frame.width as i32 - GRIP_WIDTH > at.x && frame.y >= at.y - 8 && frame.y < bottom - 40
+        frame.x + GRIP_WIDTH < right
+            && frame.x + frame.width as i32 - GRIP_WIDTH > at.x
+            && frame.y >= at.y - 8
+            && frame.y < bottom - 40
     })
+}
+
+/// 여러 창을 되살렸을 때 맨 앞에 올 창인지
+pub fn is_newest<R: Runtime>(handle: &AppHandle<R>, label: &str) -> bool {
+    *app(handle).windows.newest.lock() == label
 }
 
 pub fn first_tabs<R: Runtime>(handle: &AppHandle<R>, label: &str) -> Value {
@@ -335,7 +346,7 @@ pub fn closed<R: Runtime>(handle: &AppHandle<R>, label: &str) {
     app.windows.order.lock().retain(|other| other != label);
 }
 
-fn show_all<R: Runtime>(handle: &AppHandle<R>) {
+pub fn show_all<R: Runtime>(handle: &AppHandle<R>) {
     for window in labels(handle).iter().rev().filter_map(|label| handle.get_webview_window(label)) {
         let _ = window.show();
         let _ = window.set_focus();
@@ -380,7 +391,10 @@ fn needs_answer(app: &App) -> bool {
 
 /// 창의 자리를 여러 번 물어야 하는 일은 메인 스레드에서 한 번에 한다.
 /// 물을 때마다 스레드를 오가면 작은 창이 포인터를 따라가지 못한다.
-fn on_main<R: Runtime, T: Send + 'static>(handle: &AppHandle<R>, work: impl FnOnce(&AppHandle<R>) -> T + Send + 'static) -> Result<T> {
+fn on_main<R: Runtime, T: Send + 'static>(
+    handle: &AppHandle<R>,
+    work: impl FnOnce(&AppHandle<R>) -> T + Send + 'static,
+) -> Result<T> {
     let (sender, answer) = mpsc::channel();
     let there = handle.clone();
     handle.run_on_main_thread(move || drop(sender.send(work(&there)))).map_err(error)?;
@@ -391,19 +405,21 @@ fn on_main<R: Runtime, T: Send + 'static>(handle: &AppHandle<R>, work: impl FnOn
 fn under_pointer<R: Runtime>(handle: &AppHandle<R>, source: &str) -> Option<(String, f64)> {
     let pointer = handle.cursor_position().ok()?;
     let top = platform::window_at(pointer.x as i32, pointer.y as i32);
-    labels(handle).into_iter().find_map(|label| {
-        let window = handle.get_webview_window(&label)?;
-        let (at, size) = (window.inner_position().ok()?, window.inner_size().ok()?);
-        let (x, y) = (pointer.x - f64::from(at.x), pointer.y - f64::from(at.y));
-        let inside = x >= 0.0 && y >= 0.0 && x < f64::from(size.width) && y < f64::from(size.height);
-        let on_top = top.is_none_or(|top| top == owner(&window));
-        if !inside || !on_top || !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
-            return None;
-        }
-        Some((label, x, y / window.scale_factor().ok()?))
-    })
-    .filter(|(label, _, y)| label != source && *y < strip(handle))
-    .map(|(label, x, _)| (label, x))
+    labels(handle)
+        .into_iter()
+        .find_map(|label| {
+            let window = handle.get_webview_window(&label)?;
+            let (at, size) = (window.inner_position().ok()?, window.inner_size().ok()?);
+            let (x, y) = (pointer.x - f64::from(at.x), pointer.y - f64::from(at.y));
+            let inside = x >= 0.0 && y >= 0.0 && x < f64::from(size.width) && y < f64::from(size.height);
+            let on_top = top.is_none_or(|top| top == owner(&window));
+            if !inside || !on_top || !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
+                return None;
+            }
+            Some((label, x, y / window.scale_factor().ok()?))
+        })
+        .filter(|(label, _, y)| label != source && *y < strip(handle))
+        .map(|(label, x, _)| (label, x))
 }
 
 /// 탭 줄의 높이. Windows의 글자 크기를 키우면 함께 높아진다. 조금 아래에 놓아도 받아 준다.
@@ -465,7 +481,8 @@ fn ghost<R: Runtime>(handle: &AppHandle<R>, title: &str) -> Result<WebviewWindow
 fn set_under<R: Runtime>(handle: &AppHandle<R>, found: Option<&(String, f64)>) {
     let app = app(handle);
     let mut under = app.windows.under.lock();
-    if let Some(before) = under.take().filter(|before| Some(before) != found.map(|(label, _)| label).as_ref().copied()) {
+    if let Some(before) = under.take().filter(|before| Some(before) != found.map(|(label, _)| label).as_ref().copied())
+    {
         emit_to(handle, &before, CoreEvent::TabOver(None));
     }
     if let Some((label, x)) = found {
@@ -497,7 +514,13 @@ fn show_ghost<R: Runtime>(ghost: &WebviewWindow<R>, visible: bool) {
 }
 
 /// 창 밖에 놓았다. `only`는 그 창의 하나뿐인 탭이라는 뜻이고, `still`은 움직임을 꺼 두었다는 뜻이다.
-pub fn drop_tab<R: Runtime>(handle: &AppHandle<R>, source: &str, tab: Value, only: bool, still: bool) -> Result<Dropped> {
+pub fn drop_tab<R: Runtime>(
+    handle: &AppHandle<R>,
+    source: &str,
+    tab: Value,
+    only: bool,
+    still: bool,
+) -> Result<Dropped> {
     let pointer = handle.cursor_position().map_err(error)?;
     let from = source.to_string();
     if let Some((label, x)) = on_main(handle, move |handle| under_pointer(handle, &from))? {
@@ -561,12 +584,15 @@ fn grow<R: Runtime>(handle: &AppHandle<R>, to: Frame) {
             let time = (start.elapsed().as_secs_f64() / TIME).min(1.0);
             let part = 1.0 - (1.0 - time).powi(3);
             let mix = |from: f64, to: f64| from + (to - from) * part;
-            place(&ghost, Frame {
-                x: mix(from.x.into(), to.x.into()) as i32,
-                y: mix(from.y.into(), to.y.into()) as i32,
-                width: mix(from.width.into(), to.width.into()) as u32,
-                height: mix(from.height.into(), to.height.into()) as u32,
-            });
+            place(
+                &ghost,
+                Frame {
+                    x: mix(from.x.into(), to.x.into()) as i32,
+                    y: mix(from.y.into(), to.y.into()) as i32,
+                    width: mix(from.width.into(), to.width.into()) as u32,
+                    height: mix(from.height.into(), to.height.into()) as u32,
+                },
+            );
             if time >= 1.0 {
                 break;
             }

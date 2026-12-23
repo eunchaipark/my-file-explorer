@@ -3,13 +3,20 @@
 mod app;
 mod commands;
 mod system;
+mod update;
 mod windows;
 
 pub use app::App;
 pub use windows::save as save_windows;
 
-use explorer_core::platform;
-use std::path::PathBuf;
+use explorer_core::{
+    connections::{percent_decode, Peek},
+    platform,
+};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use tauri::{
     http::{header, Response, StatusCode},
     AppHandle, Builder, Manager, RunEvent, Runtime, WindowEvent,
@@ -44,10 +51,14 @@ pub fn run() {
 /// 테스트에서는 같은 설정을 가짜 창 위에 얹고 `data_dir`를 따로 준다.
 pub fn configure<R: Runtime>(builder: Builder<R>, data_dir: Option<PathBuf>, folder: Option<PathBuf>) -> Builder<R> {
     builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(commands::handler())
-        .register_asynchronous_uri_scheme_protocol("icon", |_, request, responder| {
-            let path = percent_decode(request.uri().path().trim_start_matches('/'));
-            tauri::async_runtime::spawn_blocking(move || responder.respond(icon(&path)));
+        .register_asynchronous_uri_scheme_protocol("icon", |context, request, responder| {
+            let path = platform::expand(&percent_decode(request.uri().path().trim_start_matches('/')));
+            let app = context.app_handle().state::<Arc<App>>().inner().clone();
+            // 목록이 화면에 남아 있어도, 끊긴 곳의 아이콘을 읽으려고 다시 접속하지는 않는다.
+            let asleep = app.connections.peek(&path) == Peek::Asleep;
+            tauri::async_runtime::spawn_blocking(move || responder.respond(icon(&path, asleep)));
         })
         .setup(move |app| {
             platform::quiet();
@@ -62,7 +73,12 @@ pub fn configure<R: Runtime>(builder: Builder<R>, data_dir: Option<PathBuf>, fol
 }
 
 pub fn on_event<R: Runtime>(handle: &AppHandle<R>, event: &RunEvent) {
-    let RunEvent::WindowEvent { label, event, .. } = event else { return };
+    let (label, event) = match event {
+        RunEvent::WindowEvent { label, event, .. } => (label, event),
+        // 비밀번호를 저장하지 않은 곳이 앱을 닫은 뒤에도 열려 있지 않게 한다.
+        RunEvent::Exit => return handle.try_state::<Arc<App>>().iter().for_each(|app| app.connections.close()),
+        _ => return,
+    };
     match event {
         WindowEvent::CloseRequested { api, .. } if label != windows::GHOST => {
             api.prevent_close();
@@ -76,35 +92,16 @@ pub fn on_event<R: Runtime>(handle: &AppHandle<R>, event: &RunEvent) {
 }
 
 /// 실행 파일과 바로 가기의 아이콘. 없으면 화면이 기본 아이콘을 그린다.
-fn icon(path: &str) -> Response<Vec<u8>> {
+fn icon(path: &Path, asleep: bool) -> Response<Vec<u8>> {
     const SIZE: u32 = 64;
-    let response = Response::builder().header(header::CACHE_CONTROL, "max-age=3600");
-    match platform::icon(&platform::expand(path), SIZE) {
+    let response = Response::builder();
+    if asleep {
+        return response.status(StatusCode::NOT_FOUND).body(Vec::new()).expect("정해진 머리글이라 실패하지 않는다");
+    }
+    let response = response.header(header::CACHE_CONTROL, "max-age=3600");
+    match platform::icon(path, SIZE) {
         Ok(png) => response.header(header::CONTENT_TYPE, "image/png").body(png),
         Err(_) => response.status(StatusCode::NOT_FOUND).body(Vec::new()),
     }
     .expect("정해진 머리글이라 실패하지 않는다")
-}
-
-fn percent_decode(text: &str) -> String {
-    let mut bytes = Vec::with_capacity(text.len());
-    let mut rest = text.as_bytes();
-    while let [first, tail @ ..] = rest {
-        let code = (*first == b'%').then(|| tail.get(..2)).flatten();
-        let code = code.and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok());
-        bytes.push(code.unwrap_or(*first));
-        rest = if code.is_some() { &tail[2..] } else { tail };
-    }
-    String::from_utf8_lossy(&bytes).into_owned()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn icon_addresses_are_decoded() {
-        assert_eq!(percent_decode("C%3A%5C%ED%95%9C%EA%B8%80%20100%25.lnk"), "C:\\한글 100%.lnk");
-        assert_eq!(percent_decode("a%b%2"), "a%b%2");
-    }
 }

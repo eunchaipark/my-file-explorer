@@ -5,6 +5,9 @@ export default defineConfig({
   outputDir: '../node_modules/.e2e',
   fullyParallel: true,
   workers: 4,
+  // GitHub의 컴퓨터는 빠르기가 그때그때 달라서, 속도는 재지 않고 늦어서 실패한 것은 다시 해 본다.
+  retries: process.env.CI ? 2 : 0,
+  testIgnore: ['installed.spec.ts', ...(process.env.CI ? ['speed.spec.ts'] : [])],
   timeout: 20_000,
   expect: { timeout: 4_000 },
   reporter: 'list',

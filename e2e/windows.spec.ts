@@ -1,36 +1,12 @@
 /** Windows에서만 되는 것. 여기서는 본보기 자료로 화면이 올바른 일을 시키는지까지 본다. */
 
-import { expect, test, type Page } from '@playwright/test';
-import type { Boot } from '../src/bindings/core';
-import { HOME, NOW, sample, SITE } from './sample';
+import { expect, test } from '@playwright/test';
+import { HOME, sample, SITE } from './sample';
 import { job } from './scenes';
-import { connect } from './shim';
+import { connect, settled } from './shim';
+import { at, calls, expectMenu, open, row, side } from './windows';
 
 const DOCS = `${HOME}\\Documents`;
-
-async function open(page: Page, change: Partial<Boot>, answers = {}) {
-  const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(String(error)));
-  const core = sample(change, answers);
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.clock.setFixedTime(NOW);
-  await connect(page, core);
-  await page.goto('/');
-  await page.waitForSelector('.shell');
-  return { core, errors };
-}
-const at = (path: string): Partial<Boot> => ({ tabs: { folder: path } });
-const calls = (page: Page, cmd: string) =>
-  page.evaluate((name) => (window as never as { __calls: { cmd: string; args: unknown }[] }).__calls.filter((call) => call.cmd === name).map((call) => call.args), cmd);
-const row = (page: Page, name: string) => page.locator('.row').filter({ has: page.locator(`[data-tip="${name}"]`) });
-const side = (page: Page, name: string) => page.locator('.side-item').filter({ hasText: name }).first();
-/** 메뉴의 항목을 확인하고 닫는다. */
-async function expectMenu(page: Page, items: string[]) {
-  await expect(page.locator('.menu')).toBeVisible();
-  expect(await page.locator('.menu').first().locator('.menu-item > .cut').allTextContents()).toEqual(items);
-  await page.keyboard.press('Escape');
-  await expect(page.locator('.menu')).toHaveCount(0);
-}
 
 test('누른 곳에 맞는 우클릭 메뉴가 나온다', async ({ page }) => {
   await open(page, at(SITE));
@@ -258,6 +234,7 @@ test('원래 탐색기의 왼쪽 목록에 있던 것이 모두 있다', async (
   const names = () => page.locator('.side-item .cut').allTextContents();
   expect(await names()).toEqual([
     '홈', '바탕화면', '다운로드', '문서', '사진', '음악', '동영상', '홈페이지 리뉴얼', '영상 원본', '제주 2026',
+    '집 NAS', '회사 자료', '작업실 PC',
     '로컬 디스크 (C:)', '작업 SSD (D:)', '민지의 S24', '네트워크', 'Linux', '휴지통',
   ]);
   // 홈은 탭과 같은 줄에 있어서 그 위에 빈칸이 없다.
@@ -302,7 +279,7 @@ test('네트워크에서 컴퓨터와 공유 폴더를 거쳐 들어간다', asy
   await row(page, 'NAS').click();
   for (const key of ['Control+c', 'Control+x', 'Control+v', 'F2', 'Delete', 'Shift+Delete', 'Alt+Enter', 'Control+Shift+n']) await page.keyboard.press(key);
   await row(page, 'NAS').click({ button: 'right' });
-  await expectMenu(page, ['열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '경로 복사', '기본 탐색기로 열기']);
+  await expectMenu(page, ['열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '주소 연결', '주소 복사', '기본 탐색기로 열기']);
   await page.keyboard.press('Control+a');
   await expect(page.locator('.status')).toContainText('2개 선택');
   await expect(page.locator('[data-tools]')).toHaveCount(0);
@@ -311,7 +288,7 @@ test('네트워크에서 컴퓨터와 공유 폴더를 거쳐 들어간다', asy
 
   await expect(crumbs).toHaveText(['네트워크', 'NAS']);
   await row(page, '가족 사진').click({ button: 'right' });
-  await expectMenu(page, ['열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '즐겨찾기 등록', '경로 복사', '기본 탐색기로 열기']);
+  await expectMenu(page, ['열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '주소 연결', '즐겨찾기 등록', '주소 복사', '기본 탐색기로 열기']);
   await row(page, '가족 사진').dblclick();
   await expect(row(page, '제주 바다.jpg')).toBeVisible();
   await expect(crumbs).toHaveText(['네트워크', 'NAS', '가족 사진']);
@@ -366,12 +343,17 @@ test('다른 컴퓨터에 연결하지 못하면 까닭과 할 수 있는 일을
 
   code = 'accessDenied';
   await empty.getByRole('button', { name: '다시 연결' }).click();
-  await expect(empty).toContainText('기본 탐색기로 열어 로그인해 주세요');
+  await expect(empty).toContainText('‘NAS’에 로그인해야 볼 수 있습니다');
+  await empty.getByRole('button', { name: '주소 연결' }).click();
+  await expect(page.getByLabel('주소', { exact: true })).toHaveValue(NAS);
+  await expect(page.getByLabel('아이디')).toBeFocused();
+  await page.keyboard.press('Escape');
   await empty.getByRole('button', { name: '기본 탐색기로 열기' }).click();
   await expect.poll(() => calls(page, 'open_in_explorer')).toEqual([{ path: NAS }]);
 
+  // 거기서 로그인하고 이 창으로 돌아오면 바로 열린다.
   code = null;
-  await empty.getByRole('button', { name: '다시 연결' }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(empty).toContainText('공유한 폴더가 없습니다');
   await side(page, '네트워크').click();
   await expect(empty).toContainText('찾은 컴퓨터가 없습니다');
@@ -393,7 +375,7 @@ test('사이드바에서 네트워크와 Linux를 펼친다', async ({ page }) =
   await expect(page.locator('.side-item[aria-current]')).toHaveText(['가족 사진']);
   await expect(side(page, 'LIVINGROOM-PC')).toBeVisible();
   await side(page, 'LIVINGROOM-PC').click({ button: 'right' });
-  await expectMenu(page, ['열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '경로 복사', '기본 탐색기로 열기']);
+  await expectMenu(page, ['열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '주소 연결', '주소 복사', '기본 탐색기로 열기']);
   await side(page, 'Linux').focus();
   await page.keyboard.press('ArrowRight');
   await side(page, 'Ubuntu').click();
@@ -478,4 +460,31 @@ test('완전 삭제는 몇 개인지 알리고 확인한 뒤에 한다', async (
   await page.keyboard.press('Shift+Delete');
   await dialog.getByRole('button', { name: '삭제' }).click();
   await expect.poll(async () => (await calls(page, 'delete')).length).toBe(1);
+});
+
+test('사라지는 모습은 잠깐만 남고, 움직임을 꺼 두면 아예 만들지 않는다', async ({ page }) => {
+  await open(page, at(SITE));
+  const moving = () => page.evaluate(() => document.getAnimations().filter((animation) => Number(animation.effect!.getComputedTiming().duration) > 0).length);
+  await row(page, '일정.xlsx').click({ button: 'right' });
+  await expect(page.locator('.menu')).toBeVisible();
+  await settled(page);
+  await page.keyboard.press('Escape');
+  // 메뉴는 곧바로 없어지고, 보이는 것은 누를 수도 읽을 수도 없는 그림자다.
+  await expect(page.locator('.menu')).toHaveCount(0);
+  await expect(page.locator('.stage')).toHaveAttribute('inert', '');
+  await expect(page.locator('.stage')).toHaveCSS('pointer-events', 'none');
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.reload();
+  await page.waitForSelector('.shell');
+  await row(page, '일정.xlsx').click({ button: 'right' });
+  await expect(page.locator('.menu')).toBeVisible();
+  expect(await moving()).toBe(0);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.menu')).toHaveCount(0);
+  await side(page, '다운로드').click();
+  await page.locator('.side-section > button').first().click();
+  await expect(side(page, '다운로드')).toHaveCount(0);
+  expect(await moving()).toBe(0);
+  await expect(page.locator('.stage')).toHaveCount(0);
 });

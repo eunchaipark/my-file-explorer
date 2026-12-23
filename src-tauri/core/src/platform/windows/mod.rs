@@ -5,6 +5,7 @@ mod disks;
 mod files;
 mod locations;
 mod registry;
+mod share;
 mod shell;
 mod sta;
 mod templates;
@@ -18,9 +19,10 @@ pub use files::{
     UncachedReader,
 };
 pub use locations::{locations, network};
+pub use share::{connect, disconnect, forget_password, save_password, saved_password, share_of, space};
 pub use shell::{
-    choose_program, create_shortcut, elevated, empty_trash, icon, open, open_in_explorer, open_terminal, open_with,
-    programs, recent_files, run_as_admin, shortcut_target, show_menu, show_properties, trash_info,
+    choose_program, create_shortcut, elevated, empty_trash, icon, open, open_in_explorer, open_terminal, open_website,
+    open_with, programs, recent_files, run_as_admin, shortcut_target, show_menu, show_properties, trash_info,
 };
 pub use templates::{create_from_template, new_shortcut, new_templates};
 
@@ -101,7 +103,11 @@ pub fn text_scale() -> f64 {
             Some(&mut size),
         )
     };
-    if result == ERROR_SUCCESS { f64::from(percent.clamp(100, 225)) / 100.0 } else { 1.0 }
+    if result == ERROR_SUCCESS {
+        f64::from(percent.clamp(100, 225)) / 100.0
+    } else {
+        1.0
+    }
 }
 
 /// 화면의 이 자리에서 맨 위에 보이는 창

@@ -1,0 +1,106 @@
+# main에 올리면 시험한다. package.json의 버전이 아직 배포하지 않은 것이면 설치 파일을 만들어 배포까지 한다.
+# 배포한 것은 앱의 업데이트 버튼이 받아 간다. 쓰는 방법은 README의 ‘새 버전 배포하기’에 있다.
+name: 시험과 배포
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+jobs:
+  screen:
+    name: 화면 시험
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: src-tauri
+      - name: 리눅스에서 빌드하는 데 필요한 것
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --workspace
+      - run: cargo build --manifest-path src-tauri/Cargo.toml --example e2e
+      - run: npm run e2e
+
+  windows:
+    name: Windows 시험
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: src-tauri
+      - run: cargo test --manifest-path src-tauri/Cargo.toml -p explorer-core
+
+  release:
+    name: 배포
+    needs: [screen, windows]
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: 배포할 새 버전인지 보기
+        id: plan
+        run: node scripts/release.mjs plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        if: steps.plan.outputs.release == 'true'
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+        if: steps.plan.outputs.release == 'true'
+      - name: 설치 파일 만들기
+        if: steps.plan.outputs.release == 'true'
+        run: npx tauri build --config src-tauri/release.conf.json
+      - name: 설치해서 켜 보기
+        if: steps.plan.outputs.release == 'true'
+        run: npx playwright test --config e2e/installed.config.ts
+      # 서명하는 열쇠는 여기에서만 쓴다. 빌드하면서 돌아가는 다른 사람의 코드에는 보이지 않는다.
+      - name: 서명하고 배포하기
+        if: steps.plan.outputs.release == 'true'
+        run: node scripts/release.mjs publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      - name: 이전 버전에서 업데이트해 보기
+        if: steps.plan.outputs.previous == 'true'
+        run: npx playwright test --config e2e/installed.config.ts
+        env:
+          EXPLORER_PREVIOUS: release/previous/my-file-explorer-setup.exe
+      - name: 켜 보면서 찍은 화면 남기기
+        if: always() && steps.plan.outputs.release == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Windows에서 찍은 화면
+          path: node_modules/.installed

@@ -1,10 +1,12 @@
 /** 사용자가 시키는 일. 메뉴, 단축키, 버튼, 끌어 놓기가 모두 여기를 거친다. */
 
-import type { Entry, TransferMode } from './bindings/core';
+import type { Connection, Entry, TransferMode } from './bindings/core';
 import { host, toAppError } from './lib/host';
 import { isShortcut } from './lib/kinds';
-import { isInside, nameOf, parentOf, pathKey, samePath } from './lib/paths';
-import { core, diskOf, isFavorite } from './state/core';
+import { explain, explainConnect } from './lib/messages';
+import { computerOf, isInside, isLinux, nameOf, parentOf, pathKey, samePath } from './lib/paths';
+import { askLogin, mayChange, needsLogin } from './state/connections';
+import { connectionOf, core, diskOf, isFavorite, isRemote } from './state/core';
 import { readDir, useDirs } from './state/dirs';
 import { startMeasuring } from './state/places';
 import { textScale } from './state/scale';
@@ -24,7 +26,9 @@ export function selectedEntries(pane: Pane): Entry[] {
   return shownList(pane.id)?.entries.filter((entry) => pane.selected.has(entry.path)) ?? [];
 }
 
-const undoAction = { label: '실행 취소', run: () => void host.undo() };
+export const undo = () => void host.undo().catch(report);
+export const redo = () => void host.redo().catch(report);
+const undoAction = { label: '실행 취소', run: undo };
 
 // ── 열기 ──────────────────────────────────────────────────────
 
@@ -32,12 +36,17 @@ const undoAction = { label: '실행 취소', run: () => void host.undo() };
 export async function openEntry(paneId: string, entry: Pick<Entry, 'path' | 'name' | 'isDir'>) {
   if (entry.isDir) return go(paneId, folder(entry.path));
   if (isShortcut(entry.name)) {
-    const target = await host.shortcutTarget(entry.path).catch(() => null);
+    const target = await targetOf(entry.path);
+    if (target === 'cancelled') return;
     if (target?.isDir && target.exists) return go(paneId, folder(target.path));
     if (target && !target.exists) return missingTarget(entry.path, target.path);
   }
   await host.open(entry.path).catch(report);
 }
+
+/** 바로 가기가 가리키는 곳. 연결한 주소를 가리켜 로그인을 물었는데 그만두었으면 `cancelled` */
+const targetOf = (link: string) =>
+  host.shortcutTarget(link).catch((error) => (toAppError(error).code === 'cancelled' ? 'cancelled' : null));
 
 async function missingTarget(link: string, target: string) {
   const remove = await confirm({
@@ -60,13 +69,14 @@ export async function openEntries(paneId: string, entries: Entry[]) {
 }
 
 export async function openShortcutFolder(paneId: string, link: string) {
-  const target = await host.shortcutTarget(link).catch(() => null);
+  const target = await targetOf(link);
+  if (target === 'cancelled') return;
   const parent = target && parentOf(target.path);
   if (!target?.exists || !parent) return target ? missingTarget(link, target.path) : undefined;
   go(paneId, folder(parent), [target.path]);
 }
 
-export const openWindow = (place: Place) => host.openWindow({ tabs: [tabFor(place)], active: 0 }).catch(report);
+export const openWindow = (place: Place) => host.openWindow({ tab: tabFor(place) }).catch(report);
 
 /** 들어 있는 폴더를 열고 그 파일을 고른다. */
 export function revealIn(paneId: string, path: string) {
@@ -74,10 +84,20 @@ export function revealIn(paneId: string, path: string) {
   if (parent) go(paneId, folder(parent), [path]);
 }
 
-/** 경로 입력칸에 적은 것을 연다. 못 열면 까닭을 돌려준다. */
-export async function openTyped(paneId: string, text: string): Promise<string | null> {
+/** 적은 것이 웹 주소이면 `url`도 있다. */
+export interface TypedProblem {
+  text: string;
+  url?: string;
+}
+
+/**
+ * 경로 입력칸에 적은 것을 연다. 못 열면 까닭을 돌려준다. 등록하지 않은 주소면 연결하는 창을 띄운다.
+ * 다른 컴퓨터를 기다리는 동안 그만두었으면(`wanted`가 거짓이면) 아무 일도 하지 않는다.
+ */
+export async function openTyped(paneId: string, text: string, wanted: () => boolean): Promise<TypedProblem | null> {
   if (!text.trim()) return null;
   const found = await host.resolve(text, pathOf(paneById(paneId)));
+  if (!wanted()) return null;
   switch (found.kind) {
     case 'folder':
       go(paneId, folder(found.path));
@@ -85,12 +105,71 @@ export async function openTyped(paneId: string, text: string): Promise<string | 
     case 'file':
       go(paneId, folder(found.folder), [found.path]);
       return null;
+    case 'address':
+      openDialog({ kind: 'connect', address: await host.readAddress(found.address), pane: paneId });
+      return null;
     case 'website':
-      return '이 주소는 파일 목록을 제공하지 않습니다';
+      return { text: NOT_A_FOLDER, url: found.url };
     case 'missing':
-      return '폴더를 찾을 수 없습니다';
+      return { text: '폴더를 찾을 수 없습니다' };
   }
 }
+
+export const NOT_A_FOLDER = '이 주소는 파일 목록을 제공하지 않습니다';
+
+// ── 연결한 주소 ───────────────────────────────────────────────
+
+/** 네트워크에서 찾은 컴퓨터나 공유 폴더를 등록하는 창 */
+export async function connectTo(path: string | null, pane: string | null = null) {
+  const address = path === null ? null : await host.readAddress(path).catch(() => null);
+  openDialog({ kind: 'connect', address, pane });
+}
+
+/** 다시 연결한다. 로그인이 필요하면 묻는다. 이어지면 보고 있던 목록은 저절로 새로 읽힌다. */
+export async function reconnect(connection: Connection) {
+  try {
+    await host.reconnect(connection.id);
+  } catch (error) {
+    const problem = toAppError(error);
+    if (needsLogin(problem)) await askLogin(connection, problem);
+    else if (problem.code !== 'cancelled') notify(explainConnect(problem, connection.path));
+  }
+}
+
+export async function disconnect(connection: Connection) {
+  try {
+    await host.disconnect(connection.id);
+  } catch (error) {
+    const problem = toAppError(error);
+    // 쓰고 있는 파일이 있으면 무엇 때문인지 핵심이 적어 준다.
+    notify(problem.code === 'inUse' ? problem.message : explain(problem));
+  }
+}
+
+export async function removeConnection({ id, name, saved }: Connection) {
+  const yes = await confirm({
+    title: `‘${name}’ 연결을 목록에서 뺍니다`,
+    body: `그곳에 있는 파일은 그대로입니다.${saved ? ' 저장한 비밀번호는 지웁니다.' : ''}`,
+    action: '빼기',
+  });
+  if (yes) await host.removeConnection(id).catch(report);
+}
+
+/** 연결한 곳의 파일을 내 컴퓨터의 다운로드 폴더로 복사한다. */
+export function download(paths: string[]) {
+  const downloads = core().known.find((item) => item.name === '다운로드');
+  if (downloads) transfer('copy', paths, downloads.path);
+  else chooseFolder('copy', paths);
+}
+
+/** 바꾸는 일을 할 수 없게 연결한 곳인지 */
+export const isLocked = (path: string) => connectionOf(core(), path)?.readOnly ?? false;
+
+/** 다른 컴퓨터에 있는 것은 경로가 아니라 주소라고 부른다. */
+export const isAddress = (path: string) => {
+  const computer = computerOf(path);
+  return computer !== null ? !isLinux(computer) : connectionOf(core(), path) !== undefined;
+};
 
 // ── 복사, 이동 ────────────────────────────────────────────────
 
@@ -157,16 +236,19 @@ export async function copyText(text: string, done: string) {
   notify(done);
 }
 
-export const copyPath = (paths: string[]) => copyText(paths.join('\r\n'), '경로를 복사했습니다');
+export const copyPath = (paths: string[]) =>
+  copyText(paths.join('\r\n'), `${paths.every(isAddress) ? '주소' : '경로'}를 복사했습니다`);
 
 // ── 지우기 ────────────────────────────────────────────────────
 
+/** 휴지통으로 보낸다. 다른 컴퓨터에는 휴지통이 없을 수 있어, 거기서는 되돌릴 수 없다고 알리고 지운다. */
 export function trashFiles(paths: string[]) {
+  if (paths.some(isRemote)) return void deleteFiles(paths);
   if (paths.length) void host.trash(paths).catch(report);
 }
 
 export async function deleteFiles(paths: string[]) {
-  if (!paths.length) return;
+  if (!paths.length || !(await mayChange(paths))) return;
   const what = paths.length === 1 ? `‘${nameOf(paths[0]!)}’ 항목` : `${paths.length}개 항목`;
   const yes = await confirm({ title: `${what}을 완전히 삭제합니다`, body: '되돌릴 수 없습니다.', action: '삭제', danger: true });
   if (yes) void host.delete(paths).catch(report);
@@ -197,22 +279,23 @@ export function selectWhenListed(dir: string, paths: string[], then?: () => void
 async function make(dir: string, create: () => Promise<string>) {
   try {
     const path = await create();
-    selectWhenListed(dir, [path], () => startRename(activePane().id, path));
+    selectWhenListed(dir, [path], () => void startRename(activePane().id, path));
   } catch (error) {
     report(error);
   }
 }
 
-export const newFolder = (dir: string) => make(dir, () => asAdmin((admin) => host.newFolder(dir, admin)));
+export const newFolder = (dir: string) => make(dir, () => asAdmin(dir, (admin) => host.newFolder(dir, admin)));
 export const newFile = (dir: string, ext: string) => make(dir, () => host.newFile(dir, ext));
 export const newShortcut = (dir: string) => void host.newShortcut(dir).catch(report);
 
 /** 권한이 없으면 관리자 권한으로 할지 묻고, 그러자고 하면 Windows의 확인 창을 거쳐 이어서 한다. */
-async function asAdmin<T>(work: (admin: boolean) => Promise<T>): Promise<T> {
+async function asAdmin<T>(path: string, work: (admin: boolean) => Promise<T>): Promise<T> {
   try {
     return await work(false);
   } catch (error) {
-    if (toAppError(error).code !== 'accessDenied' || !core().onWindows) throw error;
+    // 다른 컴퓨터에서는 이 컴퓨터의 관리자 권한이 소용없다.
+    if (toAppError(error).code !== 'accessDenied' || !core().onWindows || isRemote(path)) throw error;
     const yes = await confirm({
       title: '관리자 권한이 필요합니다',
       body: 'Windows의 확인 창이 나오면 허용해 주세요.',
@@ -223,25 +306,25 @@ async function asAdmin<T>(work: (admin: boolean) => Promise<T>): Promise<T> {
   }
 }
 
-export function startRename(pane: string, path: string) {
+export async function startRename(pane: string, path: string) {
+  if (!(await mayChange([path]))) return;
   const index = shownList(pane)?.entries.findIndex((entry) => entry.path === path) ?? -1;
   if (index >= 0) shownList(pane)!.reveal(index);
   useUi.setState({ renaming: { pane, path } });
 }
 
 /** 하나면 그 자리에서, 여러 개면 창을 띄워 이름을 바꾼다. */
-export function renameSelected(pane: Pane) {
+export async function renameSelected(pane: Pane) {
   const entries = selectedEntries(pane);
-  if (entries.length === 1) startRename(pane.id, entries[0]!.path);
-  else if (entries.length > 1) {
-    openDialog({ kind: 'renameMany', paths: entries.map((entry) => entry.path), name: entries[0]!.name });
-  }
+  const paths = entries.map((entry) => entry.path);
+  if (paths.length === 1) return startRename(pane.id, paths[0]!);
+  if (paths.length > 1 && (await mayChange(paths))) openDialog({ kind: 'renameMany', paths, name: entries[0]!.name });
 }
 
 /** 이름을 바꾼다. 못 바꾸면 까닭을 던진다. */
 export async function renameEntry(entry: Pick<Entry, 'path' | 'name'>, name: string): Promise<string> {
   if (name === entry.name) return entry.path;
-  const path = await asAdmin((admin) => host.rename(entry.path, name, admin));
+  const path = await asAdmin(entry.path, (admin) => host.rename(entry.path, name, admin));
   const dir = parentOf(entry.path);
   if (dir) selectWhenListed(dir, [path]);
   return path;
@@ -285,7 +368,6 @@ export function windowsMenu(pane: Pane, x: number, y: number) {
 
 export const showProperties = (paths: string[]) => void host.showProperties(paths).catch(report);
 export const openTerminal = (dir: string) => void host.openTerminal(dir).catch(report);
-
 
 // ── 폴더 크기 ─────────────────────────────────────────────────
 

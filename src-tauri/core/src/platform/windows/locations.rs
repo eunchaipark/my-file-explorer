@@ -15,9 +15,8 @@ use windows::{
         Storage::FileSystem::{NetShareEnum, SHARE_INFO_1, STYPE_DISKTREE, STYPE_MASK},
         System::Registry::{HKEY, HKEY_CURRENT_USER},
         UI::Shell::{
-            BHID_SFObject, FOLDERID_NetworkFolder, FOLDERID_Profile, IShellFolder, IShellItem,
-            SHCreateItemWithParent, SHGetKnownFolderItem, KF_FLAG_DEFAULT, SHCONTF_FOLDERS,
-            SIGDN_DESKTOPABSOLUTEPARSING,
+            BHID_SFObject, FOLDERID_NetworkFolder, FOLDERID_Profile, IShellFolder, IShellItem, SHCreateItemWithParent,
+            SHGetKnownFolderItem, KF_FLAG_DEFAULT, SHCONTF_FOLDERS, SIGDN_DESKTOPABSOLUTEPARSING,
         },
     },
 };
@@ -77,13 +76,10 @@ const PHONES: &str = "CrossDevice";
 
 fn phone_folders() -> Vec<Location> {
     let Some(dir) = known_folder(&FOLDERID_Profile).map(|home| home.join(PHONES)) else { return Vec::new() };
-    let folders = fs::read_dir(dir).into_iter().flatten().flatten().map(|item| item.path()).filter(|path| path.is_dir());
+    let folders =
+        fs::read_dir(dir).into_iter().flatten().flatten().map(|item| item.path()).filter(|path| path.is_dir());
     folders
-        .map(|path| Location {
-            kind: LocationKind::Phone,
-            name: paths::file_name(&path),
-            path: paths::display(&path),
-        })
+        .map(|path| Location { kind: LocationKind::Phone, name: paths::file_name(&path), path: paths::display(&path) })
         .collect()
 }
 

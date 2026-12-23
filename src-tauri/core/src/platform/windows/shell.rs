@@ -105,6 +105,16 @@ pub fn open(path: &Path) -> Result<()> {
     execute(PCWSTR::null(), &shell_item_path(path)?, "", Some(folder_of(path)), false).map_err(|e| e.at(path))
 }
 
+/// 인터넷 주소를 평소에 쓰는 브라우저로 연다. 다른 것은 열지 않는다.
+pub fn open_website(url: &str) -> Result<()> {
+    let lower = url.to_ascii_lowercase();
+    let is_website = ["http://", "https://"].iter().any(|scheme| lower.starts_with(scheme));
+    if !is_website || url.contains(|c: char| c.is_whitespace() || c.is_control() || c == '"') {
+        return Err(AppError::unsupported("인터넷 주소가 아닙니다"));
+    }
+    execute(PCWSTR::null(), &HSTRING::from(url), "", None, false)
+}
+
 pub fn run_as_admin(path: &Path) -> Result<()> {
     execute(w!("runas"), &shell_item_path(path)?, "", Some(folder_of(path)), false).map_err(|e| e.at(path))
 }
@@ -138,8 +148,10 @@ pub fn programs(path: &Path) -> Programs {
     com(|| {
         let ask = |what| associated(&ext, what).unwrap_or_default();
         let (exe, shown) = (ask(ASSOCSTR_EXECUTABLE), ask(ASSOCSTR_FRIENDLYAPPNAME));
-        let default = (!exe.is_empty() || !shown.is_empty())
-            .then(|| Program { name: program_name(&exe, &shown), id: if exe.is_empty() { shown.clone() } else { exe } });
+        let default = (!exe.is_empty() || !shown.is_empty()).then(|| Program {
+            name: program_name(&exe, &shown),
+            id: if exe.is_empty() { shown.clone() } else { exe },
+        });
         let mut others: Vec<Program> = Vec::new();
         for handler in handlers(&ext) {
             let (Ok(id), Ok(shown)) = (unsafe { handler.GetName() }, unsafe { handler.GetUIName() }) else { continue };

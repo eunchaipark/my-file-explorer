@@ -106,7 +106,11 @@ fn network(server: &str, cancelled: &dyn Fn() -> bool, on_part: &mut dyn FnMut(&
         }
         !cancelled()
     })?;
-    if cancelled() { Err(AppError::cancelled()) } else { Ok(entries) }
+    if cancelled() {
+        Err(AppError::cancelled())
+    } else {
+        Ok(entries)
+    }
 }
 
 /// 찾을 때 쓰는 이름. 자음과 모음이 풀린 이름(macOS)도 같은 글자로 본다.
@@ -214,7 +218,11 @@ pub fn to_path(text: &str) -> Result<PathBuf> {
 /// 폴더뿐 아니라 `\\서버`도 받는다. 보기만 하는 일에 쓴다.
 pub fn to_place(text: &str) -> Result<PathBuf> {
     let place = platform::expand(text);
-    if paths::server(&place).is_some() { Ok(place) } else { to_path(text) }
+    if paths::server(&place).is_some() {
+        Ok(place)
+    } else {
+        to_path(text)
+    }
 }
 
 #[cfg(test)]
@@ -256,9 +264,8 @@ mod tests {
         }
         fs::write(tmp.path().join("Pfile"), b"").unwrap();
         let typed = |rest: &str| format!("{}{}{rest}", tmp.path().display(), std::path::MAIN_SEPARATOR);
-        let ends = |found: Vec<String>| -> Vec<String> {
-            found.iter().map(|p| paths::file_name(Path::new(p))).collect()
-        };
+        let ends =
+            |found: Vec<String>| -> Vec<String> { found.iter().map(|p| paths::file_name(Path::new(p))).collect() };
         assert_eq!(ends(complete(&typed("p"))), ["Pictures", "Projects"]);
         assert_eq!(ends(complete(&typed("문"))), ["문서"]);
         assert_eq!(ends(complete(&typed(""))).len(), 3);

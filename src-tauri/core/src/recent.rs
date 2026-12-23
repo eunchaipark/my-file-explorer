@@ -1,6 +1,7 @@
 //! 최근 파일과 자주 가는 폴더.
 
 use crate::{
+    connections::Peek,
     error::Result,
     listing::millis,
     model::{FrequentFolder, RecentItem},
@@ -31,7 +32,8 @@ impl Reachable {
 }
 
 /// 운영체제가 기억하는 파일, 이 앱에서 연 파일, 즐겨찾기 폴더에서 바뀐 파일을 합친다.
-pub fn files(store: &Store, now: i64) -> Result<Vec<RecentItem>> {
+/// `peek`은 그 자리를 들여다봐도 되는지 알려 준다. 접속하지 않은 다른 컴퓨터의 파일은 넣지 않는다.
+pub fn files(store: &Store, now: i64, peek: &dyn Fn(&Path) -> Peek) -> Result<Vec<RecentItem>> {
     let mut latest: HashMap<String, (PathBuf, i64)> = HashMap::new();
     let mut add = |path: PathBuf, at: i64| {
         let slot = latest.entry(paths::key(&path)).or_insert_with(|| (path, at));
@@ -41,8 +43,9 @@ pub fn files(store: &Store, now: i64) -> Result<Vec<RecentItem>> {
         add(path, at);
     }
     let mut reachable = Reachable::default();
+    let mut open = |path: &Path| peek(path) == Peek::Now && reachable.check(path);
     let favorites = store.favorites()?;
-    for dir in favorites.iter().filter(|f| f.is_dir).map(|f| Path::new(&f.path)).filter(|dir| reachable.check(dir)) {
+    for dir in favorites.iter().filter(|f| f.is_dir).map(|f| Path::new(&f.path)).filter(|dir| open(dir)) {
         for (path, at) in changed_files(dir) {
             add(path, at);
         }
@@ -65,7 +68,7 @@ pub fn files(store: &Store, now: i64) -> Result<Vec<RecentItem>> {
     items.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
     // 지워진 파일은 빼고, 필요한 만큼만 확인한다.
-    let found = items.into_iter().filter(|(path, _)| reachable.check(path)).filter_map(|(path, time)| {
+    let found = items.into_iter().filter(|(path, _)| open(path)).filter_map(|(path, time)| {
         let meta = fs::metadata(&path).ok().filter(|m| m.is_file())?;
         Some(RecentItem {
             name: paths::file_name(&path),
@@ -80,10 +83,8 @@ pub fn files(store: &Store, now: i64) -> Result<Vec<RecentItem>> {
 
 fn changed_files(dir: &Path) -> Vec<(PathBuf, i64)> {
     const PER_FOLDER: usize = 100;
-    let mut files: Vec<_> = visible(dir)
-        .filter(|(_, meta)| meta.is_file())
-        .map(|(path, meta)| (path, millis(meta.modified())))
-        .collect();
+    let mut files: Vec<_> =
+        visible(dir).filter(|(_, meta)| meta.is_file()).map(|(path, meta)| (path, millis(meta.modified()))).collect();
     files.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
     files.truncate(PER_FOLDER);
     files
@@ -99,7 +100,7 @@ fn visible(dir: &Path) -> impl Iterator<Item = (PathBuf, fs::Metadata)> {
 }
 
 /// 많이 여는 폴더 4개. 기록이 모자라면 즐겨찾기 순서로 채운다.
-pub fn frequent(store: &Store, now: i64) -> Result<Vec<FrequentFolder>> {
+pub fn frequent(store: &Store, now: i64, peek: &dyn Fn(&Path) -> Peek) -> Result<Vec<FrequentFolder>> {
     let favorites: Vec<_> = store.favorites()?.into_iter().filter(|f| f.is_dir).collect();
     let by_key: HashMap<String, &crate::model::Favorite> =
         favorites.iter().map(|f| (paths::key(Path::new(&f.path)), f)).collect();
@@ -107,7 +108,12 @@ pub fn frequent(store: &Store, now: i64) -> Result<Vec<FrequentFolder>> {
     let last_visit: HashMap<String, i64> = visits.iter().map(|v| (paths::key(&v.path), v.last)).collect();
 
     let mut reachable = Reachable::default();
-    let mut present = |path: &Path| reachable.check(path) && path.is_dir();
+    // 접속하지 않은 연결은 있는 것으로 본다. 누르면 접속해서 열린다.
+    let mut present = |path: &Path| match peek(path) {
+        Peek::Now => reachable.check(path) && path.is_dir(),
+        Peek::Asleep => true,
+        Peek::Stranger => false,
+    };
 
     let visited = visits.iter().filter_map(|visit| {
         let key = paths::key(&visit.path);
@@ -127,10 +133,12 @@ pub fn frequent(store: &Store, now: i64) -> Result<Vec<FrequentFolder>> {
     Ok(folders
         .into_iter()
         .map(|(path, name, favorite)| {
-            let missing = !present(&path);
+            let now_open = peek(&path) == Peek::Now;
+            let missing = now_open && !present(&path);
             let since = last_visit.get(&paths::key(&path)).copied();
             let (mut new_files, mut last_changed) = (0, None);
-            for (_, meta) in visible(&path).filter(|_| !missing) {
+            let inside = (now_open && !missing).then(|| visible(&path)).into_iter().flatten();
+            for (_, meta) in inside {
                 let created = millis(meta.created()).max(0);
                 if meta.is_file() && since.is_some_and(|since| created > since) {
                     new_files += 1;
@@ -148,7 +156,11 @@ mod tests {
     use crate::store::now_ms;
 
     fn names(store: &Store) -> Vec<String> {
-        files(store, now_ms()).unwrap().into_iter().map(|i| i.name).collect()
+        files(store, now_ms(), &|_| Peek::Now).unwrap().into_iter().map(|i| i.name).collect()
+    }
+
+    fn frequent(store: &Store, now: i64) -> Result<Vec<FrequentFolder>> {
+        super::frequent(store, now, &|_| Peek::Now)
     }
 
     #[test]
@@ -200,6 +212,31 @@ mod tests {
         let folders = frequent(&store, now_ms()).unwrap();
         assert_eq!((folders[0].name.as_str(), folders[0].favorite), ("블로그", false));
         assert_eq!((folders[1].name.as_str(), folders[1].favorite), ("문서", true));
+    }
+
+    #[test]
+    fn other_computers_are_not_looked_into_before_they_are_opened() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::in_memory().unwrap();
+        let (fav, often) = (tmp.path().join("사진"), tmp.path().join("자료"));
+        for dir in [&fav, &often] {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join("새 파일.txt"), b"").unwrap();
+        }
+        store.add_favorite(&fav, true, None, None).unwrap();
+        for n in 0..5 {
+            store.add_visit(&often, now_ms() - 1000 + n).unwrap();
+        }
+        let look = |peek| {
+            let files = files(&store, now_ms(), &|_| peek).unwrap().len();
+            let folders = super::frequent(&store, now_ms(), &|_| peek).unwrap();
+            (files, folders.iter().map(|f| (f.name.clone(), f.missing, f.last_changed.is_some())).collect::<Vec<_>>())
+        };
+        let name = |name: &str, seen| (name.to_string(), false, seen);
+        assert_eq!(look(Peek::Now), (1, vec![name("자료", true), name("사진", true)]));
+        assert_eq!(look(Peek::Asleep), (0, vec![name("자료", false), name("사진", false)]));
+        // 등록하지 않은 주소는 권하지 않는다. 즐겨찾기는 사용자가 넣은 것이라 그대로 둔다.
+        assert_eq!(look(Peek::Stranger), (0, vec![name("사진", false)]));
     }
 
     #[test]

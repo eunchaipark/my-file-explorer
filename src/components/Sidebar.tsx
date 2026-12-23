@@ -1,27 +1,38 @@
-import { ChevronDown, ChevronRight, House, Plus, Trash2, type LucideIcon } from 'lucide-react';
-import { useMemo, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import type { Disk, Favorite, Location, SidebarSectionId } from '../bindings/core';
+import { ChevronDown, ChevronRight, House, Network, Plus, Trash2, type LucideIcon } from 'lucide-react';
+import { useMemo, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { connectTo } from '../actions';
+import type { Connection, Disk, Favorite, Location, SidebarSectionId } from '../bindings/core';
 import { useDrag, watchDrag } from '../drag';
 import { count, diskSize } from '../lib/format';
 import { diskIcon, kindOf, locationIcon } from '../lib/kinds';
+import { useSlide } from '../lib/motion';
 import { pathKey, samePath, serverOf } from '../lib/paths';
 import { compareNames } from '../lib/sort';
-import { openDiskMenu, openFavoriteMenu, openPlaceMenu, openSectionMenu, openTreeMenu } from '../menus';
-import { changeSettings, core, useCore } from '../state/core';
+import { openConnectionMenu, openDiskMenu, openFavoriteMenu, openPlaceMenu, openSectionMenu, openTreeMenu } from '../menus';
+import { changeSettings, connectionOf, core, useCore } from '../state/core';
 import { useDirs } from '../state/dirs';
 import { activePane, folder, folderOf, go, HOME, openTab, placeOf, samePlace, TRASH, useTabs, type Place } from '../state/tabs';
-import { nodeKey, setExpanded, useTree } from '../state/tree';
+import { connectionKey, diskKey, isInTree, nodeKey, setExpanded, useTree } from '../state/tree';
 import { openDialog, type At } from '../state/ui';
-import { Button, IconButton } from './parts';
+import { Fold } from './Fold';
+import { Button, IconButton, useLate } from './parts';
+import { UpdateCard } from './Update';
 
-/** 지금 폴더를 나타내는 항목은 하나만 짙게 한다. 즐겨찾기가 먼저고, 펼친 폴더 안의 것이 마지막이다. */
+/**
+ * 지금 폴더를 나타내는 항목은 하나만 짙게 한다. 즐겨찾기가 먼저고, 펼친 폴더 안의 것이 마지막이다.
+ * 연결한 곳의 안쪽을 보고 있는데 펼친 폴더 가운데 없으면, 어디에 있는지 알 수 있게 그 연결을 짙게 한다.
+ */
 function useCurrent() {
   const place = useTabs((state) => (state.tabs.length ? placeOf(activePane(state)) : HOME));
+  const path = 'path' in place ? place.path : null;
   const favorites = useCore((state) => state.favorites);
   const locations = useCore((state) => state.locations);
-  const isOne = (items: { path: string }[]) => 'path' in place && items.some((item) => samePath(item.path, place.path));
+  const connection = useCore((state) => (path === null ? undefined : connectionOf(state, path)));
+  const visible = useTree((state) => path !== null && isInTree(state.open, path));
+  const isOne = (items: { path: string }[]) => path !== null && items.some((item) => samePath(item.path, path));
   const inFavorites = isOne(favorites);
-  return { place, inFavorites, inTree: !inFavorites && !isOne(locations) };
+  const inConnection = !inFavorites && connection && (!visible || samePath(connection.path, path!)) ? connection.id : null;
+  return { place, inFavorites, inConnection, inTree: !inFavorites && inConnection === null && !isOne(locations) };
 }
 
 interface ItemProps {
@@ -35,11 +46,12 @@ interface ItemProps {
   /** 펼칠 수 있는 폴더라면 트리에서의 열쇠 */
   tree?: string;
   favorite?: Favorite;
+  connection?: Connection;
   onMenu: (at: At) => void;
   drop?: Record<string, string | undefined>;
 }
 
-function Item({ icon: Icon, name, place, current, depth = 0, side, dim, tree, favorite, onMenu, drop }: ItemProps) {
+function Item({ icon: Icon, name, place, current, depth = 0, side, dim, tree, favorite, connection, onMenu, drop }: ItemProps) {
   const expanded = useTree((state) => tree !== undefined && tree in state.open);
   const path = place.kind === 'folder' ? place.path : null;
   const toggle = (open: boolean) => tree !== undefined && 'path' in place && setExpanded(tree, place.path, open);
@@ -82,7 +94,7 @@ function Item({ icon: Icon, name, place, current, depth = 0, side, dim, tree, fa
       onClick={() => go(activePane().id, place)}
       onAuxClick={(event) => event.button === 1 && openTab(place, { activate: false })}
       onMouseDown={(event) => event.button === 1 && event.preventDefault()}
-      onPointerDown={(event) => event.button === 0 && watchDrag(event, () => ({ kind: 'place', place, name, icon: Icon, favorite }))}
+      onPointerDown={(event) => event.button === 0 && watchDrag(event, () => ({ kind: 'place', place, name, icon: Icon, favorite, connection }))}
       onContextMenu={(event: MouseEvent) => {
         event.preventDefault();
         onMenu({ x: event.clientX, y: event.clientY });
@@ -118,22 +130,24 @@ function Branch({ parent, path, depth }: { parent: string; path: string; depth: 
   const showHidden = useCore((state) => state.settings.showHidden);
   const showProtected = useCore((state) => state.settings.showProtected);
   const { place, inTree } = useCurrent();
+  const late = useLate(open && dir?.ready === false);
   const folders = useMemo(
     () => (dir?.entries ?? [])
       .filter((entry) => entry.isDir && (showHidden || !entry.hidden) && (showProtected || !(entry.system && entry.hidden)))
       .sort((a, b) => compareNames(a.name, b.name)),
     [dir?.entries, showHidden, showProtected],
   );
-  if (!open || !dir) return null;
   const pad = { paddingLeft: 32 + depth * 16 };
-  if (dir.error) return <p className="side-more" style={pad}>열 수 없습니다</p>;
-  if (!folders.length) {
+  const all = serverOf(path) === '';
+  const note = !dir ? null
+    : dir.error && !dir.listed ? (dir.error.code === 'notConnected' ? '연결되지 않음' : '열 수 없습니다')
+    : folders.length ? null
+    : dir.ready ? (all ? '찾은 컴퓨터가 없습니다' : '폴더가 없습니다')
     // 네트워크와 Linux는 여는 데 몇 초가 걸리기도 한다.
-    return dir.ready ? <p className="side-more" style={pad}>{serverOf(path) === '' ? '찾은 컴퓨터가 없습니다' : '폴더가 없습니다'}</p>
-      : <p className="side-more slow" style={pad}>{serverOf(path) === '' ? '찾는 중' : '여는 중'}</p>;
-  }
+    : late ? (all ? '찾는 중' : '여는 중') : null;
   return (
-    <>
+    <Fold open={open && (note !== null || folders.length > 0)}>
+      {note !== null && <p className="side-more" style={pad}>{note}</p>}
       {folders.slice(0, MOST).map((entry) => {
         const key = nodeKey(parent, entry.path);
         const name = entry.name.normalize('NFC');
@@ -149,7 +163,7 @@ function Branch({ parent, path, depth }: { parent: string; path: string; depth: 
         );
       })}
       {folders.length > MOST && <p className="side-more" style={pad}>폴더 {count(folders.length - MOST)}개 더 있음</p>}
-    </>
+    </Fold>
   );
 }
 
@@ -161,12 +175,12 @@ function Section({ id, title, add, children, drop }: {
   drop?: Record<string, string>;
 }) {
   const section = useCore((state) => state.settings.sidebar.find((other) => other.id === id));
-  if (!section || section.hidden) return null;
+  if (!section) return null;
   const toggle = () => changeSettings({
     sidebar: core().settings.sidebar.map((other) => (other.id === id ? { ...other, collapsed: !other.collapsed } : other)),
   });
   return (
-    <>
+    <Fold open={!section.hidden}>
       <div
         className="side-section" data-collapsed={section.collapsed || undefined} {...drop}
         onContextMenu={(event) => {
@@ -180,8 +194,8 @@ function Section({ id, title, add, children, drop }: {
         </button>
         {add}
       </div>
-      {!section.collapsed && children}
-    </>
+      <Fold open={!section.collapsed}>{children}</Fold>
+    </Fold>
   );
 }
 
@@ -217,17 +231,42 @@ function Favorites() {
   );
 }
 
+/** 등록한 주소. 이어져 있을 때는 아무 표시도 하지 않는다. */
+function Connections() {
+  const connections = useCore((state) => state.connections);
+  const { inConnection } = useCurrent();
+  const at = useDrag((state) => state.connectionAt);
+  return (
+    <Section id="connections" title="연결" add={<IconButton icon={Plus} label="주소 연결" small onClick={() => void connectTo(null)} />}>
+      {connections.map((connection, index) => (
+        <div key={connection.id}>
+          {at === index && <div className="side-line" />}
+          <Item
+            icon={Network} name={connection.name} place={folder(connection.path)} connection={connection}
+            current={connection.id === inConnection} tree={connectionKey(connection.id)}
+            dim={connection.broken} side={connection.broken && <small>끊김</small>}
+            drop={{ 'data-drop-connection': String(index) }}
+            onMenu={(where) => openConnectionMenu(connection, where)}
+          />
+          <Branch parent={connectionKey(connection.id)} path={connection.path} depth={1} />
+        </div>
+      ))}
+      {at !== null && at >= connections.length && <div className="side-line" />}
+    </Section>
+  );
+}
+
 /** 디스크, 휴대폰과 클라우드, 네트워크, Linux, 휴지통 */
 function Places() {
   const disks = useCore((state) => state.disks);
   const locations = useCore((state) => state.locations);
-  const { place, inFavorites } = useCurrent();
+  const { place, inFavorites, inConnection } = useCurrent();
   const item = (path: string, name: string, icon: LucideIcon, onMenu: (at: At) => void, more: Partial<ItemProps> = {}) => {
-    const key = `disk:${pathKey(path)}`;
+    const key = diskKey(path);
     return (
       <div key={path}>
         <Item
-          icon={icon} name={name} place={folder(path)} tree={key} current={!inFavorites && samePlace(place, folder(path))}
+          icon={icon} name={name} place={folder(path)} tree={key} current={!inFavorites && inConnection === null && samePlace(place, folder(path))}
           onMenu={onMenu} {...more}
         />
         <Branch parent={key} path={path} depth={1} />
@@ -252,22 +291,29 @@ function Places() {
   );
 }
 
-const SECTIONS: Record<SidebarSectionId, () => ReactNode> = { favorites: Favorites, places: Places };
+const SECTIONS: Record<SidebarSectionId, () => ReactNode> = { favorites: Favorites, connections: Connections, places: Places };
 
 export function Sidebar() {
   const order = useCore((state) => state.settings.sidebar);
   const { place } = useCurrent();
+  const list = useRef<HTMLDivElement>(null);
+  // 차례를 바꾸거나, 등록하거나, 빼면 나머지가 그 자리로 미끄러져 간다.
+  useSlide(list, '.side-item, .side-section', useCore((state) => [
+    ...state.settings.sidebar.map((section) => section.id), ...state.favorites.map((item) => `favorite ${item.id}`),
+    ...state.connections.map((item) => `connection ${item.id}`), ...[...state.disks, ...state.locations].map((item) => item.path),
+  ].join('|')));
   return (
     <nav className="sidebar" role="tree" aria-label="사이드바" data-area="sidebar">
       <div className="side-top" data-tauri-drag-region>
         <Item icon={House} name="홈" place={HOME} current={place.kind === 'home'} onMenu={(at) => openPlaceMenu(HOME, at)} />
       </div>
-      <div className="side-list" data-scroll>
+      <div ref={list} className="side-list" data-scroll>
         {order.map(({ id }) => {
           const View = SECTIONS[id];
           return <View key={id} />;
         })}
       </div>
+      <UpdateCard />
     </nav>
   );
 }
