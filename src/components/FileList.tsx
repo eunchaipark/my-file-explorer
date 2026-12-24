@@ -40,7 +40,7 @@ export interface FileListProps {
 }
 
 /** 자리가 모자라면 종류부터 숨기고 이름, 날짜, 크기를 남긴다. 그래도 모자라면 날짜를 좁힌다. */
-export function fitColumns(columns: ListColumn[], room: number, scale: number): ListColumn[] {
+function fitColumns(columns: ListColumn[], room: number, scale: number): ListColumn[] {
   const nameWidth = (list: ListColumn[]) => room - 48 - list.reduce((sum, column) => sum + column.width * scale, 0);
   let list = columns;
   for (const [key, wanted] of [['kind', 240], ['where', 240], ['created', 240]] as const) {

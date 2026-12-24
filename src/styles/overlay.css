@@ -162,7 +162,7 @@ body:has(.ghost) { background: none; }
 .dialog > footer { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-8); padding: 24px; }
 .dialog > footer > :first-child:not(:only-child)[data-start] { margin-right: auto; }
 
-.dialog label > span, .dialog-label { display: block; margin-bottom: 4px; color: var(--text-secondary); font-size: var(--f-12); }
+.dialog label > span { display: block; margin-bottom: 4px; color: var(--text-secondary); font-size: var(--f-12); }
 .dialog label + label, .dialog .picker + label { display: block; margin-top: var(--s-16); }
 :is(.problem, .note) { margin-top: 4px; color: var(--text-secondary); font-size: var(--f-12); word-break: keep-all; overflow-wrap: anywhere; }
 .problem { color: var(--danger); }

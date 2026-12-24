@@ -57,7 +57,7 @@ function forget(keys: string[]) {
 const SAME: (keyof Entry)[] = ['path', 'size', 'modified', 'created', 'isDir', 'hidden', 'system', 'readOnly', 'isLink'];
 
 /** 바뀌지 않은 항목은 예전 것을 그대로 쓴다. 그 줄은 다시 그리지 않는다. */
-export function reconcile(before: Entry[], after: Entry[]): Entry[] {
+function reconcile(before: Entry[], after: Entry[]): Entry[] {
   const known = new Map(before.map((entry) => [entry.name, entry]));
   const merged = after.map((entry) => {
     const old = known.get(entry.name);
@@ -159,9 +159,3 @@ export function onDirsChanged(paths: string[]) {
 export function onMoved(moved: [string, string][]) {
   forget(Object.keys(useDirs.getState()).filter((key) => moved.some(([from]) => isInside(key, from))));
 }
-
-/** 이미 읽어 둔 폴더에서 찾은 항목 */
-export const knownEntry = (path: string, folder: string): Entry | undefined => {
-  const key = pathKey(path);
-  return useDirs.getState()[pathKey(folder)]?.entries.find((entry) => pathKey(entry.path) === key);
-};
