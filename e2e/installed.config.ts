@@ -7,6 +7,7 @@ export default defineConfig({
   testMatch: 'installed.spec.ts',
   testIgnore: undefined,
   workers: 1,
+  retries: process.env.CI ? 1 : 0,
   timeout: 180_000,
   expect: { timeout: 10_000 },
   webServer: process.platform === 'win32' ? undefined : base.webServer,

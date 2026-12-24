@@ -77,6 +77,8 @@ jobs:
         if: steps.plan.outputs.release == 'true'
         with:
           workspaces: src-tauri
+          # 빌드한 다음의 일이 실패해도, 다시 돌릴 때 처음부터 빌드하지 않게 한다.
+          cache-on-failure: true
       - run: npm ci
         if: steps.plan.outputs.release == 'true'
       - name: 설치 파일 만들기
