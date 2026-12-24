@@ -141,11 +141,17 @@ export class App {
     const label = await this.host.opened(count);
     const page = await this.context.newPage();
     page.on('pageerror', (error) => this.problems.push(String(error.stack ?? error)));
-    page.on('console', (message) => message.type() === 'error' && this.problems.push(message.text()));
+    page.on('console', (message) => message.type() === 'error' && !this.isGone(message.location().url) && this.problems.push(message.text()));
     await connect(page, this.host, label);
     await page.goto('/');
     await page.waitForSelector('.shell');
     return page;
+  }
+
+  /** 미리보기를 읽으려는 사이에 이름이 바뀌거나 지워진 파일. 읽지 못하는 것이 맞고, 화면에는 아이콘이 나온다. */
+  private isGone(url: string) {
+    const { hostname, pathname } = new URL(url || 'about:blank');
+    return hostname === 'preview.localhost' && !existsSync(decodeURIComponent(pathname.slice(1)));
   }
 
   invoke = (cmd: string, args: Record<string, unknown> = {}, window = 'w1') => this.host.invoke(window, cmd, args);
