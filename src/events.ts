@@ -11,7 +11,7 @@ import { core, useCore } from './state/core';
 import { onDirsChanged, onListingPart, onMoved } from './state/dirs';
 import { onMeasured, refreshHome, refreshTrash } from './state/places';
 import { applyTextScale } from './state/scale';
-import { activePane, dropFound, followMoved, forgetOrders, isListed, onFound, pickCount, receiveTab, type SavedTab } from './state/tabs';
+import { activePane, dropFound, followMoved, forgetOrders, isBesides, isListed, onFound, pickCount, receiveTab, type SavedTab } from './state/tabs';
 import { notify, openDialog, useUi } from './state/ui';
 
 const handled = new Set<number>();
@@ -47,10 +47,10 @@ function finishJobs(jobs: Job[]) {
   }
 }
 
-/** 보고 있는 폴더나 트리에서 펼친 폴더에 새로 들어온 것을 골라 준다. */
+/** 보고 있는 폴더나 트리에서 펼친 폴더, 옆 단에 나와 있는 폴더에 새로 들어온 것을 골라 준다. */
 function selectResults(job: Job) {
   const dir = parentOf(job.results[0] ?? '');
-  if (dir === null || job.kind === 'trash' || !isListed(activePane(), dir)) return;
+  if (dir === null || job.kind === 'trash' || !(isListed(activePane(), dir) || isBesides(activePane(), dir))) return;
   selectWhenListed(dir, job.results.filter((path) => parentOf(path) === dir), begun.get(job.id)!);
 }
 

@@ -4,7 +4,7 @@ import { create } from 'zustand';
 import type { Entry, FolderView, Order, SearchProgress, ViewMode } from '../bindings/core';
 import { host, nextId } from '../lib/host';
 import { crumbs, isInside, parentOf, pathKey, samePath, serverOf } from '../lib/paths';
-import { changeView, core, orderOf, trail, useCore, viewOf, type CoreState } from './core';
+import { changeView, core, orderOf, startOf, trail, useCore, viewOf, type CoreState } from './core';
 import { readDir, setShown, useDirs } from './dirs';
 
 /** `network`는 컴퓨터나 공유 폴더가 모여 있는 곳이다. 열어 볼 수만 있어 폴더와 따로 둔다. */
@@ -19,8 +19,8 @@ export interface Visit {
   place: Place;
   /** 정렬과 묶기. 같은 폴더라도 탭마다 다르게 볼 수 있다. 비어 있으면 폴더에 정해 둔 대로 */
   order: Order | null;
-  /** 단으로 보며 옆 단으로 옮겨 온 곳인지. 그러면 폴더에 정해 둔 보기와 상관없이 단으로 본다. */
-  columns?: boolean;
+  /** 단으로 보며 옆 단으로 옮겨 온 곳이면, 맨 왼쪽 단의 폴더. 그러면 폴더에 정해 둔 보기와 상관없이 단으로 본다. */
+  columns?: string;
   scroll: number;
   selected: string[];
   cursor: string | null;
@@ -409,7 +409,8 @@ function arrive(pane: Pane, at: number, visits: Visit[], motion: Pane['motion'])
   load({ ...pane, ...next });
 }
 
-export function go(paneId: string, place: Place, select: string[] = []) {
+/** `along`은 목록에 나와 있는 것을 연 것인지. 단으로 보던 중이면 왼쪽 단을 그대로 두고 그 단으로 옮겨 간다. */
+export function go(paneId: string, place: Place, select: string[] = [], along = false) {
   const before = state().panes[paneId];
   if (!before) return;
   if (samePlace(placeOf(before), place)) {
@@ -422,9 +423,11 @@ export function go(paneId: string, place: Place, select: string[] = []) {
   const pane = leave(before);
   const from = pathOf(before);
   const outward = 'path' in place ? from !== null && isInside(from, place.path) : place.kind === 'home';
-  const inward = 'path' in place && from !== null && isInside(place.path, from);
   const next: Visit = { ...visit(place), selected: select, cursor: select[0] ?? null };
-  if ((outward || inward) && place.kind === 'folder' && paneView(core(), before).mode === 'columns') next.columns = true;
+  const [left] = lineOf(before);
+  if (left !== undefined && place.kind === 'folder' && (outward || along)) {
+    next.columns = isInside(place.path, left) ? left : startOf(core(), place.path);
+  }
   const visits = [...pane.visits.slice(0, pane.at + 1), next];
   arrive(pane, visits.length - 1, visits, outward ? 'back' : 'forward');
 }
@@ -475,7 +478,8 @@ export function followMoved(moved: [string, string][]) {
     const visits = pane.visits.map((item) => {
       if (!('path' in item.place)) return item;
       const path = relocate(item.place.path);
-      return path === item.place.path ? item : { ...item, place: folder(path) };
+      const columns = item.columns && relocate(item.columns);
+      return path === item.place.path && columns === item.columns ? item : { ...item, place: folder(path), columns };
     });
     const selected = [...pane.selected].map(relocate);
     const open = pane.open.map(relocate);
@@ -517,7 +521,7 @@ export function changeMode(paneId: string, mode: ViewMode) {
   const here = pane && placeOf(pane);
   if (here?.kind !== 'folder') return;
   if (pane!.visits.some((item) => item.columns)) {
-    change(paneId, { visits: pane!.visits.map((item) => (item.columns && samePlace(item.place, here) ? { ...item, columns: false } : item)) });
+    change(paneId, { visits: pane!.visits.map((item) => (item.columns && samePlace(item.place, here) ? { ...item, columns: undefined } : item)) });
   }
   changeView(here.path, { mode });
 }
@@ -534,7 +538,7 @@ export function changeOrder(paneId: string, wanted: Partial<Order>) {
 
 /** 모든 폴더에 같은 보기를 쓰기로 하면 탭에 적어 둔 것도 지운다. */
 export function forgetOrders() {
-  const plain = (pane: Pane): Pane => ({ ...pane, visits: pane.visits.map((item) => ({ ...item, order: null, columns: false })) });
+  const plain = (pane: Pane): Pane => ({ ...pane, visits: pane.visits.map((item) => ({ ...item, order: null, columns: undefined })) });
   useTabs.setState({ panes: Object.fromEntries(Object.entries(state().panes).map(([key, pane]) => [key, plain(pane)])) });
 }
 
@@ -615,12 +619,18 @@ export function fold(paneId: string, paths: string[], deep = false) {
   });
 }
 
-/** 단으로 볼 때 왼쪽부터 나오는 폴더들. 마지막이 보고 있는 폴더다. */
+/** 단으로 볼 때 왼쪽부터 나오는 폴더들. 마지막이 보고 있는 폴더다. 단으로 보지 않으면 비어 있다. */
 export function lineOf(pane: Pane): string[] {
   const path = folderOf(pane);
   if (path === null || pane.found || paneView(core(), pane).mode !== 'columns') return NO_PATHS;
-  return trail(core(), path).map((crumb) => crumb.path).filter((at) => serverOf(at) === null);
+  const { columns } = pane.visits[pane.at]!;
+  const left = columns && isInside(path, columns) ? columns : startOf(core(), path);
+  return crumbs(path).map((crumb) => crumb.path).filter((at) => serverOf(at) === null && isInside(at, left));
 }
+
+/** 단으로 볼 때, 하나만 고른 폴더라서 옆 단에 안이 나와 있는지 */
+export const isBesides = (pane: Pane, dir: string) =>
+  pane.selected.size === 1 && lineOf(pane).length > 0 && [...pane.selected].some((path) => samePath(path, dir));
 
 // ── 선택 ──────────────────────────────────────────────────────
 

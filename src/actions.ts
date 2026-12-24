@@ -5,15 +5,17 @@ import { host, toAppError } from './lib/host';
 import { isShortcut } from './lib/kinds';
 import { explain, explainConnect } from './lib/messages';
 import { computerOf, isInside, isLinux, nameOf, outermost, parentOf, pathKey, samePath } from './lib/paths';
+import { arrange, groupEntries, isVisible } from './lib/sort';
 import { askLogin, mayChange, needsLogin } from './state/connections';
-import { changeSettings, connectionOf, core, diskOf, isFavorite, isRemote } from './state/core';
+import { changeSettings, connectionOf, core, diskOf, isFavorite, isRemote, viewOf } from './state/core';
 import { readDir, useDirs } from './state/dirs';
 import { chosenOne, isBeside, usePanel } from './state/panel';
 import { startMeasuring } from './state/places';
 import { textScale } from './state/scale';
 import { shownList } from './state/shown';
 import {
-  activePane, fold, folder, folderOf, go, isListed, openTab, pathOf, pickCount, selectFor, setSelection, tabFor, unfold, unfolded, useTabs,
+  activePane, fold, folder, folderOf, go, goUp, isBesides, isListed, lineOf, openTab, parentPlace, pathOf, pickCount, samePlace, selectFor,
+  setSelection, step, tabFor, unfold, unfolded, useTabs,
   type Opening, type Pane, type Place,
 } from './state/tabs';
 import { confirm, notify, openDialog, report, useUi } from './state/ui';
@@ -36,7 +38,7 @@ const undoAction = { label: '실행 취소', run: undo };
 
 /** 폴더는 이 자리에서, 파일은 기본 프로그램으로, 바로 가기는 가리키는 곳을 연다. */
 export async function openEntry(paneId: string, entry: Pick<Entry, 'path' | 'name' | 'isDir'>) {
-  if (entry.isDir) return go(paneId, folder(entry.path));
+  if (entry.isDir) return go(paneId, folder(entry.path), [], true);
   if (isShortcut(entry.name)) {
     const target = await targetOf(entry.path);
     if (target === 'cancelled') return;
@@ -122,10 +124,7 @@ export const NOT_A_FOLDER = '이 주소는 파일 목록을 제공하지 않습�
 // ── 트리 ──────────────────────────────────────────────────────
 
 /** 목록에 나올 폴더인지. 다른 곳을 가리키는 폴더는 안이 끝없이 이어질 수 있어 한꺼번에 펼칠 때는 뺀다. */
-const opensUp = (entry: Entry) => {
-  const { showHidden, showProtected } = core().settings;
-  return entry.isDir && !entry.isLink && (showHidden || !entry.hidden) && (showProtected || !(entry.system && entry.hidden));
-};
+const opensUp = (entry: Entry) => entry.isDir && !entry.isLink && isVisible(entry, core().settings);
 
 /** 한꺼번에 펼치는 폴더의 수 */
 const MOST = 300;
@@ -171,16 +170,66 @@ export function toggleAll(paneId: string) {
 }
 
 /**
- * 붙여넣거나 새로 만든 것이 들어갈 폴더. 트리에서 펼친 폴더를 골라 두었으면 그 안이고, 다른 것을 골라 두었으면 그것이 있는 폴더다.
- * 고른 것이 없으면 보고 있는 폴더다.
+ * 붙여넣거나 새로 만든 것이 들어갈 폴더. 트리에서 펼친 폴더나 단에서 하나만 고른 폴더처럼 안이 나와 있으면 그 안이고,
+ * 다른 것을 골라 두었으면 그것이 있는 폴더다. 고른 것이 없으면 보고 있는 폴더다.
  */
 export function insideOf(pane: Pane): string | null {
   const root = folderOf(pane);
   if (root === null || pane.cursor === null || !pane.selected.has(pane.cursor)) return root;
+  if (isBesides(pane, pane.cursor)) return selectedEntries(pane)[0]?.isDir ? pane.cursor : root;
   const open = unfolded(pane);
   if (open.includes(pane.cursor)) return pane.cursor;
   const parent = parentOf(pane.cursor);
   return open.find((path) => parent !== null && samePath(path, parent)) ?? root;
+}
+
+/** 붙여넣을 폴더. 고른 폴더를 복사해 그대로 붙여넣는 것이면 그 옆에 넣는다. 자기 안에는 넣을 수 없다. */
+export function pasteTo(pane: Pane): string | null {
+  const dir = insideOf(pane);
+  const itself = dir !== null && dir !== folderOf(pane) && core().clipboard.paths.some((path) => samePath(path, dir));
+  return itself ? parentOf(dir) : dir;
+}
+
+// ── 단 ────────────────────────────────────────────────────────
+
+/** 이 폴더를 열면 맨 앞에 나올 것. 아직 다 읽지 않았으면 모른다. */
+function firstIn(path: string): Entry | undefined {
+  const dir = useDirs.getState()[pathKey(path)];
+  const view = viewOf(core(), path);
+  return dir?.ready ? groupEntries(arrange(dir.entries, view, core().settings), view)[0]?.entries[0] : undefined;
+}
+
+/** 앞이나 뒤로 가면 단으로 보던 이 폴더인지. 그러면 거기서 고르고 스크롤한 것까지 돌아온다. */
+const isNext = (pane: Pane, by: 1 | -1, path: string) => {
+  const at = pane.at + by;
+  return pane.visits[at] !== undefined && samePlace(pane.visits[at].place, folder(path)) && lineOf({ ...pane, at }).length > 0;
+};
+
+/** 고른 폴더의 단으로 들어가 첫 항목을 고른다. 방금 나온 폴더면 그때 골라 둔 것을 다시 고른다. */
+export async function stepInto(paneId: string, path: string) {
+  const since = pickCount();
+  const back = isNext(paneById(paneId)!, 1, path);
+  if (back) step(paneId, 1);
+  else go(paneId, folder(path), [], true);
+  const pick = () => {
+    const pane = paneById(paneId);
+    const first = firstIn(path);
+    if (!first || !pane || pathOf(pane) !== path || pane.selected.size || pickCount() !== since) return;
+    selectFor(paneId, [first.path], first.path);
+  };
+  pick();
+  await readDir(path, false, false);
+  pick();
+}
+
+/** 왼쪽 단으로 나온다. 맨 왼쪽이었으면 그 위의 폴더가 왼쪽에 더 나온다. */
+export function stepOut(paneId: string) {
+  const pane = paneById(paneId)!;
+  const [child, parent] = [pathOf(pane), parentPlace(pane)];
+  if (child === null || parent === null) return;
+  if (!isNext(pane, -1, parent)) return goUp(paneId);
+  step(paneId, -1);
+  selectFor(paneId, [child], child);
 }
 
 // ── 연결한 주소 ───────────────────────────────────────────────
@@ -336,11 +385,14 @@ export async function purgeTrash(ids: string[] | null, count: number) {
 export function selectWhenListed(dir: string, paths: string[], since: number, then?: () => void) {
   void readDir(dir).then(() => {
     const pane = activePane();
-    if (!paths.length || pickCount() !== since || !isListed(pane, dir)) return;
+    const besides = isBesides(pane, dir);
+    if (!paths.length || pickCount() !== since || !(besides || isListed(pane, dir))) return;
     const wanted = new Set(paths.map(pathKey));
-    const found = useDirs.getState()[pathKey(dir)]?.entries.filter((entry) => wanted.has(pathKey(entry.path))) ?? [];
+    const found = (useDirs.getState()[pathKey(dir)]?.entries ?? []).filter((entry) => wanted.has(pathKey(entry.path))).map((entry) => entry.path);
     if (!found.length) return;
-    selectFor(pane.id, found.map((entry) => entry.path), found[0]!.path);
+    // 옆 단에 생긴 것을 고르려면 그 단으로 옮겨 가야 한다.
+    if (besides) go(pane.id, folder(dir), found, true);
+    else selectFor(pane.id, found, found[0]!);
     then?.();
   });
 }

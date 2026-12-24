@@ -32,6 +32,8 @@ class Host implements Core {
     });
     this.process.stderr.on('data', (text) => void (this.errors += text));
     createInterface({ input: this.process.stdout }).on('line', (line) => {
+      // 끝내라고 한 다음에 오는 말은 적다가 만 것일 수 있다.
+      if (this.process.stdin.writableEnded) return;
       this.note(`← ${line}`);
       const said = JSON.parse(line) as {
         id?: number; ok?: unknown; error?: unknown; raw?: string; status?: number; headers?: Reply['headers'];

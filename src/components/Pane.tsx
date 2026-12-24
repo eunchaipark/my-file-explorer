@@ -9,7 +9,7 @@ import { kindOf } from '../lib/kinds';
 import { menu } from '../lib/menu';
 import { explainConnect, explainFolder } from '../lib/messages';
 import { computerOf, isInside, parentOf, pathKey, samePath } from '../lib/paths';
-import { groupEntries, sortEntries } from '../lib/sort';
+import { arrange, groupEntries } from '../lib/sort';
 import { unfoldGroups, type Inside } from '../lib/unfold';
 import { openListMenu, SORT_KEYS } from '../menus';
 import { askLogin, isBroken, mayChange, needsLogin } from '../state/connections';
@@ -26,6 +26,7 @@ import { Fold } from './Fold';
 import { Home } from './Home';
 import { Network } from './Network';
 import { Button } from './parts';
+import { Steps } from './Steps';
 import { Toolbar } from './Toolbar';
 import { Trash } from './Trash';
 
@@ -43,6 +44,7 @@ const label = (key: SortKey) => SORT_KEYS.find(([sort]) => sort === key)![1];
 /** `covered`는 큰 미리보기에 덮여 있는지. 그동안은 누르거나 키보드로 갈 수 없다. */
 export function PaneView({ id, split, covered }: { id: string; split: boolean; covered: boolean }) {
   const pane = useTabs((state) => state.panes[id]);
+  const inSteps = useCore((state) => pane !== undefined && placeOf(pane).kind === 'folder' && !pane.found && paneView(state, pane).mode === 'columns');
   if (!pane) return null;
   const place = placeOf(pane);
   // 옮길 때마다 새로 그려서 스크롤이 섞이지 않게 하고, 들어오는 움직임을 보여 준다.
@@ -50,7 +52,8 @@ export function PaneView({ id, split, covered }: { id: string; split: boolean; c
   return (
     <section className="pane" data-area="list" data-pane={id} data-motion={pane.motion ?? undefined} inert={covered} onPointerDownCapture={() => focusPane(id)}>
       <Toolbar pane={pane} split={split} />
-      {pane.found || place.kind === 'folder' ? <Folder key={key} pane={pane} split={split} />
+      {inSteps ? <Steps key="steps" pane={pane} />
+        : pane.found || place.kind === 'folder' ? <Folder key={key} pane={pane} split={split} />
         : place.kind === 'home' ? <Home key={key} pane={pane} />
         : place.kind === 'network' ? <Network key={key} pane={pane} path={place.path} />
         : <Trash key={key} pane={pane} />}
@@ -58,23 +61,14 @@ export function PaneView({ id, split, covered }: { id: string; split: boolean; c
   );
 }
 
-const arranged = new WeakMap<Entry[], { by: string; entries: Entry[] }>();
-
-/** 보일 것만 남겨 차례대로 놓는 일. 폴더를 많이 펼쳐 두었어도 달라진 폴더만 다시 놓는다. */
-function useArrange({ sort, descending }: FolderView): (entries: Entry[]) => Entry[] {
+/** 보일 것만 남겨 이 보기의 차례대로 놓는 일 */
+export function useArrange({ sort, descending }: FolderView): (entries: Entry[]) => Entry[] {
   const showHidden = useCore((state) => state.settings.showHidden);
   const showProtected = useCore((state) => state.settings.showProtected);
-  return useMemo(() => {
-    const by = `${sort} ${descending} ${showHidden} ${showProtected}`;
-    const isVisible = (entry: Entry) => (showHidden || !entry.hidden) && (showProtected || !(entry.system && entry.hidden));
-    return (source) => {
-      const before = arranged.get(source);
-      if (before?.by === by) return before.entries;
-      const entries = sortEntries(source.filter(isVisible), sort, descending);
-      arranged.set(source, { by, entries });
-      return entries;
-    };
-  }, [sort, descending, showHidden, showProtected]);
+  return useMemo(
+    () => (source) => arrange(source, { sort, descending }, { showHidden, showProtected }),
+    [sort, descending, showHidden, showProtected],
+  );
 }
 
 const insideOf = (dir: Dir | undefined): Inside => ({
@@ -89,8 +83,11 @@ function Folder({ pane, split }: { pane: Pane; split: boolean }) {
   const root = path ?? useCore.getState().home;
   const dir = useDirs((state) => (path === null ? undefined : state[pathKey(path)]));
   const own = useCore((state) => paneView(state, pane));
-  // 찾은 것은 여러 폴더에 흩어져 있어 트리로 놓을 수 없다.
-  const view = useMemo<FolderView>(() => (found && own.mode === 'tree' ? { ...own, mode: 'details' } : own), [own, found !== null]);
+  // 찾은 것은 여러 폴더에 흩어져 있어 트리나 단으로 놓을 수 없다.
+  const view = useMemo<FolderView>(
+    () => (found && (own.mode === 'tree' || own.mode === 'columns') ? { ...own, mode: 'details' } : own),
+    [own, found !== null],
+  );
   const ready = found ? found.done : (dir?.ready ?? false);
 
   const arrange = useArrange(view);
@@ -280,7 +277,7 @@ function Closed({ pane, path, error }: { pane: Pane; path: string; error: AppErr
   );
 }
 
-function Nothing({ pane, path }: { pane: Pane; path: string | null }) {
+export function Nothing({ pane, path }: { pane: Pane; path: string | null }) {
   const searching = pane.found !== null || pane.query.trim() !== '';
   const locked = useCore((state) => path !== null && connectionOf(state, path)?.readOnly === true);
   return (

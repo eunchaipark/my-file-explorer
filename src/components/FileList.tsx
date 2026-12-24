@@ -17,7 +17,7 @@ import { useCore } from '../state/core';
 import { grow, useScale } from '../state/scale';
 import { registerList, type ShownList } from '../state/shown';
 import {
-  focusPane, folder, isShown, openTab, placeOf, rememberScroll, scrollOf, setSelection, unfolded, useTabs, type Pane,
+  focusPane, folder, go, isShown, openTab, placeOf, rememberScroll, scrollOf, setSelection, unfolded, useTabs, type Pane,
 } from '../state/tabs';
 import { closeMenu, useUi, type At } from '../state/ui';
 import { ColumnHeader } from './ColumnHeader';
@@ -35,6 +35,8 @@ export interface FileListProps {
   /** 무엇을 펼쳐 두었는지. 달라지면 아래에 있던 것이 밀려 내려가거나 올라온다. */
   open?: string;
   columns: ListColumn[];
+  /** 단으로 볼 때, 이 목록이 맡은 단. `current`는 보고 있는 폴더, `through`는 오른쪽 단으로 이어진 폴더다. */
+  step?: { current: boolean; through: string | null; name: string };
   /** 파일을 빈 곳에 놓으면 들어갈 폴더 */
   dir: string | null;
   /** 목록을 다 읽어서, 이제부터 바뀌는 것은 파일이 옮겨진 것이라는 뜻 */
@@ -88,7 +90,10 @@ function useSettling(entries: Entry[], shape: string, ready: boolean, covered: b
 }
 
 export function FileList(props: FileListProps) {
-  const { pane, groups, view, tree, columns, dir, ready, onOpen, onMenu } = props;
+  const { pane, groups, view, tree, columns, dir, ready, step, onOpen, onMenu } = props;
+  // 고른 것, 키보드, 기억하는 스크롤은 보고 있는 폴더의 것이다. 옆 단은 누르면 그 단으로 옮겨 온 다음에 고른다.
+  const current = step?.current ?? true;
+  const cursorHere = current ? pane.cursor : step!.through;
   const scroller = useRef<HTMLDivElement>(null);
   const typed = useRef<HTMLInputElement>(null);
   const { width, height } = useSize(scroller);
@@ -130,7 +135,7 @@ export function FileList(props: FileListProps) {
     },
     [layout, entries],
   );
-  const [start] = useState(() => scrollOf(pane.id));
+  const [start] = useState(() => (current ? scrollOf(pane.id) : 0));
   const virtual = useVirtualizer({
     count: width ? layout.strips.length : 0,
     getScrollElement: () => scroller.current,
@@ -154,7 +159,7 @@ export function FileList(props: FileListProps) {
   useLayoutEffect(() => {
     if (placed.current || !width || !entries.length) return;
     const element = scroller.current!;
-    const cursor = pane.cursor === null ? undefined : indexOf.get(pane.cursor);
+    const cursor = cursorHere === null ? undefined : indexOf.get(cursorHere);
     const side = layout.sideways ? 'scrollLeft' : 'scrollTop';
     if (start) element[side] = start;
     else if (cursor !== undefined) virtual.scrollToIndex(stripOf(layout, cursor), { align: 'center' });
@@ -215,25 +220,27 @@ export function FileList(props: FileListProps) {
   };
   const latest = useRef(list);
   latest.current = list;
-  useEffect(
-    () =>
-      registerList(pane.id, {
-        get entries() {
-          return latest.current.entries;
-        },
-        get nodes() {
-          return latest.current.nodes;
-        },
-        step: (...args) => latest.current.step(...args),
-        page: (...args) => latest.current.page(...args),
-        reveal: (index) => latest.current.reveal(index),
-        focus: () => latest.current.focus(),
-        pointOf: (index) => latest.current.pointOf(index),
-      }),
-    [pane.id],
-  );
+  useEffect(() => {
+    if (!current) return;
+    // 옆 단이었을 때 스크롤해 둔 자리에서 이어 간다.
+    const { scrollLeft, scrollTop } = scroller.current!;
+    if (step) rememberScroll(pane.id, layout.sideways ? scrollLeft : scrollTop);
+    return registerList(pane.id, {
+      get entries() {
+        return latest.current.entries;
+      },
+      get nodes() {
+        return latest.current.nodes;
+      },
+      step: (...args) => latest.current.step(...args),
+      page: (...args) => latest.current.page(...args),
+      reveal: (index) => latest.current.reveal(index),
+      focus: () => latest.current.focus(),
+      pointOf: (index) => latest.current.pointOf(index),
+    });
+  }, [pane.id, current]);
 
-  const active = useTabs((state) => state.tabs.find((tab) => tab.id === state.active)?.focus === pane.id);
+  const active = useTabs((state) => state.tabs.find((tab) => tab.id === state.active)?.focus === pane.id) && current;
   useEffect(() => {
     // 폴더를 옮기거나 탭을 바꾸면 바로 키보드를 쓸 수 있다. 글자를 치던 중이면 그대로 둔다.
     if (active && !document.activeElement?.matches('input:not(.typed), [role="menu"], [role="dialog"] *')) latest.current.focus();
@@ -300,6 +307,8 @@ export function FileList(props: FileListProps) {
     const index = rowAt(event);
     const entry = entries[index];
     pressed.current = entry?.path ?? null;
+    // 오른쪽 단으로 이어진 폴더가 고른 것이 되어, Ctrl이나 Shift와 함께 누르면 거기서부터 고른다.
+    if (!current && event.button !== 1) go(pane.id, folder(dir!), step!.through === null ? [] : [step!.through], true);
     const { selected } = now();
     const held = event.ctrlKey || event.shiftKey;
     const isSelected = entry !== undefined && selected.has(entry.path);
@@ -475,10 +484,11 @@ export function FileList(props: FileListProps) {
         className="scroller"
         role={tree ? 'tree' : 'listbox'}
         aria-multiselectable
+        aria-label={step?.name}
         data-scroll
         data-pane-body
         data-drop-dir={dir ?? undefined}
-        onScroll={({ currentTarget: at }) => rememberScroll(pane.id, layout.sideways ? at.scrollLeft : at.scrollTop)}
+        onScroll={({ currentTarget: at }) => current && rememberScroll(pane.id, layout.sideways ? at.scrollLeft : at.scrollTop)}
         onMouseDown={(event) => (event.target as Element).closest('input') || event.preventDefault()}
         onPointerDown={down}
         onClick={click}
@@ -494,7 +504,7 @@ export function FileList(props: FileListProps) {
         <div ref={rows} className="rows" style={layout.sideways ? { width: total + EDGE * 2, height: height - bar - 20, marginTop: 8 } : { height: total, marginTop: header ? 0 : 8, marginBottom: below }}>
           {virtual.getVirtualItems().map((item) => (
             <StripView
-              key={item.key} {...{ layout, entries, pane, cut, renaming }} nodes={tree?.nodes} index={item.index} columns={shownColumns}
+              key={item.key} {...{ layout, entries, pane, cut, renaming, step }} nodes={tree?.nodes} index={item.index} columns={shownColumns}
               checkbox={checkboxes} start={item.start - (layout.sideways ? 0 : top)}
             />
           ))}
@@ -511,6 +521,7 @@ interface StripProps {
   start: number;
   entries: Entry[];
   nodes: Unfolded['nodes'] | undefined;
+  step: FileListProps['step'];
   pane: Pane;
   columns: ListColumn[];
   cut: Set<string>;
@@ -518,7 +529,7 @@ interface StripProps {
   checkbox: boolean;
 }
 
-function StripView({ layout, index, start, entries, nodes, pane, columns, cut, renaming, checkbox }: StripProps) {
+function StripView({ layout, index, start, entries, nodes, step, pane, columns, cut, renaming, checkbox }: StripProps) {
   const strip = layout.strips[index]!;
   const style: CSSProperties = layout.sideways
     ? { transform: `translateX(${start}px)`, width: layout.width }
@@ -534,12 +545,13 @@ function StripView({ layout, index, start, entries, nodes, pane, columns, cut, r
           pane={pane.id}
           mode={layout.mode}
           columns={columns}
-          selected={pane.selected.has(entry.path)}
-          cursor={pane.cursor === entry.path}
+          selected={(step?.current ?? true) && pane.selected.has(entry.path)}
+          cursor={(step?.current ?? true) && pane.cursor === entry.path}
           cut={cut.size > 0 && cut.has(pathKey(entry.path))}
           renaming={renaming === entry.path}
           checkbox={checkbox}
           node={nodes?.get(entry.path)}
+          passed={step?.through === entry.path}
         />
       ))}
     </div>

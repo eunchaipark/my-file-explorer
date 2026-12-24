@@ -16,7 +16,7 @@ export function findProblems(): string[] {
   const LAYERS = '.menu, .dialog, .dock, .tip, .drag-label, .suggest, .toolbar, .columns, .panel-slot, .split-zone, .rename-note, .scrim, .preview, .sheet-head, .sheet-number, .seek';
   const layerOf = (element: Element) => element.closest(LAYERS);
   /** 옆으로도 스크롤하는 것이 정상인 곳 */
-  const SIDEWAYS = '.tabs, [data-mode="list"] .scroller, .preview :is(.sheet, .cm-scroller, .picture, .paper-room, .doc-table, pre)';
+  const SIDEWAYS = '.tabs, .steps, [data-mode="list"] .scroller, .preview :is(.sheet, .cm-scroller, .picture, .paper-room, .doc-table, pre)';
   const window_: Box = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
   /** 입력 칸은 글자가 놓이는 안쪽만 본다. 비워 둔 왼쪽에는 돋보기 같은 그림이 들어간다. */
   const boxOf = (element: Element): Box => {

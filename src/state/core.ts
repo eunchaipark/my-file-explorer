@@ -35,19 +35,30 @@ export const orderOf = ({ sort, descending, group }: FolderView): Order => ({ so
 /** 정해 둔 것이 그대로인 동안 다시 셈하지 않는다. 물을 때마다 같은 것을 돌려주어야 화면을 헛되이 다시 그리지 않는다. */
 let made = { from: [] as unknown[], starts: new Set<string>(), views: new Map<string, FolderView>() };
 
+/** 정해 둔 것이 바뀌었으면 셈해 둔 것을 버린다. */
+function settle({ folderViews, known, disks, locations, connections, home, settings: { defaultView } }: CoreState) {
+  const from = [folderViews, defaultView, known, disks, locations, connections, home];
+  if (from.every((part, i) => part === made.from[i])) return;
+  const starts = [...known, ...disks, ...locations, ...connections].map((item) => item.path);
+  made = { from, starts: new Set([home, ...starts].map(pathKey)), views: new Map() };
+}
+
+/** 이 폴더가 든 곳의 맨 위. 디스크, 사용자 폴더, 문서나 다운로드 같은 곳이다. 거기 들지 않았으면 이 경로의 맨 위 */
+export function startOf(state: CoreState, path: string): string {
+  settle(state);
+  const up = crumbs(path).reverse();
+  return (up.find((crumb) => made.starts.has(pathKey(crumb.path))) ?? up.at(-1)!).path;
+}
+
 /**
  * 이 폴더에 쓸 보기. 이 폴더에서 바꾼 것이 먼저고, 바꾸지 않은 것은 가장 가까운 위 폴더에서 바꾼 대로다.
  * 디스크, 사용자 폴더, 문서나 다운로드 같은 곳에서는 더 올라가지 않는다. `C:\`에서 바꾼 것이 문서까지 바꾸면 놀란다.
  */
 export function viewOf(state: CoreState, path: string | null): FolderView {
-  const { folderViews, known, disks, locations, connections, home } = state;
+  const { folderViews } = state;
   const { defaultView: base } = state.settings;
   if (path === null) return base;
-  const from = [folderViews, base, known, disks, locations, connections, home];
-  if (from.some((part, i) => part !== made.from[i])) {
-    const starts = [...known, ...disks, ...locations, ...connections].map((item) => item.path);
-    made = { from, starts: new Set([home, ...starts].map(pathKey)), views: new Map() };
-  }
+  settle(state);
   const key = pathKey(path);
   const before = made.views.get(key);
   if (before) return before;

@@ -7,7 +7,7 @@
 
 import { create } from 'zustand';
 import { core, useCore } from './core';
-import { activePane, placeOf, useTabs } from './tabs';
+import { activePane, lineOf, placeOf, useTabs } from './tabs';
 import { useUi } from './ui';
 
 interface Panel {
@@ -59,7 +59,8 @@ export function watchPanel() {
   const look = () => {
     if (!useTabs.getState().tabs.length) return;
     const pane = activePane();
-    const now = `${pane.id} ${pane.turn}`;
+    // 단 사이를 옮겨 다니는 것은 같은 목록에서 다른 것을 고르는 것과 같다.
+    const now = `${pane.id} ${lineOf(pane).length ? '단' : pane.turn}`;
     if (now === place) return settle();
     // 다른 곳으로 갔으면 목록도 새로 나오므로 기다리지 않고 함께 움직인다.
     place = now;

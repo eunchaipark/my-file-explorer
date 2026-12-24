@@ -24,6 +24,8 @@ export interface Layout {
   width: number;
   /** 묶음 제목의 높이 */
   head: number;
+  /** 목록 양쪽 여백 */
+  edge: number;
 }
 
 export interface Box {
@@ -40,14 +42,15 @@ interface Room {
   compact: boolean;
 }
 
-/** 목록 양쪽 여백 */
+/** 목록 양쪽 여백. 좁은 단에서는 반만 둔다. styles/list.css와 같다. */
 export const EDGE = 16;
 
 export function makeLayout(mode: ViewMode, groups: Group[], room: Room): Layout {
   const size = (fixed: number, text: number) => Math.round(fixed + text * room.scale);
   const row = room.compact ? size(4, 20) : size(12, 20);
   const head = size(12, 20);
-  const inner = Math.max(0, room.width - EDGE * 2);
+  const edge = mode === 'columns' ? EDGE / 2 : EDGE;
+  const inner = Math.max(0, room.width - edge * 2);
   const fit = (width: number) => Math.max(1, Math.floor(inner / Math.min(width, Math.max(1, inner))));
   const [cols, height] = ((): [number, number] => {
     switch (mode) {
@@ -86,7 +89,7 @@ export function makeLayout(mode: ViewMode, groups: Group[], room: Room): Layout 
     }
     from += group.entries.length;
   }
-  return { mode, sideways, strips, cols, row: height, width: Math.min(size(60, 200), Math.max(1, inner)), head };
+  return { mode, sideways, strips, cols, row: height, width: Math.min(size(60, 200), Math.max(1, inner)), head, edge };
 }
 
 /** 움직이는 방향으로 차지하는 길이 */
@@ -113,8 +116,8 @@ export function boxOf(layout: Layout, index: number, startOf: (strip: number) =>
     const top = strip.label === null ? 0 : layout.head;
     return { x: startOf(at), y: top + inside * layout.row, width: layout.width, height: layout.row };
   }
-  const cell = (width - EDGE * 2) / layout.cols;
-  return { x: EDGE + (inside % layout.cols) * cell, y: startOf(at), width: cell, height: layout.row };
+  const cell = (width - layout.edge * 2) / layout.cols;
+  return { x: layout.edge + (inside % layout.cols) * cell, y: startOf(at), width: cell, height: layout.row };
 }
 
 /** 화살표로 옮겨 갈 항목. 더 갈 곳이 없으면 그대로다. */

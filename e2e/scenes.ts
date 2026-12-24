@@ -103,6 +103,22 @@ export const SCENES: Record<string, Scene> = {
     },
     act: (page) => row(page, `${LONG}.md`).click(),
   },
+  '단': { boot: open(SITE), act: async (page) => {
+    await view(0)(page);
+    await row(page, 'Documents').click();
+    await row(page, LONG).click();
+    await expect(page.locator('.step')).toHaveCount(3);
+  } },
+  '나란히 본 단': {
+    boot: {
+      tabs: { active: 0, tabs: [tab(visit(SITE), visit(HOME))] },
+      folderViews: { [HOME.toLowerCase()]: { mode: 'columns' } },
+    },
+    act: async (page) => {
+      await page.locator('.pane').nth(1).locator('.row').nth(1).click();
+      await expect(page.locator('.pane').nth(1).locator('.step')).toHaveCount(2);
+    },
+  },
   '나란히 보기와 여러 탭': {
     boot: {
       tabs: { active: 0, tabs: [tab(visit(`${HOME}\\Downloads`), visit(`${HOME}\\Documents`)), tab(visit(`${HOME}\\Documents\\${LONG}`)), ...Array.from({ length: 7 }, () => tab(visit(SITE)))] },

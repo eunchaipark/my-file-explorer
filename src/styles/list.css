@@ -119,7 +119,27 @@
 .curtain { position: absolute; z-index: 2; left: 0; right: 0; overflow: clip; pointer-events: none; }
 :host(.curtain) > .list { background: var(--bg-surface); }
 :host(.curtain) .twist-note[data-note="reading"] { display: none; }
-.list[data-mode="list"] .row, .list[data-mode="small"] .row {
+
+/* ── 단 ──────────────────────────────────────────────────── */
+
+.steps { position: absolute; inset: 0; overflow: auto hidden; }
+.steps-room { display: flex; width: max-content; height: 100%; }
+.step { position: relative; flex: none; height: 100%; border-right: 1px solid var(--border); animation: from-left var(--t-move) var(--ease-out); }
+/* 좁은 칸에서도 고른 폴더와 그 안이 함께 보인다. 너비를 손수 맞춘 단은 그대로 둔다. */
+.step:not([data-own]) { max-width: max(16rem, 50cqw); }
+/* 앞의 것이 흐려진 다음에 나와야 글자가 겹쳐 보이지 않는다. */
+.step[data-swap] { animation: none; }
+.step[data-swap] > * { animation: appear var(--t-move) var(--ease-out) 60ms backwards; }
+/* 단이 통째로 들어온다. 그 안의 것이 따로 움직이지 않는다. */
+.steps :is(.rows, .empty:not(.slow)) { animation: none !important; }
+.steps .empty { padding: var(--s-16); }
+.step-grip { position: absolute; z-index: 5; top: var(--h-bar); right: -5px; bottom: 0; width: 9px; cursor: col-resize; }
+.list[data-mode="columns"] .strip { inset: 0 8px auto; }
+.list[data-mode="columns"] .grip { flex: 0 1 auto; }
+.onward { margin-left: auto; }
+.row[data-passed] { background: var(--bg-active); }
+
+.list:is([data-mode="list"], [data-mode="small"], [data-mode="columns"]) .row {
   display: flex;
   align-items: center;
   gap: var(--s-8);

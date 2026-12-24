@@ -130,18 +130,25 @@ export function useLeave<T extends HTMLElement>(way: Way = 'sink'): RefObject<T 
  * 보던 목록이 흐려지며 물러난다. 새 목록을 읽는 사이에 빈 화면이 번쩍이지 않는다.
  * 어차피 지울 것이라 베끼지 않고 그대로 옮겨 쓴다. React는 맨 바깥 것만 떼어 내므로 안의 것이 없어도 된다.
  */
-function passAway(view: HTMLElement, content: HTMLElement) {
-  if (still() || !view.isConnected || document.visibilityState !== 'visible') return;
-  const [frame, box] = [view.getBoundingClientRect(), content.getBoundingClientRect()];
+export function passAway(view: HTMLElement, content: HTMLElement) {
+  if (still() || !view.isConnected || !content.hasChildNodes() || document.visibilityState !== 'visible') return;
+  const [seen, box] = [view.getBoundingClientRect(), content.getBoundingClientRect()];
+  // 옆으로 넘겨 가려진 데까지 사이드바나 패널 위로 나오지 않게 한다.
+  const room = view.closest('.steps')?.getBoundingClientRect() ?? seen;
+  const frame = { left: Math.max(seen.left, room.left), top: seen.top };
+  const width = Math.min(seen.left + view.clientWidth, room.right) - frame.left;
+  if (width <= 0) return;
   const inside = content.cloneNode(false) as HTMLElement;
   inside.append(...content.childNodes);
-  Object.assign(inside.style, { position: 'absolute', left: `${box.left - frame.left}px`, top: `${box.top - frame.top}px`, width: `${box.width}px` });
+  Object.assign(inside.style, {
+    position: 'absolute', left: `${box.left - frame.left}px`, top: `${box.top - frame.top}px`, width: `${box.width}px`, margin: '0',
+  });
   const list = view.parentElement!;
   const passing = Object.assign(document.createElement('div'), { className: 'list passing' });
   if (list.dataset.mode) passing.dataset.mode = list.dataset.mode;
   // 줄의 높이와 열의 너비
   for (const name of list.style) if (name.startsWith('--')) passing.style.setProperty(name, list.style.getPropertyValue(name));
-  Object.assign(passing.style, { left: `${frame.left}px`, top: `${frame.top}px`, width: `${view.clientWidth}px`, height: `${view.clientHeight}px` });
+  Object.assign(passing.style, { left: `${frame.left}px`, top: `${frame.top}px`, width: `${width}px`, height: `${view.clientHeight}px` });
   passing.append(inside);
   theStage().append(passing);
   passing.animate([{ opacity: 1 }, { opacity: 0 }], { duration: PASS, easing: 'ease-out', fill: 'forwards' }).onfinish = () => passing.remove();

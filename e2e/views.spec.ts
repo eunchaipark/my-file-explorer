@@ -260,3 +260,214 @@ test('보기는 하위 폴더로 이어지고, 따로 바꾼 폴더는 그대로
   await app.go(app.path('Documents'));
   await expect(page.locator('.pane').getByRole('tree')).toHaveCount(0);
 });
+
+// ── 단 ────────────────────────────────────────────────────────
+
+/** 왼쪽 단부터, 단마다 나온 이름. 맨 왼쪽의 집 폴더는 뺀다. */
+const steps = (page: Page) => page.locator('.step').evaluateAll((all) =>
+  all.map((step) => [...step.querySelectorAll('.row')].map((row) => row.querySelector('[data-tip]')?.getAttribute('data-tip') ?? '이름 적는 중')).slice(1));
+const here = (page: Page) => page.locator('.crumbs button[aria-current]');
+const [TOP, GA, SOK, NA] = [['가', '나', '다', '끝.txt'], ['속', '이.txt', '일.txt'], ['깊은.txt'], ['삼.txt']];
+
+async function openSteps(app: App) {
+  app.files(WORK);
+  await app.start();
+  await app.go(app.path('Work'));
+  await app.page.keyboard.press('Control+Shift+0');
+  await expect.poll(() => steps(app.page)).toEqual([TOP]);
+}
+
+test('단으로 보면 고른 폴더의 안이 옆에 이어서 나온다', async ({ app }) => {
+  await openSteps(app);
+  const { page } = app;
+  await app.row('가').click();
+  await expect.poll(() => steps(page)).toEqual([TOP, GA]);
+  // 아직 들어간 것은 아니다. 다른 폴더를 고르면 그 단만 바뀌고, 파일을 고르면 없어진다.
+  await expect(here(page)).toHaveText('Work');
+  await app.row('나').click();
+  await expect.poll(() => steps(page)).toEqual([TOP, NA]);
+  await app.row('다').click();
+  await expect(page.locator('.step').last()).toContainText('비어 있는 폴더입니다');
+  await app.row('끝.txt').click();
+  await expect.poll(() => steps(page)).toEqual([TOP]);
+
+  // 옆 단에 있는 것을 고르면 그 폴더로 옮겨 간다. 지나온 폴더는 따로 표시한다.
+  await app.row('가').click();
+  await app.row('속').click();
+  await expect(here(page)).toHaveText('가');
+  await expect.poll(() => steps(page)).toEqual([TOP, GA, SOK]);
+  expect(await app.selected()).toEqual(['속']);
+  await expect(app.row('가')).toHaveAttribute('data-passed');
+  await expect(page.locator('.status')).toContainText('항목 3개');
+
+  // 왼쪽 단에서 다른 것을 고르면 오른쪽 단은 그것의 안으로 바뀐다.
+  await app.row('나').click();
+  await expect(here(page)).toHaveText('Work');
+  await expect.poll(() => steps(page)).toEqual([TOP, NA]);
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect.poll(() => steps(page)).toEqual([TOP, GA, SOK]);
+  expect(await app.selected()).toEqual(['속']);
+
+  // 왼쪽 단에서 Ctrl과 함께 누르면 이어진 폴더와 함께 고른다.
+  await app.row('끝.txt').click({ modifiers: ['Control'] });
+  await expect.poll(() => app.selected()).toEqual(['가', '끝.txt']);
+  await expect.poll(() => steps(page)).toEqual([TOP]);
+
+  // 앱을 껐다 켜도 그대로다.
+  await app.row('가').click();
+  await app.row('속').click();
+  await expect.poll(() => steps(page)).toEqual([TOP, GA, SOK]);
+  await app.restart();
+  await expect.poll(() => steps(app.page)).toEqual([TOP, GA, SOK]);
+  await expect(here(app.page)).toHaveText('가');
+});
+
+test('단 사이를 화살표 키로 다닌다', async ({ app }) => {
+  await openSteps(app);
+  const { page } = app;
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(() => app.selected()).toEqual(['가']);
+  await expect.poll(() => steps(page)).toEqual([TOP, GA]);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => app.selected()).toEqual(['속']);
+  await expect.poll(() => steps(page)).toEqual([TOP, GA, SOK]);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => app.selected()).toEqual(['깊은.txt']);
+  // 파일에서는 더 들어갈 곳이 없다.
+  await page.keyboard.press('ArrowRight');
+  await expect(here(page)).toHaveText('속');
+
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(() => app.selected()).toEqual(['속']);
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(() => app.selected()).toEqual(['이.txt']);
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(() => app.selected()).toEqual(['가']);
+  // 방금 나온 단으로 다시 들어가면 그때 고른 것이 그대로다.
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => app.selected()).toEqual(['이.txt']);
+
+  // 글자로 찾아가기는 지금 단에서 한다.
+  await page.keyboard.type('일');
+  await expect.poll(() => app.selected()).toEqual(['일.txt']);
+
+  // 맨 왼쪽에서 더 나가면 그 위의 폴더가 왼쪽에 나온다.
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('.step .row[aria-selected="true"]')).toHaveCount(1);
+  await expect(here(page)).not.toHaveText('가');
+
+  // 빠르게 이어 눌러도 다 읽을 때까지 기다리지 않는다.
+  await app.go(app.path('Work'));
+  await expect.poll(() => steps(page).then((all) => all[0])).toEqual(TOP);
+  for (const key of ['ArrowDown', 'ArrowRight', 'ArrowRight']) await page.keyboard.press(key);
+  await expect(here(page)).toHaveText('속');
+  await expect.poll(() => app.selected()).toEqual(['깊은.txt']);
+});
+
+test('단에서 만들고, 붙여넣고, 끌어 옮긴다', async ({ app }) => {
+  await openSteps(app);
+  const { page } = app;
+  // 고른 폴더의 안이 옆에 나와 있으면 새 폴더도 그 안에 생기고, 그 단으로 옮겨 가 이름을 적는다.
+  await app.row('나').click();
+  await expect.poll(() => steps(page)).toEqual([TOP, NA]);
+  await page.keyboard.press('Control+Shift+n');
+  await page.getByLabel('새 이름').fill('새것');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => steps(page)).toEqual([TOP, ['새것', '삼.txt'], []]);
+  expect(app.has('Work/나/새것')).toBe(true);
+  await expect(here(page)).toHaveText('나');
+
+  // 파일을 복사해 옆 폴더를 고르고 붙여넣기
+  await app.row('끝.txt').click();
+  await page.keyboard.press('Control+c');
+  await app.row('다').click();
+  await page.keyboard.press('Control+v');
+  await expect.poll(() => steps(page)).toEqual([TOP, ['끝.txt']]);
+  expect(app.has('Work/다/끝.txt')).toBe(true);
+  await expect(here(page)).toHaveText('다');
+
+  // 폴더를 복사해 그대로 붙여넣으면 자기 안이 아니라 옆에 생긴다.
+  await app.row('나').click();
+  await page.keyboard.press('Control+c');
+  await page.keyboard.press('Control+v');
+  await expect.poll(() => app.has('Work/나 - 복사본') || app.has('Work/나 (2)')).toBe(true);
+
+  // 오른쪽 단의 파일을 왼쪽 단으로
+  await app.row('가').click();
+  await expect(app.row('일.txt')).toBeVisible();
+  const left = (await page.locator('.step').nth(1).boundingBox())!;
+  await app.drag(app.row('일.txt'), { x: left.x + 40, y: left.y + left.height - 80 });
+  await expect.poll(() => app.has('Work/일.txt')).toBe(true);
+  expect(app.has('Work/가/일.txt')).toBe(false);
+  // 폴더 위에 놓기
+  await app.drag(app.row('일.txt'), app.row('다'));
+  await expect.poll(() => app.has('Work/다/일.txt')).toBe(true);
+});
+
+test('단이 옆으로 움직이는 사이에 두 번 눌러도 처음 누른 폴더가 열린다', async ({ app }) => {
+  await openSteps(app);
+  const { page } = app;
+  await page.setViewportSize({ width: 760, height: 700 });
+  await app.row('가').click();
+  await app.row('속').click();
+  await expect.poll(() => steps(page)).toEqual([TOP, GA, SOK]);
+  await app.row('나').click();
+  await expect.poll(() => steps(page)).toEqual([TOP, NA]);
+  const box = (await app.row('가').boundingBox())!;
+  const [x, y] = [box.x + box.width - 30, box.y + 10];
+  await page.mouse.click(x, y);
+  await page.waitForTimeout(170);
+  await page.mouse.click(x, y, { clickCount: 2 });
+  await expect(here(page)).toHaveText('가');
+  expect(await app.selected()).toEqual([]);
+  await expect.poll(() => steps(page)).toEqual([TOP, GA]);
+});
+
+test('단에 나와 있는 폴더도 다른 프로그램이 바꾸면 바로 고친다', async ({ app }) => {
+  await openSteps(app);
+  const { page } = app;
+  await app.row('가').click();
+  await app.row('속').click();
+  await expect.poll(() => steps(page)).toEqual([TOP, GA, SOK]);
+  mkdirSync(app.path('Work/라'));
+  renameSync(app.path('Work/가/속/깊은.txt'), app.path('Work/가/속/바뀐.txt'));
+  await expect.poll(() => steps(page)).toEqual([['가', '나', '다', '라', '끝.txt'], GA, ['바뀐.txt']]);
+  // 보고 있는 폴더의 이름을 바꾸면 따라간다.
+  await app.row('가').click();
+  await page.keyboard.press('F2');
+  await page.getByLabel('새 이름').fill('갸');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => steps(page)).toEqual([['갸', '나', '다', '라', '끝.txt'], GA]);
+});
+
+test('단의 너비를 끌어서 바꾸고, 두 번 눌러 이름에 맞춘다', async ({ app }) => {
+  const long = '아주 긴 이름을 가진 고객 만족도 조사 결과 정리.txt';
+  app.files({ ...WORK, [`Work/가/${long}`]: '' });
+  await app.start();
+  await app.go(app.path('Work'));
+  const { page } = app;
+  await page.setViewportSize({ width: 1600, height: 800 });
+  await page.keyboard.press('Control+Shift+0');
+  await app.row('가').click();
+  const [middle, last] = [page.locator('.step').nth(1), page.locator('.step').nth(2)];
+  await expect(last).toContainText('일.txt');
+  await app.settled();
+  const width = async (step = middle) => (await step.boundingBox())!.width;
+  expect(await width()).toBe(240);
+  const grip = async (step = middle) => {
+    const box = (await step.locator('.step-grip').boundingBox())!;
+    return [box.x + box.width / 2, box.y + 200] as const;
+  };
+  const [x, y] = await grip();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 60, y, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(() => width()).toBe(300);
+  // 옆에 나와 있던 단은 그대로고, 앞으로 여는 단은 이 너비로 나온다.
+  expect(await width(last)).toBe(240);
+  await page.mouse.dblclick(...(await grip(last)));
+  await expect.poll(() => width(last)).toBeGreaterThan(300);
+  const cut = await last.locator(`[data-tip="${long}"] .name-head`).evaluate((head) => head.scrollWidth - head.clientWidth);
+  expect(cut).toBeLessThanOrEqual(0);
+});

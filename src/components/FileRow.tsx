@@ -6,6 +6,7 @@ import { fileSize, fullDate, when } from '../lib/format';
 import { toAppError } from '../lib/host';
 import { kindOf } from '../lib/kinds';
 import { explain, explainFolder } from '../lib/messages';
+import { fontOf, widthOf } from '../lib/measure';
 import { pathKey, splitName } from '../lib/paths';
 import type { Node, Note } from '../lib/unfold';
 import { shownName, useCore } from '../state/core';
@@ -42,6 +43,8 @@ interface Props {
   checkbox: boolean;
   /** 트리에서의 자리. 트리가 아니거나 맨 바깥의 파일이면 없다. */
   node?: Node;
+  /** 단으로 볼 때, 오른쪽 단이 이 폴더의 안인지 */
+  passed?: boolean;
 }
 
 const NOTES: Record<Note, string> = { empty: '비어 있음', reading: '여는 중', failed: '열 수 없음' };
@@ -61,7 +64,7 @@ function sameRow(before: Props, after: Props): boolean {
 }
 
 export const FileRow = memo(function FileRow(props: Props) {
-  const { entry, index, pane, mode, columns, selected, cursor, cut, renaming, checkbox, node } = props;
+  const { entry, index, pane, mode, columns, selected, cursor, cut, renaming, checkbox, node, passed } = props;
   const check = checkbox && <span data-check><CheckBox checked={selected} /></span>;
   const [box, size] = PICTURE[mode] ?? [16, 16];
   const icon = <FileIcon entry={entry} size={size} />;
@@ -92,6 +95,8 @@ export const FileRow = memo(function FileRow(props: Props) {
       case 'list':
       case 'small':
         return <>{check}{grip(<>{icon}{name}</>)}</>;
+      case 'columns':
+        return <>{check}{grip(<>{icon}{name}</>)}{entry.isDir && <ChevronRight className="onward" size={16} strokeWidth={1.5} />}</>;
       case 'tiles':
         return (
           <>
@@ -132,6 +137,7 @@ export const FileRow = memo(function FileRow(props: Props) {
       aria-expanded={tree && entry.isDir ? node?.open === true : undefined}
       data-i={index}
       data-through={node?.through || undefined}
+      data-passed={passed || undefined}
       data-cursor={cursor || undefined}
       data-cut={cut || undefined}
       data-hidden={entry.hidden || undefined}
@@ -148,13 +154,6 @@ function Twist({ open }: { open: boolean | undefined }) {
   if (open === undefined) return <i className="twist" />;
   return <i className="twist" data-twist data-open={open || undefined}><ChevronRight size={16} strokeWidth={1.5} /></i>;
 }
-
-let pen: CanvasRenderingContext2D | null = null;
-const widthOf = (text: string, font: string) => {
-  pen ??= document.createElement('canvas').getContext('2d')!;
-  pen.font = font;
-  return pen.measureText(text).width;
-};
 
 /** 두 줄에 들어가도록 줄인 이름. 파일은 가운데를, 폴더는 끝을 줄인다. */
 function shorten(text: string, isDir: boolean, room: number, font: string): string {
@@ -183,7 +182,7 @@ function GridName({ entry }: { entry: Entry }) {
     const fit = () => {
       const style = getComputedStyle(element);
       const width = element.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
-      setText(shorten(full, entry.isDir, width * 1.85, `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`));
+      setText(shorten(full, entry.isDir, width * 1.85, fontOf(element)));
     };
     fit();
     const observer = new ResizeObserver(fit);

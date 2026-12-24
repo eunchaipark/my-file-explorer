@@ -31,6 +31,27 @@ export function sortEntries(entries: readonly Entry[], key: SortKey, descending:
     .map(({ entry }) => entry);
 }
 
+interface Shown {
+  showHidden: boolean;
+  showProtected: boolean;
+}
+
+/** 목록에 보일 것인지 */
+export const isVisible = (entry: Entry, { showHidden, showProtected }: Shown) =>
+  (showHidden || !entry.hidden) && (showProtected || !(entry.system && entry.hidden));
+
+const arranged = new WeakMap<Entry[], { by: string; entries: Entry[] }>();
+
+/** 보일 것만 남겨 차례대로 놓는다. 폴더를 많이 펼쳐 두었어도 달라진 폴더만 다시 놓는다. */
+export function arrange(source: Entry[], { sort, descending }: Pick<FolderView, 'sort' | 'descending'>, shown: Shown): Entry[] {
+  const by = `${sort} ${descending} ${shown.showHidden} ${shown.showProtected}`;
+  const before = arranged.get(source);
+  if (before?.by === by) return before.entries;
+  const entries = sortEntries(source.filter((entry) => isVisible(entry, shown)), sort, descending);
+  arranged.set(source, { by, entries });
+  return entries;
+}
+
 export interface Group {
   label: string;
   entries: Entry[];

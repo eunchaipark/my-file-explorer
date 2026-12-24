@@ -83,8 +83,8 @@ const IN_LIST: Record<string, Run> = {
   'Ctrl+KeyC': () => isTrash() || isNetwork() || act.copyFiles(paths(), false),
   'Ctrl+Insert': () => isTrash() || isNetwork() || act.copyFiles(paths(), false),
   'Ctrl+KeyX': () => dir() && act.copyFiles(paths(), true),
-  'Ctrl+KeyV': () => dir() && act.pasteInto(act.insideOf(pane())!),
-  'Shift+Insert': () => dir() && act.pasteInto(act.insideOf(pane())!),
+  'Ctrl+KeyV': () => dir() && act.pasteInto(act.pasteTo(pane())!),
+  'Shift+Insert': () => dir() && act.pasteInto(act.pasteTo(pane())!),
   'Ctrl+KeyZ': act.undo,
   'Ctrl+KeyY': act.redo,
   'Ctrl+KeyA': () => isHome() || selectAll(pane().id),
@@ -230,6 +230,20 @@ function turnFold(event: KeyboardEvent): boolean {
   return true;
 }
 
+/** 단으로 볼 때 →는 고른 폴더의 단으로 들어가고, ←는 왼쪽 단으로 나온다. 처리했으면 참 */
+function turnColumn(event: KeyboardEvent): boolean {
+  const now = pane();
+  if (event.altKey || !/^Arrow(Left|Right)$/.test(event.code) || !tabs.lineOf(now).length) return false;
+  if (event.code === 'ArrowLeft') act.stepOut(now.id);
+  else {
+    const [only, more] = act.selectedEntries(now);
+    // 고른 것이 없으면 첫 항목부터 고른다.
+    if (!only) return false;
+    if (only.isDir && !more) void act.stepInto(now.id, only.path);
+  }
+  return true;
+}
+
 const STEPS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
 /** 화살표, Home, End, PageUp, PageDown. 처리했으면 참 */
@@ -325,7 +339,7 @@ function onKey(event: KeyboardEvent) {
       IN_PREVIEW[key](event);
     }
   } else if (IN_LIST[key]) IN_LIST[key](event);
-  else if (!(turnFold(event) || moveCursor(event) || pressSpace(event))) return;
+  else if (!(turnFold(event) || turnColumn(event) || moveCursor(event) || pressSpace(event))) return;
   event.preventDefault();
 }
 

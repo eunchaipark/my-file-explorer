@@ -142,7 +142,7 @@ function targetAt(payload: Payload, x: number, y: number): Target | null {
     const pane = dir.closest('[data-pane]')?.getAttribute('data-pane') ?? tabs.activePane().id;
     const found = { kind: 'folder' as const, path, name: dir.getAttribute('data-drop-name'), element: dir };
     if (dir.hasAttribute('data-pane-body')) return { ...found, open: null };
-    if (list?.dataset.mode !== 'tree') return { ...found, open: () => tabs.go(pane, tabs.folder(path)) };
+    if (list?.dataset.mode !== 'tree') return { ...found, open: () => tabs.go(pane, tabs.folder(path), [], true) };
     const inside = dir.hasAttribute('data-drop-beside');
     const lit = [...list.querySelectorAll('.row[data-drop-dir]')].filter((row) => isInside(value(row, 'dir'), path));
     return { ...found, lit, open: inside ? null : () => spring(pane, path) };
@@ -230,19 +230,20 @@ function highlight(next: Target | null) {
   target = next;
 }
 
-/** 목록의 위아래 끝에 가까이 가면 저절로 움직인다. */
+const NEAR = 48;
+/** 어느 끝에 가까운 만큼. 양쪽에서 모두 멀면 0 */
+const past = (at: number, from: number, to: number) => (at < from + NEAR ? at - from - NEAR : at > to - NEAR ? at - to + NEAR : 0);
+
+/** 목록의 위아래 끝에 가까이 가면 저절로 움직인다. 단은 옆으로도 움직인다. */
 function scrollNearEdge() {
   if (!useDrag.getState().payload) return;
-  const scroller = document.elementFromPoint(point.x, point.y)?.closest('[data-scroll]');
-  if (scroller) {
-    const box = scroller.getBoundingClientRect();
-    const near = 48;
-    const by = point.y < box.top + near ? point.y - box.top - near : point.y > box.bottom - near ? point.y - box.bottom + near : 0;
-    if (by) {
-      scroller.scrollTop += by / 4;
-      update(point.x, point.y);
-    }
-  }
+  const under = document.elementFromPoint(point.x, point.y);
+  const [list, steps] = [under?.closest('[data-scroll]'), under?.closest('.steps')];
+  const [tall, wide] = [list?.getBoundingClientRect(), steps?.getBoundingClientRect()];
+  const [down, along] = [tall ? past(point.y, tall.top, tall.bottom) : 0, wide ? past(point.x, wide.left, wide.right) : 0];
+  if (down) list!.scrollTop += down / 4;
+  if (along) steps!.scrollLeft += along / 4;
+  if (down || along) update(point.x, point.y);
   requestAnimationFrame(scrollNearEdge);
 }
 
