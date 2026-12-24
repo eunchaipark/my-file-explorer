@@ -7,6 +7,7 @@ use crate::{
     model::{Clipboard, Disk, DiskKind, KnownFolder, Location, NewTemplate, Program, Programs, ShortcutTarget, Space},
     ops::Volume,
     paths,
+    preview::picture,
     secret::Secret,
 };
 use parking_lot::Mutex;
@@ -228,6 +229,10 @@ pub fn responds(path: &Path) -> bool {
     is_connected(path)
 }
 
+pub fn is_far(path: &Path) -> bool {
+    share_of(path).is_some()
+}
+
 // ── 파일 ──────────────────────────────────────────────────────
 
 /// 이미 있는 파일에는 쓰지 않는다.
@@ -373,6 +378,37 @@ pub fn change_program(_path: &Path) -> Result<()> {
 
 pub fn decode_picture(path: &Path) -> Result<Vec<u8>> {
     Err(AppError::unsupported("Windows에서만 볼 수 있는 사진입니다").at(path))
+}
+
+/// Windows가 아닌 곳에서는 PNG만 줄인다. 한 점이 차지할 자리의 가운데 색을 고른다.
+pub fn thumbnail(path: &Path, side: u32) -> Result<Vec<u8>> {
+    let broken = || AppError::unsupported("축소판을 만들 수 없는 파일입니다").at(path);
+    let mut decoder = png::Decoder::new(io::BufReader::new(File::open(path)?));
+    decoder.set_transformations(png::Transformations::ALPHA | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().map_err(|_| broken())?;
+    let mut pixels = vec![0; reader.output_buffer_size().ok_or_else(broken)?];
+    let info = reader.next_frame(&mut pixels).map_err(|_| broken())?;
+    let samples = info.color_type.samples();
+    let longest = info.width.max(info.height).max(side);
+    let shrink = |length: u32| (length * side / longest).max(1);
+    let (width, height) = (shrink(info.width), shrink(info.height));
+    let mut small = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let (x, y) = ((x * 2 + 1) * info.width / (width * 2), (y * 2 + 1) * info.height / (height * 2));
+            let from = &pixels[y as usize * info.line_size + x as usize * samples..][..samples];
+            small.extend_from_slice(&match *from {
+                [red, green, blue, alpha] => [blue, green, red, alpha],
+                [gray, alpha] => [gray, gray, gray, alpha],
+                _ => return Err(broken()),
+            });
+        }
+    }
+    picture::png(small, width, height).ok_or_else(broken)
+}
+
+pub fn small_picture(path: &Path, side: u32) -> Result<Vec<u8>> {
+    thumbnail(path, side)
 }
 
 pub fn run_as_admin(_path: &Path) -> Result<()> {

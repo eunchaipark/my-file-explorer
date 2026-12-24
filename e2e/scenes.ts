@@ -2,7 +2,7 @@
 
 import { expect, type Page } from '@playwright/test';
 import type { AppError, Boot, Conflict, Job } from '../src/bindings/core';
-import { CONNECTIONS, HOME, KINDS, LONG, LONGS, NEWER, NOW, PHOTOS, SITE } from './sample';
+import { CONNECTIONS, HOME, KINDS, LONG, LONGS, NEWER, NOW, PHOTOS, PICTURES, SITE } from './sample';
 import { problem, row } from './windows';
 
 const visit = (path: string | null, kind = 'folder', open: string[] = []) =>
@@ -134,6 +134,9 @@ export const SCENES: Record<string, Scene> = {
       await expect(page.locator('[data-group-all]').nth(2)).toHaveCSS('opacity', '1');
     },
   },
+  '축소판': { boot: { ...open(PICTURES), folderViews: {} } },
+  '큰 축소판': { boot: { ...open(PICTURES), folderViews: { [PICTURES.toLowerCase()]: { mode: 'extraLarge' } } } },
+  '타일 축소판': { boot: { ...open(PICTURES), folderViews: { [PICTURES.toLowerCase()]: { mode: 'tiles' } } } },
   '나란히 보기와 여러 탭': {
     boot: {
       tabs: { active: 0, tabs: [tab(visit(`${HOME}\\Downloads`), visit(`${HOME}\\Documents`)), tab(visit(`${HOME}\\Documents\\${LONG}`)), ...Array.from({ length: 7 }, () => tab(visit(SITE)))] },

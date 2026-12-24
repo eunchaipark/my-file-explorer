@@ -1,6 +1,7 @@
 import { mkdirSync, renameSync, utimesSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { expect, test, type App } from './app';
+import { pdf, png, scenery } from './made';
 
 /** 트리로 볼 때의 화살표 */
 const twist = (app: App, name: string) => app.row(name).locator('[data-twist]');
@@ -613,4 +614,79 @@ test('묶음을 접고 펼치고, 한 묶음을 통째로 고른다', async ({ a
   await app.menu('묶음 모두 접기').click();
   await expect.poll(async () => (await app.names()).length).toBe(0);
   await expect(page.locator('.empty')).toHaveCount(0);
+});
+
+test('아이콘으로 보면 사진과 PDF의 축소판이 나온다', async ({ app }) => {
+  const sky = scenery(0.2);
+  app.files({
+    '앨범/가로.png': png(400, 200, sky), '앨범/세로.png': png(100, 400, sky), '앨범/작은 것.png': png(24, 16),
+    '앨범/비치는 것.png': png(200, 200, (x) => [200, 60, 60, x < 0.5 ? 0 : 255]), '앨범/계획.pdf': pdf(['제주 여행']),
+    '앨범/선.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10" viewBox="0 0 2 1"><path d="M0 0h2v1z" fill="green"/></svg>',
+    '앨범/깨진 것.png': 'not a picture', '앨범/메모.txt': '사진 설명', '앨범/폴더/': '',
+  });
+  await app.start();
+  await app.go(app.path('앨범'));
+  const { page } = app;
+  await page.keyboard.press('Control+Shift+2');
+  await mode(page).toHaveAttribute('data-mode', 'large');
+  const thumb = (name: string) => app.row(name).locator('.miniature');
+  const size = async (name: string) => {
+    const box = (await thumb(name).boundingBox())!;
+    return [Math.round(box.width), Math.round(box.height)];
+  };
+  await expect(thumb('가로.png')).toBeVisible();
+  await app.settled();
+  expect(await size('가로.png')).toEqual([96, 48]);
+  expect(await size('세로.png')).toEqual([24, 96]);
+  expect(await size('작은 것.png')).toEqual([24, 16]);
+  await expect(thumb('비치는 것.png')).toHaveAttribute('data-clear');
+  await expect(thumb('가로.png')).not.toHaveAttribute('data-clear');
+  // 화면이 직접 그리는 것. 선으로 된 그림은 자리에 꽉 차게 늘린다.
+  await expect(thumb('선.svg')).toBeVisible();
+  expect(await size('선.svg')).toEqual([96, 48]);
+  await expect(thumb('계획.pdf')).toBeVisible();
+  // 그림이 아닌 것에만 종류 아이콘이 붙는다.
+  await expect(thumb('계획.pdf').locator('> svg')).toHaveCount(1);
+  await expect(thumb('가로.png').locator('> svg')).toHaveCount(0);
+  for (const name of ['깨진 것.png', '메모.txt', '폴더']) await expect(thumb(name)).toHaveCount(0);
+
+  // 파일이 바뀌면 그림도 바뀐다.
+  app.files({ '앨범/가로.png': png(200, 400, scenery(0.7)) });
+  await expect.poll(() => size('가로.png')).toEqual([48, 96]);
+
+  // Ctrl을 누르고 휠을 굴리면 한 단계씩 커지고 작아진다.
+  await app.row('메모.txt').hover();
+  const roll = async (delta: number) => {
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, delta);
+    await page.keyboard.up('Control');
+  };
+  await roll(-100);
+  await mode(page).toHaveAttribute('data-mode', 'extraLarge');
+  await expect.poll(() => size('가로.png')).toEqual([96, 192]);
+  await roll(-100);
+  for (const next of ['large', 'medium', 'small', 'list', 'details']) {
+    await roll(100);
+    await mode(page).toHaveAttribute('data-mode', next);
+  }
+});
+
+test('사진 폴더는 처음부터 축소판으로 보이고, 바꾸면 바꾼 대로 기억한다', async ({ app }) => {
+  app.files({ 'Pictures/제주/바다.png': png(300, 200, scenery(0.4)), 'Pictures/산.png': png(300, 200, scenery(0.6)) });
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('Pictures'));
+  await mode(page).toHaveAttribute('data-mode', 'large');
+  await expect(app.row('산.png').locator('.miniature')).toBeVisible();
+  await page.keyboard.press('Alt+v');
+  await expect(page.locator('.view-sheet footer')).toContainText('그림이 보이게');
+  await page.keyboard.press('Escape');
+  await app.go(app.path('Pictures/제주'));
+  await mode(page).toHaveAttribute('data-mode', 'large');
+
+  await app.go(app.path('Pictures'));
+  await page.keyboard.press('Control+Shift+6');
+  await mode(page).toHaveAttribute('data-mode', 'details');
+  await app.restart();
+  await mode(app.page).toHaveAttribute('data-mode', 'details');
 });

@@ -9,7 +9,7 @@ import { host } from '../lib/host';
 import { useLeave, useSoftChange } from '../lib/motion';
 import { samePath } from '../lib/paths';
 import { directionOf, FAMILIES, familyOf, SHAPES, SORT_KEYS } from '../lib/views';
-import { changeSettings, placeName, useCore, viewFrom } from '../state/core';
+import { changeSettings, habitOf, placeName, useCore, viewFrom } from '../state/core';
 import { returnFocus } from '../state/shown';
 import { changeFamily, changeMode, changeOrder, folderOf, resetView, sortBy, unfolded, viewShown, type Pane } from '../state/tabs';
 import { report, useUi } from '../state/ui';
@@ -135,12 +135,15 @@ function Source({ pane, view }: { pane: Pane; view: FolderView }) {
   const path = folderOf(pane)!;
   const from = useCore((state) => viewFrom(state, path));
   const name = useCore((state) => (from === null ? '' : placeName(state, from)));
+  const habit = useCore((state) => habitOf(state, path));
   const own = from !== null && samePath(from, path);
   return (
     <footer>
       <p>
         {own ? '이 폴더에서 정한 보기입니다. 하위 폴더도 이렇게 보입니다'
           : from !== null ? `‘${name}’에서 정한 보기를 따릅니다`
+          : habit === 'album' ? '사진과 동영상 폴더는 그림이 보이게 시작합니다'
+          : habit === 'newest' ? '다운로드 폴더는 최근에 받은 것부터 보여 줍니다'
           : '따로 정하지 않은 폴더의 기본 보기입니다'}
       </p>
       <div>

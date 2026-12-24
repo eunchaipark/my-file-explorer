@@ -14,6 +14,7 @@ import { useDirs } from '../state/dirs';
 import { shownList } from '../state/shown';
 import { notify, useUi } from '../state/ui';
 import { CheckBox, EntryName, FileIcon } from './parts';
+import { Picture } from './Thumb';
 
 export interface ListColumn {
   key: SortKey | 'where';
@@ -25,9 +26,9 @@ export interface ListColumn {
   tip?: (entry: Entry) => string;
 }
 
-/** 아이콘을 놓는 자리와 아이콘의 크기 */
+/** 축소판을 놓는 자리와, 축소판이 없을 때 놓는 아이콘의 크기 */
 const PICTURE: Partial<Record<ViewMode, [box: number, icon: number]>> = {
-  extraLarge: [144, 72], large: [80, 48], medium: [48, 32], tiles: [32, 32], content: [32, 32],
+  extraLarge: [192, 96], large: [96, 48], medium: [48, 32], tiles: [40, 32], content: [40, 32],
 };
 
 interface Props {
@@ -66,9 +67,9 @@ function sameRow(before: Props, after: Props): boolean {
 export const FileRow = memo(function FileRow(props: Props) {
   const { entry, index, pane, mode, columns, selected, cursor, cut, renaming, checkbox, node, passed } = props;
   const check = checkbox && <span data-check><CheckBox checked={selected} /></span>;
-  const [box, size] = PICTURE[mode] ?? [16, 16];
-  const icon = <FileIcon entry={entry} size={size} />;
-  const picture = <span className="pic" data-grip style={{ width: box, height: box }}>{icon}</span>;
+  const sizes = PICTURE[mode];
+  const icon = !sizes && <FileIcon entry={entry} />;
+  const picture = sizes && <Picture entry={entry} box={sizes[0]} icon={sizes[1]} />;
   const name = renaming ? <RenameField entry={entry} pane={pane} index={index} /> : <EntryName entry={entry} />;
   const grip = (inside: ReactNode) => <span className="grip" data-grip={renaming ? undefined : ''}>{inside}</span>;
 

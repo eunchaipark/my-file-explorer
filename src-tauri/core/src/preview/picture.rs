@@ -89,6 +89,28 @@ pub fn bmp(pixels: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// 비치는 데까지 담는 그림 파일(PNG). `pixels`는 위에서부터 적은 BGRA다.
+/// 비치는 데가 없으면 색만 담는다. 화면은 그것을 보고 테두리를 그릴지 정한다.
+pub fn png(mut pixels: Vec<u8>, width: u32, height: u32) -> Option<Vec<u8>> {
+    if pixels.is_empty() || pixels.len() != width as usize * height as usize * 4 {
+        return None;
+    }
+    pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
+    let alphas = || pixels.chunks_exact(4).map(|pixel| pixel[3]);
+    // 투명도를 적지 않는 프로그램은 모두 0으로 남겨 둔다.
+    let solid = alphas().all(|alpha| alpha == 255) || alphas().all(|alpha| alpha == 0);
+    if solid {
+        pixels = pixels.chunks_exact(4).flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect();
+    }
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(if solid { png::ColorType::Rgb } else { png::ColorType::Rgba });
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fast);
+    encoder.write_header().and_then(|mut writer| writer.write_image_data(&pixels)).ok()?;
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,5 +190,22 @@ mod tests {
         assert_eq!(file[18..26], [3, 0, 0, 0, 0xFE, 0xFF, 0xFF, 0xFF]);
         assert_eq!(file[54..66], [0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 0, 0]);
         assert_eq!((bmp(&[0; 8], 1, 1), bmp(&[], 0, 0)), (None, None));
+    }
+
+    #[test]
+    fn a_picture_file_keeps_only_real_transparency() {
+        let read = |file: Vec<u8>| {
+            let mut reader = png::Decoder::new(std::io::Cursor::new(file)).read_info().unwrap();
+            let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+            let info = reader.next_frame(&mut pixels).unwrap();
+            (info.width, info.height, info.color_type, pixels)
+        };
+        let made =
+            |alphas: [u8; 2]| read(png([[10, 20, 30, alphas[0]], [40, 50, 60, alphas[1]]].concat(), 2, 1).unwrap());
+        let solid = (2, 1, png::ColorType::Rgb, vec![30, 20, 10, 60, 50, 40]);
+        assert_eq!(made([255, 255]), solid);
+        assert_eq!(made([0, 0]), solid);
+        assert_eq!(made([255, 0]), (2, 1, png::ColorType::Rgba, vec![30, 20, 10, 255, 60, 50, 40, 0]));
+        assert_eq!((png(vec![0; 8], 1, 1), png(Vec::new(), 0, 0)), (None, None));
     }
 }

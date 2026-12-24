@@ -941,6 +941,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         preview::preview_text,
         preview::preview_bytes,
         preview::picture_info,
+        preview::thumbnail,
         preview::list_archive,
         preview::open_table,
         preview::table_rows,

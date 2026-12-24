@@ -160,6 +160,11 @@ pub fn is_connected(path: &Path) -> bool {
     !matches!(drive_of(path), Some((_, DRIVE_NO_ROOT_DIR)))
 }
 
+/// 다른 컴퓨터에 있는지. 공유 폴더의 주소이거나 네트워크 드라이브다.
+pub fn is_far(path: &Path) -> bool {
+    paths::server(path).is_some() || matches!(drive_of(path), Some((_, DRIVE_REMOTE)))
+}
+
 /// ‘안전하게 제거’로 꺼낼 수 있는 디스크에 있는지. Windows가 깔린 디스크는 꺼낼 일이 없다.
 pub fn is_ejectable(path: &Path) -> bool {
     let Some((drive, kind)) = drive_of(path) else { return false };

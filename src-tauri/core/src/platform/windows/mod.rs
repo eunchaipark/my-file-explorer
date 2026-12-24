@@ -14,18 +14,18 @@ mod templates;
 mod tests;
 
 pub use clipboard::{clear_clipboard, clipboard, clipboard_signature, drag_out, modifiers, set_clipboard};
-pub use disks::{disk_signature, disks, is_connected, is_ejectable, responds, volume_alive, volume_of};
+pub use disks::{disk_signature, disks, is_connected, is_ejectable, is_far, responds, volume_alive, volume_of};
 pub use files::{
     copy_file, copy_link, copy_times, create_dir_like, flush, programs_using, remove_dir, remove_file, rename,
     UncachedReader,
 };
 pub use locations::{locations, network};
-pub use pictures::decode_picture;
+pub use pictures::{decode_picture, small_picture};
 pub use share::{connect, disconnect, forget_password, save_password, saved_password, share_of, space};
 pub use shell::{
     change_program, choose_program, create_shortcut, elevated, empty_trash, icon, open, open_in_explorer,
     open_terminal, open_website, open_with, programs, recent_files, run_as_admin, shortcut_target, show_menu,
-    show_properties, trash_info,
+    show_properties, thumbnail, trash_info,
 };
 pub use templates::{create_from_template, new_shortcut, new_templates};
 

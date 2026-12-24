@@ -99,6 +99,8 @@ export const host = {
     invoke<TextPart>('preview_text', { id, path, encoding, from }),
   previewBytes: (path: string, from: number, to: number) => invoke<ArrayBuffer>('preview_bytes', { path, from, to }),
   pictureInfo: (path: string) => invoke<PictureInfo>('picture_info', { path }),
+  /** 가장 긴 변이 `side`인 축소판(PNG). 만들 수 없는 파일이면 비어 있다. */
+  thumbnail: (path: string, side: number) => invoke<ArrayBuffer>('thumbnail', { path, side }),
   listArchive: (path: string) => invoke<Archive>('list_archive', { path }),
   /** 다 본 표는 `closeTable`로 덮는다. 나머지는 모두 여기서 준 번호로 부른다. */
   openTable: (id: number, path: string, options: TableOptions) => invoke<TableInfo>('open_table', { id, path, options }),

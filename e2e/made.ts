@@ -84,8 +84,11 @@ export function zip(files: Record<string, string>): Buffer {
   return Buffer.concat([...parts, ...list, end]);
 }
 
-/** 한 가지 색으로 칠한 그림 */
-export function png(width: number, height: number, [red, green, blue] = [90, 140, 200]): Buffer {
+/** 가로와 세로의 자리(0~1)마다 칠할 빨강, 초록, 파랑. 비치는 그림이면 불투명도까지 준다. */
+type Paint = (x: number, y: number) => number[];
+
+/** `paint`를 주지 않으면 한 가지 색으로 칠한다. */
+export function png(width: number, height: number, paint: Paint = () => [90, 140, 200]): Buffer {
   const chunk = (type: string, data: Buffer) => {
     const body = Buffer.concat([Buffer.from(type), data]);
     const out = Buffer.alloc(body.length + 8);
@@ -97,11 +100,32 @@ export function png(width: number, height: number, [red, green, blue] = [90, 140
   const head = Buffer.alloc(13);
   head.writeUInt32BE(width, 0);
   head.writeUInt32BE(height, 4);
-  head.set([8, 2], 8);
-  const line = Buffer.concat([Buffer.from([0]), ...Array.from({ length: width }, () => Buffer.from([red!, green!, blue!]))]);
-  const pixels = Buffer.concat(Array.from({ length: height }, () => line));
+  head.set([8, paint(0, 0).length === 4 ? 6 : 2], 8);
+  const pixels = Buffer.from(Array.from({ length: height }, (_, y) => [
+    0, ...Array.from({ length: width }, (__, x) => paint((x + 0.5) / width, (y + 0.5) / height).map(Math.round)).flat(),
+  ]).flat());
   return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), chunk('IHDR', head), chunk('IDAT', deflateSync(pixels)), chunk('IEND', Buffer.alloc(0))]);
 }
+
+/** 해가 떠 있는 산. `tone`(0~1)마다 색이 다르다. */
+export const scenery = (tone: number): Paint => (x, y) => {
+  const wave = (n: number) => 0.5 + 0.5 * Math.sin((tone + n) * Math.PI * 2);
+  if (Math.hypot(x - 0.72, (y - 0.28) * 0.7) < 0.09) return [255, 244, 214];
+  const ridge = 0.62 + 0.16 * Math.sin(x * 7 + tone * 9) * Math.sin(x * 3);
+  const front = 0.82 + 0.06 * Math.sin(x * 9 + tone * 5);
+  if (y > front) return [40 + 40 * wave(0), 70 + 50 * wave(0.3), 70 + 40 * wave(0.6)];
+  if (y > ridge) return [80 + 60 * wave(0), 110 + 50 * wave(0.3), 120 + 60 * wave(0.6)];
+  return [150 + 60 * wave(0.1) + 30 * y, 170 + 40 * wave(0.5) + 30 * y, 215 + 30 * wave(0.8)];
+};
+
+/** 제목과 글이 적힌 종이 */
+export const paper: Paint = (x, y) => {
+  const inside = x > 0.12 && x < 0.88;
+  if (inside && y > 0.1 && y < 0.14 && x < 0.6) return [60, 64, 70];
+  const line = Math.floor(y * 25);
+  if (inside && y > 0.2 && y < 0.9 && (y * 25) % 1 < 0.4 && x < 0.88 - ((line * 7) % 5) / 20) return [190, 194, 200];
+  return [255, 255, 255];
+};
 
 /** 소리가 없는 wav */
 export function wav(seconds: number): Buffer {

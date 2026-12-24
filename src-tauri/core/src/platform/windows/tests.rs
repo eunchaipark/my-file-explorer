@@ -450,6 +450,20 @@ fn pictures_are_turned_the_way_they_were_taken() {
         assert!(pixel(x, 20)[0] > 200 && pixel(x, 20)[2] < 60, "{:?}", pixel(x, 20));
     }
 
+    // 다른 컴퓨터에 있는 사진의 축소판도 이렇게 직접 만든다. 여기서는 PNG에 담는다.
+    let small = small_picture(&path, 12).unwrap();
+    let size = |at: usize| u32::from_be_bytes(small[at..at + 4].try_into().unwrap());
+    assert_eq!((size(16), size(20)), (8, 12));
+
     fs::write(&path, b"not a picture").unwrap();
     assert!(decode_picture(&path).is_err());
+    assert!(small_picture(&path, 12).is_err());
+}
+
+#[test]
+fn network_drives_are_told_apart_from_disks() {
+    let (_tmp, root) = lab();
+    assert!(!is_far(&root));
+    assert!(is_far(Path::new(r"\\nas\사진\제주")));
+    assert!(!is_far(Path::new(r"C:\")));
 }

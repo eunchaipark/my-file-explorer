@@ -362,7 +362,6 @@ mark { color: inherit; }
 
 /* ── 보는 동안 쓰는 도구막대 ─────────────────────────────── */
 
-.dock { transition: bottom var(--t-panel) var(--ease); }
 .dock[data-low] { bottom: 24px; }
 .dock-slot { display: contents; }
 .pill[data-viewer] { gap: 4px; padding: 4px; }

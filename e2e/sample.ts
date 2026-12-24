@@ -1,7 +1,7 @@
 /** 시안에 나오는 폴더와 파일. 눈으로 비교하고 겹침을 검사할 때 쓴다. */
 
 import type { Address, AppError, Archive, Boot, Connection, Disk, Entry, FolderView, Location, Settings, TableInfo, TableRow, TextPart, UpdateState } from '../src/bindings/core';
-import { pdf, video } from './made';
+import { paper, pdf, png, scenery, video } from './made';
 import { Raw, type Core } from './shim';
 
 const KB = 1024;
@@ -18,6 +18,8 @@ const SITE = `${HOME}\\Projects\\홈페이지 리뉴얼`;
 const PHONE = `${HOME}\\CrossDevice\\민지의 S24`;
 const NAS = '\\\\192.168.0.10\\자료';
 const PHOTOS = `${NAS}\\가족 사진`;
+/** 사진이 많은 폴더 */
+export const PICTURES = `${HOME}\\Pictures`;
 
 const file = (dir: string, name: string, size: number, modified: number, more: Partial<Entry> = {}): Entry => ({
   name, path: `${dir}\\${name}`, isDir: false, size, modified, created: day(1, 17, 8), hidden: false, system: false,
@@ -67,6 +69,11 @@ const FILES: Record<string, Entry[]> = {
     file(SITE, '첫 화면 시안.png', 3.4 * MB, day(0, 15)),
   ],
   [`${SITE}\\사진 원본`]: [],
+  [PICTURES]: [
+    dir(PICTURES, '제주 2026', day(60)), dir(PICTURES, '화면 갈무리', day(2)),
+    ...['가족 사진.jpg', '고양이.jpg', '노을.jpg', '돌잔치.heic', '마당.jpg', '바다.jpg', '부산 여행.mov', '산책길.jpg', '생일.jpg', '설악산.jpg', '우리 집.png', '일정표.docx', '첫눈.jpg', '한강.jpg']
+      .map((name, i) => file(PICTURES, name, (i + 3) * 410 * KB, day(i + 2, 11))),
+  ],
   [`${HOME}\\Downloads`]: [
     file(`${HOME}\\Downloads`, '강의 1편.mp4', 1.2 * GB, day(13)), file(`${HOME}\\Downloads`, '강의 2편.mp4', 1.4 * GB, day(13)),
     file(`${HOME}\\Downloads`, '글꼴 모음.zip', 36.2 * MB, day(3)), file(`${HOME}\\Downloads`, '매장 정면.jpg', 7.1 * MB, day(0, 14, 2)),
@@ -173,6 +180,15 @@ const ZIPPED: Archive = {
     { path: '읽어보기.txt', isDir: false, size: 1 * KB, modified: '2026-05-03T14:13:20' },
   ],
 };
+/** 사진과 영상, 워드 문서에는 축소판이 있고 나머지에는 없다. */
+function smallPicture(path: string, side: number): Buffer {
+  const seed = [...path].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)!) % 997, 7) / 997;
+  if (/\.docx?$/.test(path)) return png(Math.round(side * 0.7), side, paper);
+  if (!/\.(png|jpe?g|heic|mov|mp4)$/.test(path)) return Buffer.alloc(0);
+  return seed < 0.3 ? png(Math.round(side * 0.7), side, scenery(seed)) : png(side, Math.round(side * 0.64), scenery(seed));
+}
+const thumbnails: Record<string, Buffer> = {};
+
 const words = (path: string) => (/\.(md|js)$/.test(path) ? NOTE : `${LONG}\n`.repeat(200));
 
 type Answers = Record<string, (args: never) => unknown>;
@@ -234,6 +250,7 @@ export function sample(change: Partial<Boot> = {}, answers: Answers = {}): Core 
     preview_file: ({ path }: { path: string }) => answer.entry!({ path } as never),
     preview_text: ({ path }: { path: string }): TextPart => ({ text: words(path), encoding: 'utf8', next: null }),
     preview_bytes: ({ path, from, to }: { path: string; from: number; to: number }) => new Raw((path.endsWith('.pdf') ? PDF : Buffer.from(words(path))).subarray(from, to).toString('base64')),
+    thumbnail: ({ path, side }: { path: string; side: number }) => new Raw((thumbnails[`${path}|${side}`] ??= smallPicture(path, side)).toString('base64')),
     list_archive: () => ZIPPED,
     open_table: () => TABLE,
     table_rows: ({ from, count }: { from: number; count: number }) => Array.from({ length: Math.min(count, TABLE.rows - from) }, (_, i) => tableRow(from + i)),

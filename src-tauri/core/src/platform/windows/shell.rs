@@ -11,6 +11,7 @@ use crate::{
     model::{Program, Programs, ShortcutTarget},
     paths,
     platform::{program_name, Elevated},
+    preview::picture,
 };
 use std::{
     fs, mem,
@@ -379,14 +380,35 @@ pub fn recent_files() -> Vec<(PathBuf, i64)> {
 
 /// 프로그램과 바로 가기의 아이콘(PNG)
 pub fn icon(path: &Path, size: u32) -> Result<Vec<u8>> {
+    image(path, size, SIIGBF_ICONONLY)
+}
+
+/// 원래 탐색기가 보여 주는 것과 같은 축소판(PNG). Windows가 이미 만들어 둔 것이 있으면 그것을 쓴다.
+pub fn thumbnail(path: &Path, side: u32) -> Result<Vec<u8>> {
+    image(path, side, SIIGBF_THUMBNAILONLY)
+}
+
+/// 오래 걸려서 Windows가 아직 만들고 있는지
+fn is_late(error: &windows::core::Error) -> bool {
+    matches!(error.code(), WTS_E_EXTRACTIONPENDING | WTS_E_EXTRACTIONTIMEDOUT)
+}
+
+fn image(path: &Path, size: u32, what: SIIGBF) -> Result<Vec<u8>> {
     com(|| unsafe {
         let factory: IShellItemImageFactory = item(path)?.cast()?;
-        let bitmap = Owned::new(factory.GetImage(SIZE { cx: size as i32, cy: size as i32 }, SIIGBF_ICONONLY)?);
-        png(*bitmap)
+        let bitmap = factory.GetImage(SIZE { cx: size as i32, cy: size as i32 }, what).map_err(|e| {
+            if is_late(&e) {
+                AppError::new(ErrorCode::InUse, e.message()).at(path)
+            } else {
+                e.into()
+            }
+        })?;
+        let bitmap = Owned::new(bitmap);
+        file_of(*bitmap)
     })
 }
 
-unsafe fn png(bitmap: HBITMAP) -> Result<Vec<u8>> {
+unsafe fn file_of(bitmap: HBITMAP) -> Result<Vec<u8>> {
     let mut info = BITMAP::default();
     unsafe { GetObjectW(bitmap.into(), mem::size_of::<BITMAP>() as i32, Some((&raw mut info).cast())) };
     let (width, height) = (info.bmWidth, info.bmHeight.abs());
@@ -415,7 +437,6 @@ unsafe fn png(bitmap: HBITMAP) -> Result<Vec<u8>> {
         return Err(AppError::other("아이콘을 읽지 못했습니다"));
     }
     for pixel in pixels.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
         // 투명도가 미리 곱해져 있어 되돌린다.
         let alpha = u32::from(pixel[3]);
         if alpha > 0 && alpha < 255 {
@@ -424,13 +445,7 @@ unsafe fn png(bitmap: HBITMAP) -> Result<Vec<u8>> {
             }
         }
     }
-    let mut out = Vec::new();
-    let mut encoder = png::Encoder::new(&mut out, width as u32, height as u32);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    let encoded = encoder.write_header().and_then(|mut writer| writer.write_image_data(&pixels));
-    encoded.map_err(|e| AppError::other(e.to_string()))?;
-    Ok(out)
+    picture::png(pixels, width as u32, height as u32).ok_or_else(|| AppError::other("아이콘을 읽지 못했습니다"))
 }
 
 // ── 휴지통과 관리자 권한 ──────────────────────────────────────

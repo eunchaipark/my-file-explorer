@@ -8,3 +8,4 @@ pub mod picture;
 pub mod serve;
 pub mod table;
 pub mod text;
+pub mod thumb;

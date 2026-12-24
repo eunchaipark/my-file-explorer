@@ -68,9 +68,9 @@ export function makeLayout(mode: ViewMode, groups: Group[], room: Room): Layout 
       case 'medium':
         return [fit(size(40, 72)), size(76, 37)];
       case 'large':
-        return [fit(size(64, 80)), size(108, 37)];
+        return [fit(size(64, 80)), size(124, 37)];
       case 'extraLarge':
-        return [fit(size(120, 100)), size(172, 37)];
+        return [fit(size(132, 100)), size(220, 37)];
       case 'list':
         return [1, row];
     }

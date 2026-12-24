@@ -2,7 +2,7 @@
 
 import { type Page } from '@playwright/test';
 import { expect, test } from './app';
-import { pdf } from './made';
+import { pdf, png, scenery } from './made';
 
 /** 시킨 때부터 화면에 나타나 그려질 때까지 걸린 시간 */
 const timed = (page: Page, act: string, shown: string) =>
@@ -129,4 +129,30 @@ test('누르고 넘기는 동안 화면이 끊기지 않는다', async ({ app })
   }
   console.log(Object.entries(seen).map(([name, value]) => `${name}: ${JSON.stringify(value)}`).join('\n'));
   for (const [name, value] of Object.entries(seen)) expect((value as { worst: number }).worst, name).toBeLessThan(150);
+});
+
+test('사진이 많은 폴더를 빠르게 굴려도 끊기지 않고, 지나간 사진은 읽지 않는다', async ({ app }) => {
+  const pictures = Array.from({ length: 12 }, (_, i) => png(640, 420, scenery(i / 12)));
+  app.files(Object.fromEntries(Array.from({ length: 2000 }, (_, i) => [`사진/사진 ${String(i).padStart(4, '0')}.png`, pictures[i % 12]!])));
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('사진'));
+  await page.keyboard.press('Control+Shift+2');
+  /** 화면에 보이는 것이 모두 축소판으로 바뀌었는지 */
+  const drawn = () => page.evaluate(() => {
+    const box = document.querySelector('.pane .scroller')!.getBoundingClientRect();
+    const seen = [...document.querySelectorAll('.pane .row')].filter((row) => {
+      const { top, bottom } = row.getBoundingClientRect();
+      return bottom > box.top && top < box.bottom;
+    });
+    return seen.length > 0 && seen.every((row) => row.querySelector('.miniature'));
+  });
+  await expect.poll(drawn).toBe(true);
+  const frames = await watchFrames(page, `let left = 60; const roll = () => { document.querySelector('.pane .scroller').scrollTop += 240; if (--left) requestAnimationFrame(roll); }; roll()`, 1000);
+  const from = Date.now();
+  await expect.poll(drawn, { intervals: [20] }).toBe(true);
+  const asked = await page.evaluate(() => (window as unknown as { __calls: { cmd: string }[] }).__calls.filter((call) => call.cmd === 'thumbnail').length);
+  console.log(`사진 굴리기: ${JSON.stringify(frames)}, 멈춘 뒤 ${Date.now() - from}ms, 읽은 사진 ${asked}장`);
+  expect(frames.worst).toBeLessThan(150);
+  expect(asked).toBeLessThan(700);
 });

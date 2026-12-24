@@ -14,7 +14,7 @@ use explorer_core::{
         TableSum, TextPart,
     },
     platform,
-    preview::{archive, picture, serve, table::Table, text},
+    preview::{archive, picture, serve, table::Table, text, thumb},
 };
 use std::{
     path::{Path, PathBuf},
@@ -89,6 +89,18 @@ pub async fn picture_info(app: Shared<'_>, path: String) -> Result<PictureInfo> 
     wait(move || {
         let path = to_path(&path)?;
         seen(&app, &path, || Ok(picture::read(&path)))
+    })
+    .await
+}
+
+/// 목록에 놓을 축소판(PNG). 만들 수 없는 파일이면 비어 있다.
+#[tauri::command]
+pub async fn thumbnail(app: Shared<'_>, path: String, side: u32) -> Result<ipc::Response> {
+    let app = app.inner().clone();
+    wait(move || {
+        let path = to_path(&path)?;
+        let made = seen(&app, &path, || thumb::make(&path, side.clamp(16, 1024)))?;
+        Ok(ipc::Response::new(made.unwrap_or_default()))
     })
     .await
 }
