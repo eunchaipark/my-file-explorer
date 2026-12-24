@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitIn, sideOf, ThumbShelf, type Thumb } from './thumbs';
+import { fitIn, inline, sideOf, ThumbShelf, type Thumb } from './thumbs';
 
 const thumb = (url: string, bytes = 10): Thumb => ({ url, width: 100, height: 50, clear: false, bytes });
 const rest = () => new Promise((done) => setTimeout(done));
@@ -7,10 +7,9 @@ const rest = () => new Promise((done) => setTimeout(done));
 /** 부탁한 차례와, 하나씩 끝내는 손잡이 */
 function shelf(atOnce = 2, room = 1000) {
   const begun: string[] = [];
-  const dropped: string[] = [];
   const finish = new Map<string, (thumb: Thumb | null) => void>();
   const fail = new Map<string, () => void>();
-  const it = new ThumbShelf((old) => dropped.push(old.url), atOnce, room);
+  const it = new ThumbShelf(atOnce, room);
   const told: string[] = [];
   const want = (name: string, key = name) =>
     it.want(name, key, () => {
@@ -24,7 +23,7 @@ function shelf(atOnce = 2, room = 1000) {
     finish.get(key)!(made);
     await rest();
   };
-  return { it, begun, dropped, told, want, end, fail };
+  return { it, begun, told, want, end, fail };
 }
 
 describe('축소판을 만드는 차례', () => {
@@ -92,7 +91,7 @@ describe('축소판을 만드는 차례', () => {
   });
 
   it('많아지면 오래 보지 않은 것부터 버린다', async () => {
-    const { it: made, dropped, want, end } = shelf(9, 25);
+    const { it: made, want, end } = shelf(9, 25);
     for (const name of ['가', '나']) {
       want(name);
       await rest();
@@ -102,9 +101,15 @@ describe('축소판을 만드는 차례', () => {
     want('다');
     await rest();
     await end('다');
-    expect(dropped).toEqual(['나']);
     expect([made.peek('가')?.url, made.peek('나'), made.peek('다')?.url]).toEqual(['가', undefined, '다']);
   });
+});
+
+it('그림을 통째로 주소에 적는다', () => {
+  const bytes = Uint8Array.from({ length: 70_000 }, (_, i) => i % 251);
+  const url = inline(bytes.buffer, 'image/png');
+  expect(url.startsWith('data:image/png;base64,AAECAw')).toBe(true);
+  expect(Uint8Array.from(atob(url.split(',')[1]!), (letter) => letter.charCodeAt(0))).toEqual(bytes);
 });
 
 it('크기는 몇 단계로만 부탁하고, 자리에 맞게 줄이되 늘리지 않는다', () => {

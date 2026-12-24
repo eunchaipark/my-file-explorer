@@ -206,6 +206,60 @@ test('오른쪽 패널은 고른 것이 있을 때만 나오고, 저장 공간�
   await expect(again.locator('.shell[data-panel] .panel h3')).toHaveText('나.txt');
 });
 
+test('옆 메뉴를 옮겨 다녀도 비는 틈이 없고, 메뉴가 떠 있는 동안에는 패널이 움직이지 않는다', async ({ app }) => {
+  app.files({ 'A/가.txt': '가', 'A/나.txt': '나' });
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('A'));
+  const menus = page.locator('.menu');
+  const box = (await page.locator('.pane-body').boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' });
+  await app.menu('보기').hover();
+  await expect(menus).toHaveCount(2);
+  await page.evaluate(() => {
+    const seen: number[] = ((window as unknown as { __menus: number[] }).__menus = []);
+    const look = () => {
+      seen.push(document.querySelectorAll('.menu').length);
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  for (const [name, inside] of [['정렬', '가나다 거꾸로'], ['묶어 보기', '묶지 않음'], ['보기', '간단히 보기']] as const) {
+    await app.menu(name).hover();
+    await expect(menus.last()).toContainText(inside);
+  }
+  const seen = await page.evaluate(() => (window as unknown as { __menus: number[] }).__menus);
+  expect(Math.min(...seen), '옆 메뉴가 없는 장면이 없어야 한다').toBe(2);
+
+  // 옆 메뉴의 아래쪽으로 비스듬히 가는 동안에는 다른 항목을 지나도 바뀌지 않고, 가다가 멈추면 멈춘 데의 것이 나온다.
+  const at = async (name: string) => (await app.menu(name).boundingBox())!;
+  const [start, over, end] = [await at('보기'), await at('정렬'), await at('모든 폴더에 이 보기 쓰기')];
+  const from = { x: start.x + start.width - 60, y: start.y + start.height - 4 };
+  const to = { x: end.x + 30, y: end.y + end.height / 2 };
+  const slide = async (share: number) => {
+    await page.mouse.move(from.x, from.y);
+    await expect(menus.last()).toContainText('간단히 보기');
+    for (let step = share / 12; step <= share; step += share / 12) await page.mouse.move(from.x + (to.x - from.x) * step, from.y + (to.y - from.y) * step);
+  };
+  await slide(1);
+  await page.waitForTimeout(400);
+  await expect(menus.last()).toContainText('간단히 보기');
+  // `정렬` 위에서 멈춘다.
+  await slide((over.y + over.height / 2 - from.y) / (to.y - from.y));
+  await expect(menus.last()).toContainText('가나다 거꾸로');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(menus).toHaveCount(0);
+
+  const panel = page.locator('.shell[data-panel]');
+  await app.row('가.txt').click({ button: 'right' });
+  await expect(menus.first()).toBeVisible();
+  await page.waitForTimeout(700);
+  await expect(panel).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(1);
+});
+
 test('두 번 누르는 사이에 패널이 나와 자리가 바뀌어도 처음 누른 것을 연다', async ({ app }) => {
   app.files(Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`A/${String(i).padStart(2, '0')}/속.txt`, ''])));
   await app.start();
@@ -235,7 +289,7 @@ test('Windows의 애니메이션 설정이 꺼져 있어도 움직이고, 앱의
   await app.go(app.path('A'));
   const menu = page.locator('.menu');
   await app.row('가.txt').click({ button: 'right' });
-  await expect(menu).toHaveCSS('animation-duration', '0.26s');
+  await expect(menu).toHaveCSS('animation-duration', '0.2s');
   await page.keyboard.press('Escape');
   await expect(page.locator('.stage')).toHaveCount(1);
 

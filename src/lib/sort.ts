@@ -9,25 +9,40 @@ const byName = new Intl.Collator(['en', 'ko'], { numeric: true, sensitivity: 'ba
 
 export const compareNames = (a: string, b: string) => byName.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
 
-const COMPARE: Record<SortKey, (a: Entry, b: Entry) => number> = {
-  name: () => 0,
-  modified: (a, b) => a.modified - b.modified,
-  created: (a, b) => a.created - b.created,
-  kind: (a, b) => byName.compare(kindOf(a).label, kindOf(b).label),
-  size: (a, b) => a.size - b.size,
-};
+/** 이름 차례에서 몇 번째였는지 */
+const places = new WeakMap<Entry, number>();
 
-/** 폴더가 늘 먼저 온다. */
+/**
+ * 이름 차례로 놓는다. 이름을 견주는 일이 정렬에서 가장 오래 걸리므로, 지난번에 알아낸 차례에서 시작한다.
+ * 그러면 새로 생긴 것과 이름이 바뀐 것만 자리를 찾으면 된다. 이름이 같은 것끼리는 자리의 수도 같다.
+ */
+function placed(entries: readonly Entry[]) {
+  const list = entries.map((entry) => ({ entry, name: entry.name.normalize('NFC'), place: places.get(entry) ?? Infinity }));
+  list.sort((a, b) => (a.place === b.place ? 0 : a.place - b.place));
+  list.sort((a, b) => compareNames(a.name, b.name));
+  list.forEach((item, i) => {
+    const before = list[i - 1];
+    item.place = before?.name === item.name ? before.place : i;
+    places.set(item.entry, item.place);
+  });
+  return list;
+}
+
+/** 종류의 이름마다 차례를 매긴다. 항목마다 이름을 견주지 않고 수로 견준다. */
+function kindPlaces(entries: readonly Entry[]): (entry: Entry) => number {
+  const labels = [...new Set(entries.map((entry) => kindOf(entry).label))].sort(compareNames);
+  const at = new Map(labels.map((label, i) => [label, i]));
+  return (entry) => at.get(kindOf(entry).label)!;
+}
+
+/** 폴더가 늘 먼저 온다. 값이 같으면 이름 차례다. */
 export function sortEntries(entries: readonly Entry[], key: SortKey, descending: boolean): Entry[] {
   const sign = descending ? -1 : 1;
-  const compare = COMPARE[key];
-  return entries
-    .map((entry) => ({ entry, name: entry.name.normalize('NFC') }))
-    .sort((a, b) => {
-      if (a.entry.isDir !== b.entry.isDir) return a.entry.isDir ? -1 : 1;
-      const first = compare(a.entry, b.entry) * sign;
-      return first || compareNames(a.name, b.name) * (key === 'name' ? sign : 1);
-    })
+  const kindAt = key === 'kind' ? kindPlaces(entries) : null;
+  const valueOf = (entry: Entry, place: number) => (key === 'name' ? place : kindAt ? kindAt(entry) : entry[key as 'modified' | 'created' | 'size']);
+  return placed(entries)
+    .map(({ entry, place }) => ({ entry, file: entry.isDir ? 0 : 1, value: valueOf(entry, place) * sign }))
+    .sort((a, b) => a.file - b.file || a.value - b.value)
     .map(({ entry }) => entry);
 }
 

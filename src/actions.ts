@@ -7,11 +7,10 @@ import { explain, explainConnect } from './lib/messages';
 import { computerOf, isInside, isLinux, nameOf, outermost, parentOf, pathKey, samePath } from './lib/paths';
 import { arrange, groupEntries, isVisible } from './lib/sort';
 import { askLogin, mayChange, needsLogin } from './state/connections';
-import { changeSettings, connectionOf, core, diskOf, isFavorite, isRemote, viewOf } from './state/core';
-import { readDir, useDirs } from './state/dirs';
-import { chosenOne, isBeside, usePanel } from './state/panel';
+import { changeSettings, connectionOf, core, diskOf, isFavorite, isRemote, useCore, viewOf } from './state/core';
+import { onRenamed, readDir, useDirs } from './state/dirs';
+import { chosenOne, isBeside, isNarrow, usePanel } from './state/panel';
 import { startMeasuring } from './state/places';
-import { textScale } from './state/scale';
 import { shownList } from './state/shown';
 import {
   activePane, fold, folder, folderOf, go, goUp, isBesides, isListed, lineOf, openTab, parentPlace, pathOf, pickCount, samePlace, selectFor,
@@ -19,9 +18,6 @@ import {
   type Opening, type Pane, type Place,
 } from './state/tabs';
 import { confirm, notify, openDialog, report, useUi } from './state/ui';
-
-/** 오른쪽 패널이 접히는 너비. styles/shell.css의 108rem과 같다. */
-export const isNarrow = () => window.innerWidth < 1080 * textScale();
 
 const paneById = (id: string) => useTabs.getState().panes[id];
 
@@ -298,7 +294,16 @@ let copied: Promise<void> = Promise.resolve();
 
 /** 폴더와 그 안의 것을 함께 골랐으면 폴더만 다룬다. 아래의 일들도 모두 그렇다. */
 export const copyFiles = (paths: string[], cut: boolean) => {
-  if (paths.length) copied = host.copy(outermost(paths), cut).catch(report);
+  if (!paths.length) return;
+  const { clipboard: before } = core();
+  const clipboard = { paths: outermost(paths), cut };
+  // 대답을 기다리지 않고 적어 둔다. 잘라낸 것이 바로 흐려지고, 연달아 붙여넣을 때 어디에 넣을지도 이것을 보고 정한다.
+  useCore.setState({ clipboard });
+  // 앞의 것이 끝난 다음에 해야, 연달아 복사했을 때 늘 나중 것이 남는다.
+  copied = copied.then(() => host.copy(clipboard.paths, cut)).catch((error) => {
+    if (core().clipboard === clipboard) useCore.setState({ clipboard: before });
+    report(error);
+  });
 };
 
 /** 연달아 눌러도 방금 복사한 것을 붙여넣는다. */
@@ -388,19 +393,21 @@ export async function purgeTrash(ids: string[] | null, count: number) {
 // ── 만들기와 이름 ─────────────────────────────────────────────
 
 /** 새로 생긴 항목이 목록에 나타나면 고른다. 일을 시작한 뒤에(`since`) 사용자가 다른 것을 골랐으면 그대로 둔다. */
-export function selectWhenListed(dir: string, paths: string[], since: number, then?: () => void) {
-  void readDir(dir).then(() => {
-    const pane = activePane();
-    const besides = isBesides(pane, dir);
-    if (!paths.length || pickCount() !== since || !(besides || isListed(pane, dir))) return;
-    const wanted = new Set(paths.map(pathKey));
-    const found = (useDirs.getState()[pathKey(dir)]?.entries ?? []).filter((entry) => wanted.has(pathKey(entry.path))).map((entry) => entry.path);
-    if (!found.length) return;
-    // 옆 단에 생긴 것을 고르려면 그 단으로 옮겨 가야 한다.
-    if (besides) go(pane.id, folder(dir), found, true);
-    else selectFor(pane.id, found, found[0]!);
-    then?.();
-  });
+export const selectWhenListed = (dir: string, paths: string[], since: number, then?: () => void) =>
+  void readDir(dir).then(() => selectListed(dir, paths, since) && then?.());
+
+/** 목록에 있으면 고르고 참을 돌려준다. */
+function selectListed(dir: string, paths: string[], since: number): boolean {
+  const pane = activePane();
+  const besides = isBesides(pane, dir);
+  if (!paths.length || pickCount() !== since || !(besides || isListed(pane, dir))) return false;
+  const wanted = new Set(paths.map(pathKey));
+  const found = (useDirs.getState()[pathKey(dir)]?.entries ?? []).filter((entry) => wanted.has(pathKey(entry.path))).map((entry) => entry.path);
+  if (!found.length) return false;
+  // 옆 단에 생긴 것을 고르려면 그 단으로 옮겨 가야 한다.
+  if (besides) go(pane.id, folder(dir), found, true);
+  else selectFor(pane.id, found, found[0]!);
+  return true;
 }
 
 async function make(dir: string, create: () => Promise<string>) {
@@ -461,7 +468,11 @@ export async function renameEntry(entry: Pick<Entry, 'path' | 'name'>, name: str
   const since = pickCount();
   const path = await asAdmin(entry.path, (admin) => host.rename(entry.path, name, admin));
   const dir = parentOf(entry.path);
-  if (dir) selectWhenListed(dir, [path], since);
+  if (dir) {
+    onRenamed(entry.path, path);
+    selectListed(dir, [path], since);
+    selectWhenListed(dir, [path], since);
+  }
   return path;
 }
 

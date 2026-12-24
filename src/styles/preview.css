@@ -20,7 +20,7 @@
 .preview[data-closing] { opacity: 0; transform: translateY(24px) scale(0.97); }
 @starting-style { .preview[data-rises] { opacity: 0; transform: translateY(24px) scale(0.97); } }
 
-.preview > .toolbar { position: relative; flex: none; background: var(--bg-surface); backdrop-filter: none; }
+.preview > .toolbar { position: relative; flex: none; }
 .preview .crumbs { gap: 0; }
 .preview .crumbs > button { flex: 0 1 auto; min-width: 2rem; }
 .preview .crumbs > h1 { flex: 0 1 auto; min-width: 6rem; padding: 0 4px; font-size: var(--f-14); font-weight: 600; line-height: 1.5; }

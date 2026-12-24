@@ -45,7 +45,7 @@
   /* 움직임. 있던 것이 자리를 옮길 때는 --ease, 새로 나타날 때는 --ease-out */
   --ease: cubic-bezier(0.3, 0.2, 0.2, 1);
   --ease-out: cubic-bezier(0.25, 0.5, 0.2, 1);
-  --t-hover: 140ms; --t-move: 260ms; --t-panel: 340ms;
+  --t-hover: 140ms; --t-menu: 200ms; --t-move: 260ms; --t-panel: 340ms;
 
   /* 높이. 여백은 그대로 두고 글자 자리만 커진다. 괄호 안은 글자 크기 100%일 때 */
   --h-control: calc(12px + 2rem);  /* 32px. 버튼, 입력칸, 목록의 줄 */

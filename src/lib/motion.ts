@@ -12,6 +12,8 @@ const EASE = 'cubic-bezier(0.3, 0.2, 0.2, 1)';
 export const MOVE = 260;
 export const PANEL = 340;
 const LEAVE = 180;
+/** 메뉴가 닫히는 시간 */
+const CLOSE = 130;
 /** 앞뒤의 목록이 겹쳐 보이는 시간 */
 const PASS = 120;
 
@@ -52,8 +54,14 @@ function theStage(): ShadowRoot {
   return stage;
 }
 
-/** 지금 보이는 그대로의 그림자. 적던 글자와 스크롤한 자리도 옮긴다. 커지는 중이었으면 `scale`만큼 줄여야 같은 크기다. */
-function copyOf(element: HTMLElement): { copy: HTMLElement; scale: number; settle: () => void } {
+/** 닫을 때 처음 만들면 그 순간이 늦어지므로 한가할 때 미리 만들어 둔다. */
+export const setStage = () => void (still() || theStage());
+
+/**
+ * 지금 보이는 그대로의 그림자. 적던 글자와 스크롤한 자리도 옮긴다. 커지는 중이었으면 `scale`만큼 줄여야 같은 크기다.
+ * 둘레의 너비에 따라 숨기는 것은 옮겨 간 자리에서 다시 나오므로, 그런 것이 들 수 있으면(`mixed`) 하나씩 살펴 뺀다.
+ */
+function copyOf(element: HTMLElement, mixed: boolean): { copy: HTMLElement; scale: number; settle: () => void } {
   const copy = element.cloneNode(true) as HTMLElement;
   const seen = element.getBoundingClientRect();
   const scale = Math.abs(seen.width - element.offsetWidth) < 1 ? 1 : seen.width / element.offsetWidth;
@@ -63,6 +71,7 @@ function copyOf(element: HTMLElement): { copy: HTMLElement; scale: number; settl
     left: `${seen.left + (seen.width - width) / 2}px`, top: `${seen.top + (seen.height - height) / 2}px`,
     minWidth: '0', maxWidth: 'none', minHeight: '0', maxHeight: 'none', margin: '0', transform: 'none',
   });
+  if (!mixed) return { copy, scale, settle: () => void (copy.scrollTop = element.scrollTop) };
   const from = [element, ...element.querySelectorAll<HTMLElement>('*')];
   const to = [copy, ...copy.querySelectorAll<HTMLElement>('*')];
   const hidden: HTMLElement[] = [];
@@ -76,18 +85,15 @@ function copyOf(element: HTMLElement): { copy: HTMLElement; scale: number; settl
   return { copy, scale, settle };
 }
 
-/** 사라지는 모양. 내려앉기, 제자리에서 흐려지기, 나온 버튼 쪽으로 말려 들어가기, 오른쪽부터 좁아지기 */
+/** 사라지는 모양. 내려앉기, 제자리에서 흐려지기, 나온 쪽으로 돌아가기, 오른쪽부터 좁아지기 */
 type Way = 'sink' | 'fade' | 'roll' | 'squeeze';
 
-/** 그림자까지 다 보이게 깎지 않은 것. styles/base.css의 `unroll`과 맞춘다. */
-const WHOLE = 'inset(-48px)';
-
-const away = (way: Way, up: boolean): Keyframe => {
+/** `from`은 메뉴가 나온 쪽(`--from`) */
+const away = (way: Way, from: string): Keyframe => {
   switch (way) {
     case 'sink': return { transform: 'translateY(12px) scale(0.97)' };
     case 'fade': return {};
-    case 'roll': return up ? { transform: 'translateY(8px)', clipPath: 'inset(50% -48px -48px -48px)' }
-      : { transform: 'translateY(-8px)', clipPath: 'inset(-48px -48px 50% -48px)' };
+    case 'roll': return { translate: from || '0 -8px' };
     case 'squeeze': return { clipPath: 'inset(0 100% 0 0)' };
   }
 };
@@ -96,15 +102,21 @@ const away = (way: Way, up: boolean): Keyframe => {
 function leave(element: HTMLElement, way: Way): () => void {
   const nothing = () => {};
   if (still() || !element.isConnected || document.visibilityState !== 'visible') return nothing;
-  const { opacity, visibility, clipPath } = getComputedStyle(element);
+  const style = getComputedStyle(element);
+  const { opacity, visibility } = style;
   if (visibility === 'hidden' || opacity === '0') return nothing;
-  const { copy, scale, settle } = copyOf(element);
+  const from = style.getPropertyValue('--from');
+  const { copy, scale, settle } = copyOf(element, way !== 'roll');
   theStage().append(copy);
   settle();
-  const now = { opacity, transform: `scale(${scale})`, clipPath: clipPath !== 'none' ? clipPath : way === 'squeeze' ? 'inset(0)' : WHOLE };
-  const gone = copy.animate([now, { ...now, opacity: 0, ...away(way, element.dataset.side === 'top') }], {
+  // 깎는 모양을 바꾸면 장면마다 다시 칠해야 한다. 좁아지는 것만 깎고, 나머지는 자리와 투명도만 바꾼다.
+  const now: Keyframe = {
+    opacity, ...(scale !== 1 && { transform: `scale(${scale})` }), ...(way === 'sink' && { transform: `translateY(0) scale(${scale})` }),
+    ...(way === 'roll' && { translate: '0 0' }), ...(way === 'squeeze' && { clipPath: 'inset(0)' }),
+  };
+  const gone = copy.animate([now, { ...now, opacity: 0, ...away(way, from) }], {
     // 좁아지는 자리에는 옆의 것이 밀려 들어오므로 빠르기를 맞춘다.
-    ...(way === 'squeeze' ? { duration: MOVE, easing: EASE } : { duration: LEAVE, easing: 'ease-out' }), fill: 'forwards',
+    ...(way === 'squeeze' ? { duration: MOVE, easing: EASE } : { duration: way === 'roll' ? CLOSE : LEAVE, easing: 'ease-out' }), fill: 'forwards',
   });
   gone.onfinish = gone.oncancel = () => copy.remove();
   return () => copy.remove();
@@ -117,11 +129,11 @@ export const fadeAway = leaving('fade');
 export const rollAway = leaving('roll');
 export const squeezeAway = leaving('squeeze');
 
-/** 위의 것과 같다. `ref`를 여러 곳에서 함께 쓰는 부품에는 이것을 쓴다. 이 부품이 빠질 때 사라진다. */
-export function useLeave<T extends HTMLElement>(way: Way = 'sink'): RefObject<T | null> {
+/** 위의 것과 같다. `ref`를 여러 곳에서 함께 쓰는 부품에는 이것을 쓴다. 이 부품이 빠질 때 사라진다. `shows`가 거짓이면 바로 없어진다. */
+export function useLeave<T extends HTMLElement>(way: Way = 'sink', shows = () => true): RefObject<T | null> {
   const element = useRef<T>(null);
   useLayoutEffect(() => () => {
-    if (element.current) leave(element.current, way);
+    if (element.current && shows()) leave(element.current, way);
   }, [way]);
   return element;
 }

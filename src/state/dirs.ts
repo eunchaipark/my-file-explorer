@@ -3,7 +3,7 @@
 import { create } from 'zustand';
 import type { AppError, Entry, ListingPart } from '../bindings/core';
 import { host, nextId, toAppError } from '../lib/host';
-import { isInside, pathKey, serverOf } from '../lib/paths';
+import { isInside, nameOf, parentOf, pathKey, serverOf } from '../lib/paths';
 
 export interface Dir {
   path: string;
@@ -163,6 +163,13 @@ export function onDirsChanged(paths: string[]) {
     if (shown.has(key)) void readDir(path);
     else forget([key]);
   }
+}
+
+/** 이름을 바꾼 것을 목록에 바로 적는다. 큰 폴더를 다시 읽는 동안 옛 이름이 도로 보이지 않게 한다. */
+export function onRenamed(from: string, to: string) {
+  const key = pathKey(parentOf(from) ?? '');
+  const dir = useDirs.getState()[key];
+  if (dir) put(key, { ...dir, entries: dir.entries.map((entry) => (entry.path === from ? { ...entry, path: to, name: nameOf(to) } : entry)) });
 }
 
 /** 폴더가 통째로 옮겨졌다. 예전 자리에서 읽은 것은 모두 잊는다. */

@@ -40,8 +40,21 @@ function samePolicy(): Plugin {
   };
 }
 
+/** 화면의 코드를 처음 쓰는 순간이 아니라 켤 때 뒤에서 모두 준비해 두게 한다. 그러지 않으면 무엇이든 처음 누를 때 한 번씩 멈칫한다. */
+function readyAhead(): Plugin {
+  return {
+    name: 'ready-ahead',
+    enforce: 'post',
+    generateBundle(_, files) {
+      for (const file of Object.values(files)) {
+        if (file.type === 'chunk' && file.isEntry) file.code = `//# allFunctionsCalledOnLoad\n${file.code}`;
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), pdfFiles(), samePolicy()],
+  plugins: [react(), pdfFiles(), samePolicy(), readyAhead()],
   clearScreen: false,
   server: { port: 1420, strictPort: true, watch: { ignored: ['**/src-tauri/**'] } },
   build: { target: 'chrome120', chunkSizeWarningLimit: 1500 },

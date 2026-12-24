@@ -7,7 +7,8 @@
 
 import { create } from 'zustand';
 import { core, useCore } from './core';
-import { activePane, lineOf, placeOf, useTabs } from './tabs';
+import { grow, textScale, useScale } from './scale';
+import { activePane, activeTab, lineOf, placeOf, previewed, useTabs } from './tabs';
 import { useUi } from './ui';
 
 interface Panel {
@@ -39,6 +40,17 @@ export const useBeside = () => {
 };
 export const isBeside = () => usePanel.getState().held || (core().settings.rightPanel && usePanel.getState().out);
 
+/** 창이 좁으면 패널을 목록 옆이 아니라 위에 띄운다. styles/shell.css와 같다. */
+export const isNarrow = () => window.innerWidth < 1080 * textScale();
+
+/** 패널의 자리가 다 움직인 다음에 차지하는 너비. 나란히 보거나 크게 미리 보는 동안에는 접는다. styles/shell.css와 같다. */
+export function useSlotWidth(): number {
+  const beside = useBeside();
+  const scale = useScale((state) => state.value);
+  const alone = useTabs((state) => state.tabs.length > 0 && activeTab(state).panes.length < 2 && previewed(state) === null);
+  return beside && alone && !isNarrow() ? grow(120, 200, scale) : 8;
+}
+
 export function watchPanel() {
   let place = '';
   let timer = 0;
@@ -51,7 +63,8 @@ export function watchPanel() {
   const settle = () => {
     clearTimeout(timer);
     const out = wanted();
-    if (out === usePanel.getState().out || pressed || useUi.getState().renaming) return;
+    // 메뉴를 고르는 동안 그 뒤에서 목록이 움직이면 어수선하고, 메뉴까지 끊긴다.
+    if (out === usePanel.getState().out || pressed || useUi.getState().renaming || useUi.getState().menu) return;
     // 이미 열려 있으면 목록이 움직이지 않으므로 기다릴 것이 없다.
     if (out && usePanel.getState().held) move(true);
     else timer = window.setTimeout(() => move(out), out ? RESTS : LINGERS);
@@ -69,7 +82,7 @@ export function watchPanel() {
   };
   look();
   useTabs.subscribe(look);
-  useUi.subscribe((now, before) => now.renaming !== before.renaming && settle());
+  useUi.subscribe((now, before) => (now.renaming !== before.renaming || now.menu !== before.menu) && settle());
   const press = (on: boolean) => () => {
     pressed = on;
     settle();

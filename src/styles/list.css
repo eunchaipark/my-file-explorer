@@ -11,7 +11,7 @@
 .passing { container: pane / inline-size; position: fixed; inset: auto; overflow: clip; }
 .strip { position: absolute; inset: 0 16px auto; display: grid; }
 /* 있던 줄이 먼저 비켜서고, 새로 나온 줄은 그다음에 나타난다. 함께 움직이면 글자가 겹쳐 보인다. */
-.list[data-settle] .strip { transition: transform var(--t-move) var(--ease), opacity var(--t-hover) 120ms; }
+.list[data-settle] .strip { transition: top var(--t-move) var(--ease), left var(--t-move) var(--ease), opacity var(--t-hover) 120ms; }
 @starting-style { .list[data-settle] .strip { opacity: 0; } }
 .list[data-mode="list"] .strip { inset: 0 auto auto 0; }
 
@@ -193,10 +193,11 @@
 .list:is([data-mode="medium"], [data-mode="large"], [data-mode="extraLarge"]) .check { position: absolute; top: 8px; left: 8px; }
 .pic { display: grid; flex: none; place-items: center; }
 .pic > * { grid-area: 1 / 1; }
-.pic > :not(.miniature) { transition: opacity var(--t-move) var(--ease); }
-.pic[data-thumb] > :not(.miniature) { opacity: 0; }
+/* 다 바뀐 다음에는 아예 그리지 않는다. 비치게만 두면 보이지 않는 것까지 한 겹씩 쌓인다. */
+.pic[data-thumb="late"] > :not(.miniature) { visibility: hidden; animation: give-way var(--t-hover) var(--ease); }
+@keyframes give-way { from, to { visibility: visible; } to { opacity: 0; } }
 .miniature { position: relative; }
-.miniature[data-late] { animation: appear var(--t-move) var(--ease); }
+.pic[data-thumb="late"] > .miniature { animation: appear var(--t-hover) var(--ease); }
 .miniature > img:first-child { display: block; width: 100%; height: 100%; border-radius: var(--radius-xs); }
 /* 흰 바탕의 문서와 사진이 배경에 묻히지 않게 한다. 비치는 그림에는 테두리가 어색하다. */
 .miniature:not([data-clear]) > img:first-child { box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-primary) 10%, transparent); }
@@ -204,6 +205,7 @@
 .label { max-width: 100%; overflow: hidden; line-height: 1.4; text-align: center; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 
 .rename { min-width: 0; width: 100%; height: calc(4px + 2rem); padding: 0 4px; border-radius: var(--radius-xs); }
+.rename[aria-busy="true"] { opacity: 0.6; }
 .grip:has(> .rename) { flex: 1; }
 .grip > .rename { margin: 0 -5px; }
 .rename-note {

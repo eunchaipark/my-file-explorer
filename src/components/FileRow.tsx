@@ -1,12 +1,12 @@
 import { ChevronRight } from 'lucide-react';
-import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { renameEntry, startRename } from '../actions';
 import type { Entry, SortKey, ViewMode } from '../bindings/core';
 import { fileSize, fullDate, when } from '../lib/format';
 import { toAppError } from '../lib/host';
 import { kindOf } from '../lib/kinds';
 import { explain, explainFolder } from '../lib/messages';
-import { fontOf, widthOf } from '../lib/measure';
+import { widthOf } from '../lib/measure';
 import { pathKey, splitName } from '../lib/paths';
 import type { Node, Note } from '../lib/unfold';
 import { shownName, useCore } from '../state/core';
@@ -26,6 +26,12 @@ export interface ListColumn {
   tip?: (entry: Entry) => string;
 }
 
+/** 아이콘 아래에 두 줄로 적는 이름의 너비와 글꼴 */
+export interface LabelFit {
+  room: number;
+  font: string;
+}
+
 /** 축소판을 놓는 자리와, 축소판이 없을 때 놓는 아이콘의 크기 */
 const PICTURE: Partial<Record<ViewMode, [box: number, icon: number]>> = {
   extraLarge: [192, 96], large: [96, 48], medium: [48, 32], tiles: [40, 32], content: [40, 32],
@@ -37,6 +43,7 @@ interface Props {
   pane: string;
   mode: ViewMode;
   columns: ListColumn[];
+  label: LabelFit;
   selected: boolean;
   cursor: boolean;
   cut: boolean;
@@ -65,7 +72,7 @@ function sameRow(before: Props, after: Props): boolean {
 }
 
 export const FileRow = memo(function FileRow(props: Props) {
-  const { entry, index, pane, mode, columns, selected, cursor, cut, renaming, checkbox, node, passed } = props;
+  const { entry, index, pane, mode, columns, label, selected, cursor, cut, renaming, checkbox, node, passed } = props;
   const check = checkbox && <span data-check><CheckBox checked={selected} /></span>;
   const sizes = PICTURE[mode];
   const icon = !sizes && <FileIcon entry={entry} />;
@@ -123,7 +130,7 @@ export const FileRow = memo(function FileRow(props: Props) {
         return (
           <>
             {check}{picture}
-            {renaming ? name : <GridName entry={entry} />}
+            {renaming ? name : <GridName entry={entry} label={label} />}
           </>
         );
     }
@@ -172,28 +179,17 @@ function shorten(text: string, isDir: boolean, room: number, font: string): stri
   return chars.slice(0, low).join('') + end;
 }
 
-function GridName({ entry }: { entry: Entry }) {
+function GridName({ entry, label: { room, font } }: { entry: Entry; label: LabelFit }) {
   const showExtensions = useCore((state) => state.settings.showExtensions);
   const full = shownName(entry, showExtensions);
-  const ref = useRef<HTMLSpanElement>(null);
-  const [text, setText] = useState(full);
-  useLayoutEffect(() => {
-    const element = ref.current?.parentElement;
-    if (!element) return;
-    const fit = () => {
-      const style = getComputedStyle(element);
-      const width = element.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
-      setText(shorten(full, entry.isDir, width * 1.85, fontOf(element)));
-    };
-    fit();
-    const observer = new ResizeObserver(fit);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [full, entry.isDir]);
-  return <span ref={ref} className="label" data-grip data-tip={full} data-tip-short={text === full ? undefined : ''}>{text}</span>;
+  const text = useMemo(() => shorten(full, entry.isDir, room * 1.85, font), [full, entry.isDir, room, font]);
+  return <span className="label" data-grip data-tip={full} data-tip-short={text === full ? undefined : ''}>{text}</span>;
 }
 
 const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
+
+/** 이만큼 기다려도 이름이 바뀌지 않으면 다음 일부터 하게 한다. 꺼진 컴퓨터에 있는 파일은 몇십 초가 걸리기도 한다. */
+const PATIENCE = 400;
 
 /** 이름을 그 자리에서 고친다. 확장자는 빼고 골라 둔다. */
 function RenameField({ entry, pane, index }: { entry: Entry; pane: string; index: number }) {
@@ -203,6 +199,7 @@ function RenameField({ entry, pane, index }: { entry: Entry; pane: string; index
   const hidden = shownName(entry, showExtensions) === stem.normalize('NFC') ? ext : '';
   const [text, setText] = useState(() => (hidden ? stem : entry.name).normalize('NFC'));
   const [problem, setProblem] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const done = useRef(false);
 
@@ -213,17 +210,27 @@ function RenameField({ entry, pane, index }: { entry: Entry; pane: string; index
 
   const close = () => {
     done.current = true;
-    useUi.setState({ renaming: null });
+    // 기다리는 동안 다른 것의 이름을 고치기 시작했을 수 있다.
+    if (useUi.getState().renaming?.path === entry.path) useUi.setState({ renaming: null });
   };
   const commit = async (then?: () => void) => {
     if (done.current) return;
     done.current = true;
     const name = text.trim() + hidden;
     const same = name === entry.name || name === entry.name.normalize('NFC');
+    let gone = false;
+    const leave = () => {
+      if (!gone) then?.();
+      gone = true;
+    };
+    const late = setTimeout(() => {
+      setWaiting(true);
+      if (!useUi.getState().dialog) leave();
+    }, PATIENCE);
     try {
       if (!same) await renameEntry(entry, name);
       close();
-      then?.();
+      leave();
     } catch (error) {
       const failed = toAppError(error);
       if (failed.code === 'cancelled') return close();
@@ -232,6 +239,9 @@ function RenameField({ entry, pane, index }: { entry: Entry; pane: string; index
       if (document.activeElement === input.current) return setProblem(explain(failed));
       close();
       notify(explain(failed));
+    } finally {
+      clearTimeout(late);
+      setWaiting(false);
     }
   };
 
@@ -243,6 +253,8 @@ function RenameField({ entry, pane, index }: { entry: Entry; pane: string; index
         value={text}
         aria-label="새 이름"
         aria-invalid={problem !== null}
+        aria-busy={waiting}
+        readOnly={waiting}
         spellCheck={false}
         onChange={(event) => {
           setText(event.target.value);
@@ -250,7 +262,6 @@ function RenameField({ entry, pane, index }: { entry: Entry; pane: string; index
         }}
         onBlur={() => void commit()}
         onKeyDown={(event) => {
-          event.stopPropagation();
           if (event.nativeEvent.isComposing) return;
           if (event.key === 'Enter') void commit(() => shownList(pane)?.focus());
           else if (event.key === 'Escape') {

@@ -1,10 +1,13 @@
-import { useVirtualizer } from '@tanstack/react-virtual';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Heading, Paged, PageSize } from '../../lib/paged';
 import { Segmented } from '../parts';
+import { evenly, scrollToSee, useInView } from '../useInView';
+import { useSize } from '../useSize';
 import { grow, useScale } from '../../state/scale';
 
 const WIDTH = 112;
+/** 맨 위와 맨 아래에 비워 두는 자리 */
+const EDGE = 12;
 /** 그려 둔 축소판. 다시 올라가도 새로 그리지 않는다. */
 const KEPT = 200;
 
@@ -44,14 +47,16 @@ function Pictures({ doc, now, usual, open, onGo }: Omit<Props, 'outline'>) {
   const line = useRef(Promise.resolve());
   const scale = useScale((state) => state.value);
   const height = Math.round((WIDTH * usual.height) / usual.width);
-  const list = useVirtualizer({
-    count: doc.count, getScrollElement: () => box.current, estimateSize: () => height + grow(16, 20, scale), overscan: 3, paddingStart: 12, paddingEnd: 12,
-  });
-  useEffect(() => list.measure(), [height, scale]);
+  const each = height + grow(16, 20, scale);
+  const starts = useMemo(() => evenly(doc.count, each), [doc.count, each]);
+  const total = EDGE + starts.at(-1)! + EDGE;
+  const room = useSize(box).height;
+  const long = { starts, lead: EDGE, room, most: Math.max(total - room, 0) };
+  const [[from, to], look] = useInView(long);
   // 문서를 넘기면 축소판도 따라간다.
   useEffect(() => {
-    if (open) list.scrollToIndex(now, { align: 'auto' });
-  }, [now, open]);
+    if (open && room) box.current!.scrollTop = scrollToSee(long, now, box.current!.scrollTop);
+  }, [now, open, room > 0]);
 
   const draw = (page: number, signal: AbortSignal) => {
     const ready = kept.get(page);
@@ -69,10 +74,10 @@ function Pictures({ doc, now, usual, open, onGo }: Omit<Props, 'outline'>) {
     return work;
   };
   return (
-    <div ref={box} className="thumbs-list">
-      <div style={{ height: list.getTotalSize(), position: 'relative' }}>
-        {list.getVirtualItems().map(({ index, start }) => (
-          <Thumb key={index} page={index} y={start} height={height} now={index === now} draw={draw} onGo={onGo} />
+    <div ref={box} className="thumbs-list" onScroll={({ currentTarget }) => look(currentTarget.scrollTop)}>
+      <div style={{ height: total, position: 'relative' }}>
+        {Array.from({ length: to - from }, (_, i) => from + i).map((page) => (
+          <Thumb key={page} page={page} y={EDGE + starts[page]!} height={height} now={page === now} draw={draw} onGo={onGo} />
         ))}
       </div>
     </div>
@@ -98,7 +103,7 @@ function Thumb({ page, y, height, now, draw, onGo }: ThumbProps) {
   return (
     <button
       type="button" className="thumb" tabIndex={now ? 0 : -1} aria-label={`${page + 1}쪽`} aria-current={now ? 'page' : undefined}
-      style={{ transform: `translateY(${y}px)` }} onClick={() => onGo(page)}
+      style={{ top: y }} onClick={() => onGo(page)}
     >
       <span ref={paper} className="thumb-paper" style={{ width: WIDTH, height }} />
       <small>{page + 1}</small>

@@ -334,8 +334,11 @@ function onKey(event: KeyboardEvent) {
   const onButton = !typing && target.matches('button, .side-item') && target.matches(':focus-visible') && (event.code === 'Enter' || event.code === 'Space');
   if (onButton) return;
   const run = ANYWHERE[key];
-  if (run) run(event);
-  else if (byNumber(event)) { /* 번호로 여는 것 */ }
+  if (run) {
+    // 이름을 고치던 중이면 고친 데까지 쓴다. 다른 곳을 눌렀을 때와 같다.
+    if (target.matches('.rename')) target.blur();
+    run(event);
+  } else if (byNumber(event)) { /* 번호로 여는 것 */ }
   else if (typing || inSheet) return;
   else if (previewing) {
     if (!useViewer.getState().viewer?.key?.(key, event)) {

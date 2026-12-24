@@ -9,7 +9,7 @@ import { useSoftChange } from '../lib/motion';
 import { extOf, parentOf, samePath } from '../lib/paths';
 import { openConnectionMenu, openDiskMenu, openPanelMenu } from '../menus';
 import { connectionOf, placeName, shownName, useCore } from '../state/core';
-import { chosenOne, usePanel } from '../state/panel';
+import { chosenOne, isNarrow, usePanel } from '../state/panel';
 import { programsOf, startMeasuring, stopMeasuring, useMeasured, useProgramNames } from '../state/places';
 import { activePane, activeTab, folder, go, pathOf, previewed, useTabs } from '../state/tabs';
 import { useUi, type At } from '../state/ui';
@@ -40,9 +40,9 @@ export function RightPanel() {
 
 /** 패널이 나와 있거나 곧 나올지. 접어 두었거나 크게 미리 보는 동안에는 작은 미리보기를 읽지 않는다. */
 function usePanelShown(): boolean {
-  const [narrow, setNarrow] = useState(act.isNarrow);
+  const [narrow, setNarrow] = useState(isNarrow);
   useEffect(() => {
-    const measure = () => setNarrow(act.isNarrow());
+    const measure = () => setNarrow(isNarrow());
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
   }, []);

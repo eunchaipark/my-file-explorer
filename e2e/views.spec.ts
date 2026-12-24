@@ -769,6 +769,46 @@ test('하위 폴더에 든 파일까지 한꺼번에 보고, 바뀌면 따라간
   await expect(app.page.locator('.empty')).toContainText('비어 있는 폴더입니다');
 });
 
+test('한꺼번에 모은 것이 많으면 나누어 받고, 다녀오면 다시 모으는 동안에도 바로 보인다', async ({ app }) => {
+  const many = 6000;
+  app.files(Object.fromEntries(Array.from({ length: many }, (_, i) => [`일/묶음 ${i % 60}/자료 ${String(i).padStart(4, '0')}.txt`, ''])));
+  await app.start();
+  const { page } = app;
+  const status = page.locator('.status');
+  await app.go(app.path('일'));
+  await page.keyboard.press('Control+Shift+h');
+  await expect(status).toContainText('하위 폴더까지 파일 6,000개');
+  const calls = (cmd: string) => page.evaluate((cmd) => (window as unknown as { __calls: { cmd: string }[] }).__calls.filter((call) => call.cmd === cmd).length, cmd);
+  expect(await calls('search_more')).toBeGreaterThan(0);
+
+  // 다시 모으는 일이 끝나지 않게 붙들어 둔다.
+  await page.evaluate(() => {
+    const held = window as unknown as { __core: (cmd: string, args: unknown) => Promise<unknown>; __let: () => void };
+    const core = held.__core;
+    const answered = new Promise<void>((done) => (held.__let = done));
+    held.__core = async (cmd, args) => {
+      if (cmd === 'search_in') await answered;
+      return core(cmd, args);
+    };
+  });
+  const asked = await calls('search_in');
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect(app.row('일')).toBeVisible();
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(app.row('자료 0000.txt')).toBeVisible();
+  await expect.poll(() => calls('search_in')).toBe(asked + 1);
+  await page.evaluate(() => (window as unknown as { __let: () => void }).__let());
+  await expect(status).toContainText('하위 폴더까지 파일 6,000개');
+
+  // 다녀온 사이에 안에서 바뀐 것이 있으면 앞서 모은 것은 버린다.
+  await app.go(app.path('일/묶음 0'));
+  await expect(app.row('자료 0000.txt')).toBeVisible();
+  app.files({ '일/묶음 0/가 새것.txt': '' });
+  await expect(app.row('가 새것.txt')).toBeVisible();
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(status).toContainText('하위 폴더까지 파일 6,001개');
+});
+
 test('트리 안쪽으로 굴려 내려가도 펼친 폴더의 줄이 위에 붙어 있다', async ({ app }) => {
   const many = (dir: string, n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${dir}/${String(i + 1).padStart(2, '0')}.txt`, '']));
   app.files({ ...many('일/가/나', 60), '일/가/마지막.txt': '', ...many('일', 40) });
@@ -914,8 +954,10 @@ test('보기를 바꾸거나 파일이 늘어도 보던 것은 그 자리에 있
   app.files({ '많음/가.txt': '', '많음/나.txt': '', '많음/다.txt': '' });
   await expect(page.locator('.status')).toContainText('항목 303개');
   expect(await middle(130)).toBe(before);
-  // 맨 위를 보고 있으면 새로 생긴 것이 나온다.
+  // 그러고 나서 바로 스크롤해도 가는 데의 줄이 보인다.
   await scroll(0);
+  await expect(app.row('가.txt')).toBeInViewport();
+  // 맨 위를 보고 있으면 새로 생긴 것이 나온다.
   app.files({ '많음/0.txt': '' });
   await expect(app.row('0.txt')).toBeInViewport();
 });

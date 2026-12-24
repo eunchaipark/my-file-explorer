@@ -58,7 +58,7 @@ export const refreshTrash = refresher('trash', () =>
   ),
 );
 
-/** 같은 확장자는 같은 프로그램으로 연다. 잠깐 기억해 두어 메뉴가 바로 뜨게 한다. */
+/** 같은 확장자는 같은 프로그램으로 연다. 한 번 안 것은 바로 쓰고, 오래됐으면 그사이에 다시 물어 다음에 쓴다. */
 const programs = new Map<string, { at: number; result: Promise<Programs> }>();
 export const useProgramNames = create<Record<string, Programs>>()(() => ({}));
 
@@ -66,10 +66,20 @@ export function programsOf(path: string): Promise<Programs> {
   const key = extOf(path);
   const known = programs.get(key);
   if (known && Date.now() - known.at < 60_000) return known.result;
-  const result = host.programs(path).catch((): Programs => ({ default: null, others: [] }));
-  programs.set(key, { at: Date.now(), result });
-  void result.then((found) => useProgramNames.setState({ [key]: found }));
-  return result;
+  const asked = host.programs(path).catch((): Programs => ({ default: null, others: [] }));
+  const now = { at: Date.now(), result: known?.result ?? asked };
+  programs.set(key, now);
+  void asked.then((found) => {
+    now.result = asked;
+    if (JSON.stringify(found) !== JSON.stringify(useProgramNames.getState()[key])) useProgramNames.setState({ [key]: found });
+  });
+  return now.result;
+}
+
+/** 기본 프로그램을 바꾸고 나면 다시 묻는다. */
+export function askProgramsAgain(path: string) {
+  programs.delete(extOf(path));
+  void programsOf(path);
 }
 
 // ── 폴더 크기 ─────────────────────────────────────────────────

@@ -57,8 +57,11 @@ function effects(on: boolean) {
 
 class Installed extends App {
   private browser!: Browser;
+  /** 마지막으로 켠 때 */
+  startedAt = 0;
 
   override async start() {
+    this.startedAt = Date.now();
     spawn(join(LOCALAPPDATA, NAME, PROGRAM), { detached: true, stdio: 'ignore' }).unref();
     await this.attach();
   }
@@ -238,7 +241,7 @@ if (previous) {
     await app.go(app.path('많은 것'));
     await expect(app.row('0.txt')).toBeVisible();
     await app.row('0.txt').click({ button: 'right' });
-    await expect(page.locator('.menu')).toHaveCSS('animation-duration', '0.26s');
+    await expect(page.locator('.menu')).toHaveCSS('animation-duration', '0.2s');
     await page.keyboard.press('Escape');
     await app.settled();
 
@@ -359,6 +362,92 @@ if (previous) {
       await expect.poll(() => picture.evaluate((image: HTMLImageElement) => image.naturalWidth), { timeout: 30_000 }).toBeGreaterThan(40);
     }
     await shoot('축소판');
+  });
+
+  test('파일이 많은 폴더에서 누르고, 화면이 바뀌기까지 걸린 시간을 적는다', async ({ app }) => {
+    app.files({
+      ...Object.fromEntries(Array.from({ length: 3000 }, (_, i) => [`많은 것/자료 ${String(i).padStart(4, '0')}.${['xlsx', 'txt', 'pdf', 'hwp'][i % 4]}`, '내용'])),
+      ...Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`사진 폴더/${i}.png`, png(640, 420, scenery(i / 200))])),
+      '많은 것/가 안쪽/속.txt': '',
+    });
+    await app.start();
+    // 처음 켤 때는 처음에만 하는 일이 섞이므로 다시 켜서 잰다.
+    await app.restart();
+    const { page } = app;
+    const lines: string[] = [];
+    if (app instanceof Installed) {
+      const painted = await page.evaluate(() => performance.timeOrigin + performance.getEntriesByName('first-contentful-paint')[0]!.startTime);
+      lines.push(`켜서 첫 화면이 보일 때까지: ${Math.round(painted - app.startedAt)}ms`);
+    }
+    await page.evaluate(() => performance.setResourceTimingBufferSize(20_000));
+
+    /** 누른 때부터 `shown`이 보일 때까지와, 그 앞뒤로 화면이 가장 길게 멈춘 시간 */
+    const timed = async (name: string, act: () => Promise<unknown>, shown: string) => {
+      await page.waitForTimeout(500);
+      await page.evaluate((shown) => {
+        const ready = new Function(`return ${shown}`) as () => boolean;
+        const seen = { pressed: 0, before: 0, worst: 0, took: 0 };
+        for (const type of ['pointermove', 'pointerdown', 'keydown', 'wheel']) addEventListener(type, (event) => (seen.pressed ||= event.timeStamp), { capture: true, once: true });
+        Object.assign(window, {
+          __timed: new Promise<number[]>((done) => {
+            const look = (now: number) => {
+              if (seen.pressed && seen.before) seen.worst = Math.max(seen.worst, now - seen.before);
+              seen.before = now;
+              if (seen.pressed && !seen.took && ready()) seen.took = performance.now() - seen.pressed;
+              if (seen.took && now - seen.pressed > seen.took + 400) done([seen.took, seen.worst]);
+              else requestAnimationFrame(look);
+            };
+            requestAnimationFrame(look);
+          }),
+        });
+      }, shown);
+      await act();
+      const [took, worst] = await page.evaluate(() => (window as unknown as { __timed: Promise<number[]> }).__timed);
+      lines.push(`${name}: ${Math.round(took!)}ms, 가장 길게 멈춘 시간 ${Math.round(worst!)}ms`);
+    };
+    const press = (key: string) => () => page.keyboard.press(key);
+    const has = (text: string) => `document.querySelector('.status')?.textContent.includes(${JSON.stringify(text)})`;
+    const menus = (count: number, text = '') => `document.querySelectorAll('.menu').length === ${count} && [...document.querySelectorAll('.menu')].at(-1).textContent.includes(${JSON.stringify(text)})`;
+    const mode = (name: string) => `document.querySelector('.pane [data-mode="${name}"]') !== null`;
+
+    await app.go(app.home);
+    await timed('파일 3,000개인 폴더 열기', () => app.row('많은 것').dblclick(), has('3,001개'));
+    await timed('뒤로', press('Alt+ArrowLeft'), `!(${has('3,001개')})`);
+    await timed('앞으로', press('Alt+ArrowRight'), has('3,001개'));
+    await timed('모두 고르기', press('Control+a'), has('3,001개 선택'));
+    await timed('하나 고르기', () => app.row('자료 0003.hwp').click(), `!(${has('3,001개 선택')})`);
+    await timed('오른쪽 클릭 메뉴', () => app.row('자료 0003.hwp').click({ button: 'right' }), menus(1, '이름 변경'));
+    for (const [name, inside] of [['다른 프로그램', '열기'], ['다른 폴더로', ''], ['보내기', '']] as const) {
+      if (await app.menu(name).count()) await timed(`옆 메뉴 ‘${name}’`, () => app.menu(name).hover(), menus(2, inside));
+    }
+    await press('Escape')();
+    await press('Escape')();
+    await expect(page.locator('.menu')).toHaveCount(0);
+    for (const [name, key, shown] of [['트리로', 'Control+Shift+9', 'tree'], ['아이콘으로', 'Control+Shift+2', 'large'], ['목록으로', 'Control+Shift+6', 'details']] as const) {
+      await timed(`${name} 보기`, press(key), mode(shown));
+    }
+    await timed('새 탭', press('Control+t'), `document.querySelectorAll('.tab').length === 2`);
+    await timed('탭 닫기', press('Control+w'), `document.querySelectorAll('.tab').length === 1`);
+
+    await app.go(app.path('사진 폴더'));
+    await timed('사진 폴더를 아이콘으로 처음 볼 때 그림 여덟 개', press('Control+Shift+2'), `[...document.querySelectorAll('.miniature > img')].filter((image) => image.naturalWidth > 0).length >= 8`);
+    const middle = (await page.locator('.pane-body').boundingBox())!;
+    await page.mouse.move(middle.x + middle.width / 2, middle.y + middle.height / 2);
+    await timed('사진 폴더에서 휠', async () => {
+      for (let i = 0; i < 15; i++) await page.mouse.wheel(0, 240);
+    }, `document.querySelector('.scroller').scrollTop > 1000`);
+
+    // 명령마다 핵심이 대답하는 데 걸린 시간. 느린 차례로 적는다.
+    const asked = await page.evaluate(() => performance.getEntriesByType('resource')
+      .filter(({ name }) => name.includes('ipc.localhost/')).map(({ name, duration }) => [decodeURIComponent(name.split('/').pop()!), duration] as const));
+    const commands = [...Map.groupBy(asked, ([name]) => name)].map(([name, calls]) => {
+      const times = calls.map(([, time]) => time).sort((a, b) => a - b);
+      return { name, count: times.length, middle: times[times.length >> 1]!, worst: times.at(-1)! };
+    });
+    for (const { name, count, middle, worst } of commands.sort((a, b) => b.worst - a.worst)) {
+      lines.push(`${name} ${count}번: 보통 ${Math.round(middle)}ms, 가장 늦은 것 ${Math.round(worst)}ms`);
+    }
+    console.log(lines.join('\n'));
   });
 
   test('공유 폴더에 로그인하고, 다시 켜면 묻지 않고 연다', async ({ app, shoot }) => {

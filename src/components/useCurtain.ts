@@ -12,6 +12,7 @@ import { glide } from '../lib/glide';
 import { stripSize, type Layout } from '../lib/layout';
 import { PANEL, play, shade, still } from '../lib/motion';
 import { openingOf, type Opening } from '../state/tabs';
+import { lineAt } from './useInView';
 
 interface Lines {
   layout: Layout;
@@ -55,7 +56,7 @@ function firstChange(a: Lines, b: Lines): number {
 const heightOf = ({ starts }: Layout, to = starts.length - 1) => starts[to]!;
 
 /** 화면에 있는 줄 가운데 `from`번째부터 `to`번째 앞까지를 베낀 것 */
-const copy = (rows: HTMLElement, from: number, to = Infinity) =>
+const copy = (rows: HTMLElement, from: number, to: number) =>
   [...rows.children]
     .filter((line) => line instanceof HTMLElement && Number(line.dataset.strip) >= from && Number(line.dataset.strip) < to)
     .map((line) => line.cloneNode(true));
@@ -98,10 +99,13 @@ export function useCurtain(
     // 사용자가 펼친 것만 움직인다. 앱을 켜거나 돌아와서 펼쳐 둔 것이 하나씩 읽히는 것은 그냥 나온다.
     if (over && (!adds || !over.count || opening)) {
       const first = running.current;
+      // 움직이는 동안 보일 줄만 베낀다. 스크롤을 옮겼으면 옮기기 전에 보이던 데까지다.
+      const [view, { starts, row }] = [scroller.current!, before.layout];
+      const to = lineAt(starts, view.scrollTop - jumped.current + view.clientHeight - rows.current.offsetTop + row * PEEK) + 1;
       // 여러 폴더를 한꺼번에 펼치면 읽는 대로 하나씩 나온다. 앞의 것이 덜 끝났으면 한 번의 움직임으로 합친다.
       next.current = first && opening && first.opening === opening
         ? { ...first, from: Math.min(from, first.from), copies: [...copy(rows.current, from, first.from), ...first.copies] }
-        : { lines: before, from, copies: copy(rows.current, from), scrolled: scroller.current!.scrollTop, opening };
+        : { lines: before, from, copies: copy(rows.current, from, to), scrolled: view.scrollTop, opening };
     }
   }
   last.current = now;
@@ -151,7 +155,7 @@ export function useCurtain(
       return box;
     };
     if (!adds) layer(copies, jump);
-    const cover = layer(adds ? copies : copy(list, from));
+    const cover = layer(adds ? copies : copy(list, from, lineAt(layout.starts, start + room) + 1));
     list.append(host);
 
     const far = Math.min(height, room);

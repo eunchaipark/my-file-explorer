@@ -30,8 +30,8 @@
   height: var(--h-bar);
   padding: 0 8px;
   border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
-  backdrop-filter: blur(20px);
+  /* 뒤를 흐리게 비추면 목록을 굴리는 동안 장면마다 다시 흐려야 해서, 그래픽 장치가 없는 곳에서 크게 느려진다. */
+  background: var(--bg-surface);
 }
 
 .path { position: relative; display: flex; flex: 1 1 0; align-items: center; min-width: 0; height: 100%; }
@@ -73,7 +73,7 @@
   border-radius: var(--radius-md);
   background: var(--bg-surface);
   box-shadow: var(--shadow-lg);
-  animation: unroll-down var(--t-move) var(--ease-out);
+  animation: come-out var(--t-menu) var(--ease-out);
 }
 .suggest > button {
   display: block;

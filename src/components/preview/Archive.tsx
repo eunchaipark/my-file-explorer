@@ -1,5 +1,4 @@
-import { useVirtualizer } from '@tanstack/react-virtual';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Archive as Contents } from '../../bindings/core';
 import { flatten, type Leaf } from '../../lib/archive';
 import { count, fileSize, when } from '../../lib/format';
@@ -10,6 +9,8 @@ import { fold, forms } from '../../lib/search';
 import { placeIn, useAsViewer } from '../../state/preview';
 import { grow, useScale } from '../../state/scale';
 import { Name } from '../parts';
+import { evenly, scrollToSee, useInView } from '../useInView';
+import { useSize } from '../useSize';
 import { Facts } from './Facts';
 import type { ViewerProps } from './viewer';
 
@@ -30,10 +31,16 @@ export default function Archive({ entry, on, onReady, onTrouble }: ViewerProps) 
     if (contents) onReady();
   }, [contents]);
 
-  const list = useVirtualizer({
-    count: rows.length, getScrollElement: () => box.current, estimateSize: () => height, overscan: 10, initialOffset: place.top ?? 0, paddingEnd: 48,
-  });
-  useEffect(() => list.measure(), [height]);
+  const starts = useMemo(() => evenly(rows.length, height), [rows, height]);
+  const total = starts.at(-1)! + 48;
+  const room = useSize(box).height;
+  const long = { starts, lead: 0, room, most: Math.max(total - room, 0) };
+  const [[from, to], look] = useInView(long);
+  const [back] = useState(place.top ?? 0);
+  useLayoutEffect(() => {
+    if (contents && back) box.current!.scrollTop = back;
+  }, [contents]);
+  const reveal = (row: number) => void (box.current!.scrollTop = scrollToSee(long, row, box.current!.scrollTop));
 
   const [hits, setHits] = useState<number[]>([]);
   const [now, setNow] = useState(-1);
@@ -46,12 +53,12 @@ export default function Archive({ entry, on, onReady, onTrouble }: ViewerProps) 
         const nearest = Math.max(0, matched.findIndex((i) => i >= Math.floor(box.current!.scrollTop / height)));
         setHits(matched);
         setNow(matched[nearest] ?? -1);
-        if (matched.length) list.scrollToIndex(matched[nearest]!, { align: 'auto' });
+        if (matched.length) reveal(matched[nearest]!);
         found({ count: matched.length, at: nearest });
       },
       show: (at) => {
         setNow(hits[at]!);
-        list.scrollToIndex(hits[at]!, { align: 'auto' });
+        reveal(hits[at]!);
       },
       clear: () => {
         setHits([]);
@@ -74,11 +81,15 @@ export default function Archive({ entry, on, onReady, onTrouble }: ViewerProps) 
           </span>
         )}
       </Facts>
-      <div ref={box} className="zip" role="list" aria-label={nameOf(entry.path)} onScroll={(event) => (place.top = event.currentTarget.scrollTop)}>
-        <div className="zip-body" style={{ height: list.getTotalSize() }}>
-          {list.getVirtualItems().map(({ index, start }) => (
-            <Row key={index} leaf={rows[index]!} y={start} mark={index === now ? 'now' : marked.has(index) ? 'found' : undefined} />
-          ))}
+      <div
+        ref={box} className="zip" role="list" aria-label={nameOf(entry.path)}
+        onScroll={({ currentTarget }) => look((place.top = currentTarget.scrollTop))}
+      >
+        <div className="zip-body" style={{ height: total }}>
+          {rows.slice(from, to).map((leaf, i) => {
+            const at = from + i;
+            return <Row key={at} leaf={leaf} y={starts[at]!} mark={at === now ? 'now' : marked.has(at) ? 'found' : undefined} />;
+          })}
         </div>
       </div>
       {contents && !rows.length && <div className="empty"><p>비어 있는 압축 파일입니다</p></div>}
@@ -89,7 +100,7 @@ export default function Archive({ entry, on, onReady, onTrouble }: ViewerProps) 
 function Row({ leaf, y, mark }: { leaf: Leaf; y: number; mark: 'now' | 'found' | undefined }) {
   const { icon: Icon } = kindOf(leaf);
   return (
-    <div className="zip-row" role="listitem" style={{ transform: `translateY(${y}px)`, '--depth': leaf.depth } as React.CSSProperties} data-mark={mark}>
+    <div className="zip-row" role="listitem" style={{ top: y, '--depth': leaf.depth } as React.CSSProperties} data-mark={mark}>
       <Icon size={16} strokeWidth={1.5} />
       <Name text={leaf.name} isDir={leaf.isDir} />
       <span className="zip-when">{leaf.modified ? when(Date.parse(leaf.modified)) : ''}</span>

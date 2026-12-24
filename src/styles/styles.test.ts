@@ -9,11 +9,18 @@ function ownNames(css: string): Set<string> {
   return new Set(names);
 }
 
+const sheets = readdirSync(import.meta.dirname).filter((name) => name.endsWith('.css')).map((name) => [name, readFileSync(`${import.meta.dirname}/${name}`, 'utf8')] as const);
+
 it('서로 다른 화면이 같은 이름을 쓰지 않는다', () => {
   const owners = new Map<string, string[]>();
-  for (const file of readdirSync(import.meta.dirname).filter((name) => name.endsWith('.css'))) {
-    for (const name of ownNames(readFileSync(`${import.meta.dirname}/${file}`, 'utf8'))) owners.set(name, [...(owners.get(name) ?? []), file]);
+  for (const [file, css] of sheets) {
+    for (const name of ownNames(css)) owners.set(name, [...(owners.get(name) ?? []), file]);
   }
   expect(owners.size).toBeGreaterThan(100);
   expect([...owners].filter(([, files]) => files.length > 1)).toEqual([]);
+});
+
+it('뒤를 흐리게 비추지 않는다', () => {
+  // 원격으로 쓰는 컴퓨터는 화면을 CPU로 그린다. 거기에서는 이것 하나로 움직임이 모두 끊긴다.
+  expect(sheets.filter(([, css]) => /backdrop-filter/.test(css)).map(([name]) => name)).toEqual([]);
 });

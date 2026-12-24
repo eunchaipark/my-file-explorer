@@ -37,7 +37,7 @@ export class ThumbShelf {
   private running = 0;
   private held = 0;
 
-  constructor(private readonly drop: (thumb: Thumb) => void, private readonly atOnce = AT_ONCE, private readonly room = ROOM) {}
+  constructor(private readonly atOnce = AT_ONCE, private readonly room = ROOM) {}
 
   /** 만들어 둔 것. 만들 수 없는 파일이면 null, 아직 모르면 undefined */
   peek(key: string): Thumb | null | undefined {
@@ -105,7 +105,6 @@ export class ThumbShelf {
       if (this.held <= this.room || old === key) break;
       this.made.delete(old);
       this.held -= dropped?.bytes ?? NOTE;
-      if (dropped) this.drop(dropped);
     }
     if (this.latest.size > this.made.size * 2 + 100) {
       for (const [name, at] of this.latest) if (!this.made.has(at)) this.latest.delete(name);
@@ -123,6 +122,15 @@ export function sideOf(box: number, ratio: number): number {
 export function fitIn(box: number, { width, height }: Pick<Thumb, 'width' | 'height'>): { width: number; height: number } {
   const scale = Math.min(1, box / width, box / height);
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+}
+
+/** 그림을 통째로 적은 주소. 따로 읽어 올 것이 없어서, 스크롤하는 동안 수십 장이 한꺼번에 나와도 주고받는 일로 막히지 않는다. */
+export function inline(file: ArrayBuffer, type: string): string {
+  const bytes = new Uint8Array(file) as Uint8Array & { toBase64?: () => string };
+  if (bytes.toBase64) return `data:${type};base64,${bytes.toBase64()}`;
+  let text = '';
+  for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return `data:${type};base64,${btoa(text)}`;
 }
 
 /** 핵심이 준 그림(PNG)의 머리에 적힌 크기와, 비치는 데가 있는지 */

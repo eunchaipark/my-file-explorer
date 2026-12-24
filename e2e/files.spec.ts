@@ -66,7 +66,7 @@ test('같은 이름이 여러 개면 모아서 묻고 따로 고를 수 있다',
   await dialog.getByRole('group', { name: '모두에 적용' }).getByRole('button', { name: '바꾸기' }).click();
   await dialog.getByRole('group', { name: '2.txt 처리 방법' }).getByRole('button', { name: '건너뛰기' }).click();
   await dialog.getByRole('button', { name: '계속' }).click();
-  await expect.poll(() => readFileSync(app.path('B/3.txt'), 'utf8')).toBe('새3');
+  await expect.poll(() => app.read('B/3.txt')).toBe('새3');
   expect(readFileSync(app.path('B/1.txt'), 'utf8')).toBe('새1');
   expect(readFileSync(app.path('B/2.txt'), 'utf8')).toBe('옛2');
   expect(app.has('A/2.txt')).toBe(true);
@@ -143,6 +143,92 @@ test('이름 바꾸기나 붙여넣기가 끝나기 전에 다른 것을 고르�
   await page.keyboard.press('Control+v');
   await page.getByRole('dialog').getByRole('button', { name: '둘 다 보관' }).click();
   await expect.poll(() => app.selected()).toEqual(['하 (2).txt']);
+});
+
+test('이름을 바꾸면 옛 이름이 도로 보이지 않고, 답이 늦어도 다른 일을 할 수 있다', async ({ app }) => {
+  app.files({ 'A/가.txt': '', 'A/나.txt': '', 'A/다.txt': '' });
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('A'));
+  // 큰 폴더처럼 목록은 늦게 다시 읽히고, 꺼진 컴퓨터처럼 이름은 시킬 때까지 바뀌지 않게 한다.
+  await page.evaluate(() => {
+    const held = window as unknown as { __core: (cmd: string, args: unknown) => Promise<unknown>; __let: () => void };
+    const core = held.__core;
+    const answered = new Promise<void>((done) => (held.__let = done));
+    held.__core = async (cmd, args) => {
+      if (cmd === 'list_dir') await new Promise((done) => setTimeout(done, 500));
+      if (cmd === 'rename' && (args as { name: string }).name.startsWith('늦게')) await answered;
+      return core(cmd, args);
+    };
+  });
+  const field = page.getByLabel('새 이름');
+  await app.row('가.txt').click();
+  await page.keyboard.press('F2');
+  await field.fill('바로 바뀐 것.txt');
+  const seen = page.evaluate(() => new Promise<string[]>((done) => {
+    const names: string[] = [];
+    const until = performance.now() + 900;
+    const look = () => {
+      names.push(...[...document.querySelectorAll('.row')].flatMap((row) => row.querySelector<HTMLElement>('.grip [data-tip]')?.dataset.tip ?? []));
+      if (performance.now() < until) requestAnimationFrame(look);
+      else done([...new Set(names)]);
+    };
+    requestAnimationFrame(look);
+  }));
+  await field.press('Enter');
+  expect((await seen).sort()).toEqual(['나.txt', '다.txt', '바로 바뀐 것.txt']);
+  expect(await app.selected()).toEqual(['바로 바뀐 것.txt']);
+
+  await app.row('나.txt').click();
+  await page.keyboard.press('F2');
+  await field.fill('늦게 바뀐 것.txt');
+  await field.press('Enter');
+  await expect(field).toHaveAttribute('aria-busy', 'true');
+  await expect(field).not.toBeFocused();
+  await page.keyboard.press('End');
+  await expect.poll(() => app.selected()).toEqual(['바로 바뀐 것.txt']);
+  await page.evaluate(() => (window as unknown as { __let: () => void }).__let());
+  await expect(app.row('늦게 바뀐 것.txt')).toBeVisible();
+  await expect(field).toHaveCount(0);
+  expect(await app.selected()).toEqual(['바로 바뀐 것.txt']);
+});
+
+test('이름을 고치다가 단축키를 누르면 고친 데까지 쓰고 그 일을 한다', async ({ app }) => {
+  app.files({ 'A/가.txt': '', 'A/나.txt': '' });
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('A'));
+  await app.row('가.txt').click();
+  await page.keyboard.press('F2');
+  await page.keyboard.type('고친 이름');
+  await page.keyboard.press('Control+t');
+  await expect(page.locator('.tab')).toHaveText(['A', '홈']);
+  await page.keyboard.press('Control+1');
+  await expect(app.row('고친 이름.txt')).toBeVisible();
+  await expect(page.getByLabel('새 이름')).toHaveCount(0);
+});
+
+test('지우자마자 되돌리면 그 앞에 한 일이 아니라 지운 것이 돌아온다', async ({ app }) => {
+  app.files({ 'A/가.txt': '', 'A/나.txt': '', 'A/다.txt': '' });
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('A'));
+  await app.row('가.txt').click();
+  await page.keyboard.press('F2');
+  await page.getByLabel('새 이름').fill('바꿈.txt');
+  await page.keyboard.press('Enter');
+  await expect(app.row('바꿈.txt')).toBeVisible();
+  for (const name of ['나.txt', '다.txt']) {
+    await app.row(name).click();
+    await page.keyboard.press('Delete');
+    await page.keyboard.press('Control+z');
+    await expect(page.locator('.status')).toContainText('항목 3개');
+    await expect.poll(() => app.has(`A/${name}`)).toBe(true);
+    expect(app.has('A/바꿈.txt')).toBe(true);
+  }
+  // 이어서 누르면 그다음 것이 되돌아온다.
+  await page.keyboard.press('Control+z');
+  await expect(app.row('가.txt')).toBeVisible();
 });
 
 test('새 폴더를 만들면 바로 이름을 적고, 지운 것은 휴지통에서 복원한다', async ({ app }) => {

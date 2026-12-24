@@ -22,7 +22,7 @@ import { hasPreview } from './lib/preview';
 import { directionOf, SORT_KEYS, startsDescending } from './lib/views';
 import { changeSettings, changeView, connectionOf, core, isFavorite, isRemote, placeName } from './state/core';
 import { readDir } from './state/dirs';
-import { programsOf, refreshHome, refreshTrash } from './state/places';
+import { askProgramsAgain, programsOf, refreshHome, refreshTrash } from './state/places';
 import { canStep, closePreview, previewFile, stepPreview, useViewer } from './state/preview';
 import { shownList } from './state/shown';
 import * as tabs from './state/tabs';
@@ -126,7 +126,10 @@ export function programChoices(path: string, found: Programs): MenuEntry[] {
     ...found.others.map((program): MenuItem => ({ label: `${toward(program.name)} 열기`, icon: ExternalLink, run: pick(program.id) })),
     '-',
     { label: '다른 프로그램 고르기', icon: AppWindow, run: pick(null) },
-    { label: '기본 프로그램 바꾸기', icon: ArrowLeftRight, run: () => void host.changeProgram(path).catch(report) },
+    {
+      label: '기본 프로그램 바꾸기', icon: ArrowLeftRight,
+      run: () => void host.changeProgram(path).catch(report).finally(() => askProgramsAgain(path)),
+    },
   );
 }
 
@@ -290,18 +293,24 @@ const groupItems = (pane: Pane, view: FolderView): MenuItem => ({
   ),
 });
 
-let templates: NewTemplate[] | null = null;
+let templates: Promise<NewTemplate[]> | null = null;
+const newTemplates = () => (templates ??= host.newTemplates().catch(() => []));
+
+/** 메뉴에 적을 것 가운데 Windows에 물어봐야 하는 것은 미리 물어 둔다. 처음에는 오래 걸린다. */
+export const askAhead = () => void newTemplates();
+/** 오른쪽 버튼을 누르고 떼는 사이에, 그 파일의 메뉴에 적을 것을 물어 둔다. */
+export const askAbout = (entry: Entry) => entry.isDir || isShortcut(entry.name) || isProgram(entry.name) || void programsOf(entry.path);
 
 async function newItems(dir: string): Promise<MenuItem | false> {
   if (locked([dir])) return false;
-  templates ??= await host.newTemplates().catch(() => []);
+  const kinds = await newTemplates();
   return {
     label: '새로 만들기', icon: FilePlus,
     items: menu(
       { label: '폴더', icon: FolderPlus, keys: 'Ctrl+Shift+N', run: () => void act.newFolder(dir) },
       core().onWindows && { label: '바로 가기', icon: FileSymlink, run: () => act.newShortcut(dir) },
       '-',
-      ...templates.map(({ ext, name }): MenuItem => ({
+      ...kinds.map(({ ext, name }): MenuItem => ({
         label: name, icon: kindOf({ name: `a${ext}`, isDir: false }).icon, run: () => void act.newFile(dir, ext),
       })),
     ),

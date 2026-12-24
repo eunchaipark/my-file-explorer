@@ -16,6 +16,8 @@ import { forgetDrag, listenOutsideDrops, wasDrag } from './drag';
 import { catchUp, listenToCore } from './events';
 import { listenToKeys } from './keys';
 import { appWindow, host } from './lib/host';
+import { setStage } from './lib/motion';
+import { askAhead } from './menus';
 import { applyBoot, core, useCore } from './state/core';
 import { watchPanel } from './state/panel';
 import { applyTextScale } from './state/scale';
@@ -48,6 +50,10 @@ async function start() {
   watchPanel();
   root.render(<App onReady={() => void host.ready()} />);
   void listenOutsideDrops();
+  requestIdleCallback(() => {
+    setStage();
+    askAhead();
+  }, { timeout: 2000 });
   if (boot.updated) notify(`${boot.update.version} 버전으로 업데이트했습니다`);
 }
 

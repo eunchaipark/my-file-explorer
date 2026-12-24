@@ -185,9 +185,8 @@ input::-ms-reveal, input::-ms-clear { display: none; }
 @keyframes from-right { from { opacity: 0; transform: translateX(28px); } }
 @keyframes from-left { from { opacity: 0; transform: translateX(-28px); } }
 @keyframes from-below { from { opacity: 0; transform: translateY(16px) scale(0.96); } }
-/* 메뉴가 버튼 쪽에서부터 펼쳐진다. 깎는 자리를 넉넉히 두어 그림자는 잘리지 않는다. */
-@keyframes unroll-down { from { opacity: 0; clip-path: inset(-48px -48px 70% -48px); transform: translateY(-10px); } to { clip-path: inset(-48px); } }
-@keyframes unroll-up { from { opacity: 0; clip-path: inset(70% -48px -48px -48px); transform: translateY(10px); } to { clip-path: inset(-48px); } }
+/* 메뉴가 누른 쪽에서 밀려 나온다. 자리와 투명도만 바꾸면 장면마다 다시 칠하지 않아, 다른 일로 바쁠 때도 끊기지 않는다. */
+@keyframes come-out { from { opacity: 0; translate: var(--from, 0 -10px); } }
 @keyframes appear { from { opacity: 0; } }
 
 /* 설정에서 ‘부드럽게 움직이기’를 껐을 때. Windows의 애니메이션 설정은 원격으로 접속하면 저절로 꺼지기도 해서 따르지 않는다. */

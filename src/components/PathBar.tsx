@@ -11,7 +11,7 @@ import { focusList, returnFocus } from '../state/shown';
 import { focusPane, folder, go, openTab, pathOf, placeOf, type Pane } from '../state/tabs';
 import { openMenu, report, useUi } from '../state/ui';
 import { Button, IconButton, useLate } from './parts';
-import { useSize } from './useSize';
+import { useRoom } from './useSize';
 
 const pen = document.createElement('canvas').getContext('2d')!;
 
@@ -62,7 +62,7 @@ const typePath = (pane: Pane) => {
 function Crumbs({ pane, path }: { pane: Pane; path: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const star = useRef<HTMLButtonElement>(null);
-  const { width } = useSize(ref);
+  const { width } = useRoom(ref, true);
   const scale = useScale((state) => state.value);
   const favorite = useCore((state) => isFavorite(state, path));
   const [fonts, setFonts] = useState(0);

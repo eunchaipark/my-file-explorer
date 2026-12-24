@@ -14,13 +14,11 @@ export interface Strip {
   count: number;
 }
 
-export interface Layout {
+/** 칸의 크기와 보기만으로 정해지는 것. 너비가 조금 바뀌어도 대개 그대로라서, 그러면 줄을 다시 놓지 않는다. */
+export interface Frame {
   mode: ViewMode;
   /** ‘목록’ 보기는 아래로 채운 다음 옆으로 넘어간다. */
   sideways: boolean;
-  strips: Strip[];
-  /** 묶음마다 시작하는 자리. 마지막은 전체 길이다. */
-  starts: number[];
   cols: number;
   /** 한 묶음에 들어가는 만큼 */
   per: number;
@@ -31,6 +29,12 @@ export interface Layout {
   head: number;
   /** 목록 양쪽 여백 */
   edge: number;
+}
+
+export interface Layout extends Frame {
+  strips: Strip[];
+  /** 묶음마다 시작하는 자리. 마지막은 전체 길이다. */
+  starts: number[];
 }
 
 export interface Box {
@@ -50,7 +54,9 @@ interface Room {
 /** 목록 양쪽 여백. 좁은 단에서는 반만 둔다. styles/list.css와 같다. */
 export const EDGE = 16;
 
-export function makeLayout(mode: ViewMode, groups: Group[], room: Room): Layout {
+const isGrouped = (groups: Group[]) => groups.some((group) => group.label);
+
+export function frameOf(mode: ViewMode, groups: Group[], room: Room): Frame {
   const size = (fixed: number, text: number) => Math.round(fixed + text * room.scale);
   const row = room.compact ? size(4, 20) : size(12, 20);
   const head = size(12, 20);
@@ -81,9 +87,14 @@ export function makeLayout(mode: ViewMode, groups: Group[], room: Room): Layout 
   })();
 
   const sideways = mode === 'list';
-  const grouped = groups.some((group) => group.label);
   // 가로로 넘어가는 보기에서는 창 높이에 들어가는 만큼이 한 칸이다.
-  const per = sideways ? Math.max(1, Math.floor((room.height - (grouped ? head : 0)) / row)) : cols;
+  const per = sideways ? Math.max(1, Math.floor((room.height - (isGrouped(groups) ? head : 0)) / row)) : cols;
+  return { mode, sideways, cols, per, row: height, width: Math.min(size(60, 200), Math.max(1, inner)), head, edge };
+}
+
+export function layOut(frame: Frame, groups: Group[]): Layout {
+  const { sideways, per } = frame;
+  const grouped = isGrouped(groups);
   const strips: Strip[] = [];
   let from = 0;
   for (const group of groups) {
@@ -97,10 +108,12 @@ export function makeLayout(mode: ViewMode, groups: Group[], room: Room): Layout 
     }
     from += group.entries.length;
   }
-  const layout: Layout = { mode, sideways, strips, starts: [0], cols, per, row: height, width: Math.min(size(60, 200), Math.max(1, inner)), head, edge };
+  const layout: Layout = { ...frame, strips, starts: [0] };
   strips.forEach((_, at) => layout.starts.push(layout.starts[at]! + stripSize(layout, at)));
   return layout;
 }
+
+export const makeLayout = (mode: ViewMode, groups: Group[], room: Room): Layout => layOut(frameOf(mode, groups, room), groups);
 
 /** 든 것이 같으면 모두 같은 자리에 놓이는지 */
 export const sameShape = (a: Layout, b: Layout) =>

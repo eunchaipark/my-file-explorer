@@ -129,6 +129,17 @@ describe('정렬과 묶기', () => {
     expect(names(sortEntries(list, 'size', true))).toEqual(['다', '가', '나']);
   });
 
+  it('조금 바뀐 목록도 처음부터 정렬한 것과 같다', () => {
+    const letters = ['가', '나', 'b', 'A', '10', '9', '파일 '];
+    const make = (i: number) => entry(`${letters[(i * 5) % 7]}${(i * 37) % 101}.${['txt', 'png', 'pdf'][i % 3]}`, { isDir: i % 11 === 0, size: (i * 13) % 17, modified: (i * 7) % 23 });
+    const list = Array.from({ length: 200 }, (_, i) => make(i));
+    sortEntries(list, 'name', false);
+    const changed = [...list.slice(0, 60), ...list.slice(75), ...Array.from({ length: 9 }, (_, i) => make(300 + i))].map((one, i) => (i % 50 === 3 ? { ...one, name: `바뀐 ${i}.txt`, path: `C:\\바뀐 ${i}.txt` } : one));
+    for (const key of ['name', 'kind', 'size', 'modified'] as const) {
+      for (const descending of [false, true]) expect(names(sortEntries(changed, key, descending))).toEqual(names(sortEntries(structuredClone(changed), key, descending)));
+    }
+  });
+
   it('첫 글자로 묶는다', () => {
     const view = { mode: 'details', sort: 'name', descending: false, group: 'name', columns: [] } as const;
     const groups = groupEntries(['까치', '가방', 'zip', '7월', '하늘'].map((name) => entry(name)), { ...view, columns: [] });

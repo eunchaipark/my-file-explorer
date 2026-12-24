@@ -5,10 +5,10 @@ import { host } from '../lib/host';
 import { hasOwnIcon } from '../lib/kinds';
 import { extOf, pathKey } from '../lib/paths';
 import { isTooBig, viewerOf } from '../lib/preview';
-import { readPng, ThumbShelf, type Thumb } from '../lib/thumbs';
+import { inline, readPng, ThumbShelf, type Thumb } from '../lib/thumbs';
 import { isRemote } from './core';
 
-const shelf = new ThumbShelf((old) => URL.revokeObjectURL(old.url));
+const shelf = new ThumbShelf();
 
 /** 화면이 직접 줄이는 그림의 가장 큰 크기 */
 const DRAWN = 10 * 1024 * 1024;
@@ -28,12 +28,15 @@ export function thumbOf(entry: Entry, side: number): { thumb: Thumb | undefined;
 export const wantThumb = (entry: Entry, side: number, done: () => void) =>
   shelf.want(pathKey(entry.path), keyOf(entry, side), () => make(entry, side), done);
 
-const pack = (blob: Blob, about: Pick<Thumb, 'width' | 'height' | 'clear'>): Thumb => ({ ...about, url: URL.createObjectURL(blob), bytes: blob.size });
+function pack(file: ArrayBuffer, type: string, about: Pick<Thumb, 'width' | 'height' | 'clear'>): Thumb {
+  const url = inline(file, type);
+  return { ...about, url, bytes: url.length };
+}
 
 async function make(entry: Entry, side: number): Promise<Thumb | null> {
   if (extOf(entry.name) !== 'svg') {
     const file = await host.thumbnail(entry.path, side);
-    if (file.byteLength) return pack(new Blob([file], { type: 'image/png' }), readPng(file));
+    if (file.byteLength) return pack(file, 'image/png', readPng(file));
   }
   // Windows가 만들지 못하는 것은 미리보기와 같은 방법으로 직접 그린다.
   const kind = viewerOf(entry.name);
@@ -47,17 +50,11 @@ async function make(entry: Entry, side: number): Promise<Thumb | null> {
 /** 선으로 된 그림은 줄이지 않고 그대로 쓴다. 늘려도 흐려지지 않는다. */
 async function vector(file: ArrayBuffer, side: number): Promise<Thumb> {
   const picture = new Image();
-  const blob = new Blob([file], { type: 'image/svg+xml' });
-  picture.src = URL.createObjectURL(blob);
-  try {
-    await picture.decode();
-    const [width, height] = [picture.naturalWidth || 1, picture.naturalHeight || 1];
-    const scale = side / Math.max(width, height);
-    return { url: picture.src, width: width * scale, height: height * scale, clear: true, bytes: blob.size };
-  } catch (error) {
-    URL.revokeObjectURL(picture.src);
-    throw error;
-  }
+  picture.src = inline(file, 'image/svg+xml');
+  await picture.decode();
+  const [width, height] = [picture.naturalWidth || 1, picture.naturalHeight || 1];
+  const scale = side / Math.max(width, height);
+  return { url: picture.src, width: width * scale, height: height * scale, clear: true, bytes: picture.src.length };
 }
 
 async function shrunk(file: ArrayBuffer, side: number): Promise<Thumb> {
@@ -70,7 +67,8 @@ async function shrunk(file: ArrayBuffer, side: number): Promise<Thumb> {
   picture.close();
   const { data } = pen.getImageData(0, 0, canvas.width, canvas.height);
   const clear = data.some((value, i) => i % 4 === 3 && value < 255);
-  return pack(await canvas.convertToBlob({ type: 'image/webp', quality: 0.85 }), { width: canvas.width, height: canvas.height, clear });
+  const made = await canvas.convertToBlob({ type: 'image/webp', quality: 0.85 });
+  return pack(await made.arrayBuffer(), made.type, { width: canvas.width, height: canvas.height, clear });
 }
 
 /** 쪽을 그리는 일은 화면이 하므로, 목록을 굴리는 데 걸리지 않게 한가할 때 하나씩 한다. */
@@ -86,7 +84,7 @@ function firstPage(entry: Entry, side: number): Promise<Thumb | null> {
       const canvas = document.createElement('canvas');
       await doc.draw(0, canvas, side / Math.max(width, height), never);
       const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/webp', 0.85));
-      return blob && pack(blob, { width: canvas.width, height: canvas.height, clear: false });
+      return blob && pack(await blob.arrayBuffer(), blob.type, { width: canvas.width, height: canvas.height, clear: false });
     } finally {
       doc.close();
     }
