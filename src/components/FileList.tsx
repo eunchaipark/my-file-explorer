@@ -10,24 +10,30 @@ import { jamo, startsWith } from '../lib/hangul';
 import { kindOf } from '../lib/kinds';
 import { boxOf, EDGE, inArea, makeLayout, stepFrom, stripOf, stripSize, type Box, type Layout } from '../lib/layout';
 import { MOVE, usePassing, useSoftChange } from '../lib/motion';
-import { pathKey } from '../lib/paths';
+import { outermost, pathKey } from '../lib/paths';
 import type { Group } from '../lib/sort';
+import type { Unfolded } from '../lib/unfold';
 import { useCore } from '../state/core';
 import { grow, useScale } from '../state/scale';
 import { registerList, type ShownList } from '../state/shown';
 import {
-  focusPane, folder, isShown, openTab, placeOf, rememberScroll, scrollOf, setSelection, useTabs, type Pane,
+  focusPane, folder, isShown, openTab, placeOf, rememberScroll, scrollOf, setSelection, unfolded, useTabs, type Pane,
 } from '../state/tabs';
 import { closeMenu, useUi, type At } from '../state/ui';
 import { ColumnHeader } from './ColumnHeader';
 import { useDocked } from './Dock';
 import { FileRow, type ListColumn } from './FileRow';
+import { useCurtain } from './useCurtain';
 import { useSize } from './useSize';
 
 export interface FileListProps {
   pane: Pane;
   groups: Group[];
   view: FolderView;
+  /** 트리로 볼 때, 줄마다 어디에 있는지 */
+  tree?: Unfolded;
+  /** 무엇을 펼쳐 두었는지. 달라지면 아래에 있던 것이 밀려 내려가거나 올라온다. */
+  open?: string;
   columns: ListColumn[];
   /** 파일을 빈 곳에 놓으면 들어갈 폴더 */
   dir: string | null;
@@ -57,14 +63,17 @@ function fitColumns(columns: ListColumn[], room: number, scale: number): ListCol
   return list;
 }
 
-/** 파일이 옮겨져 빠진 자리를 아래 줄이 메우는 동안만 참이다. 폴더를 옮기거나 정렬을 바꿀 때는 움직이지 않는다. */
-function useSettling(entries: Entry[], shape: string, ready: boolean): boolean {
+/**
+ * 파일이 옮겨져 빠진 자리를 아래 줄이 메우는 동안만 참이다. 폴더를 옮기거나 정렬을 바꿀 때는 움직이지 않는다.
+ * `covered`는 펼치고 접는 움직임이 그 위를 덮고 있는지다.
+ */
+function useSettling(entries: Entry[], shape: string, ready: boolean, covered: boolean): boolean {
   const last = useRef({ entries, shape, ready, until: 0 });
   const [, redraw] = useState(0);
   if (last.current.entries !== entries) {
     const { shape: before, ready: settled, until } = last.current;
     const moves = settled && before === shape;
-    last.current = { entries, shape, ready, until: moves ? performance.now() + MOVE + 40 : until };
+    last.current = { entries, shape, ready, until: covered ? 0 : moves ? performance.now() + MOVE + 40 : until };
   } else {
     last.current.shape = shape;
     last.current.ready = ready;
@@ -79,7 +88,7 @@ function useSettling(entries: Entry[], shape: string, ready: boolean): boolean {
 }
 
 export function FileList(props: FileListProps) {
-  const { pane, groups, view, columns, dir, ready, onOpen, onMenu } = props;
+  const { pane, groups, view, tree, columns, dir, ready, onOpen, onMenu } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const typed = useRef<HTMLInputElement>(null);
   const { width, height } = useSize(scroller);
@@ -96,19 +105,22 @@ export function FileList(props: FileListProps) {
   const indexOf = useMemo(() => new Map(entries.map((entry, i) => [entry.path, i])), [entries]);
   const cut = useMemo(() => new Set(clipboard.cut ? clipboard.paths.map(pathKey) : []), [clipboard]);
 
-  const header = view.mode === 'details' && props.onSort !== undefined;
+  const header = (view.mode === 'details' || view.mode === 'tree') && props.onSort !== undefined;
   const bar = grow(28, 20, scale);
   const top = bar + (header ? grow(20, 20, scale) : 8);
   const layout = useMemo(
     () => makeLayout(view.mode, groups, { width, height: height - bar - 20, scale, compact }),
     [view.mode, groups, width, height, bar, scale, compact],
   );
-  const shownColumns = useMemo(() => fitColumns(columns, width, scale), [columns, width, scale]);
+  // 트리에서는 몇 단계 밀려도 이름이 들어갈 자리를 남긴다. 펼칠 때마다 열이 나왔다 들어갔다 하지 않게 늘 같은 만큼 뺀다.
+  const shownColumns = useMemo(() => fitColumns(columns, width - (tree ? 84 * scale : 0), scale), [columns, width, tree !== undefined, scale]);
   const rows = useRef<HTMLDivElement>(null);
   usePassing(scroller, rows, () => isShown(pane.id));
   // 나란히 보면 열이 줄어들므로 그때도 부드럽게 바꾼다.
   useSoftChange(rows, `${view.mode}|${view.sort}|${view.descending}|${view.group}|${header}`);
-  const settling = useSettling(entries, `${view.mode}|${view.sort}|${view.descending}|${view.group}|${pane.query}|${width}`, ready);
+  const shape = `${view.mode}|${view.sort}|${view.descending}|${view.group}|${pane.query}|${width}`;
+  const covered = useCurtain(rows, scroller, header ? top : bar, { layout, entries, shape, open: props.open ?? '' });
+  const settling = useSettling(entries, shape, ready, covered);
 
   const keyOf = useCallback(
     (index: number) => {
@@ -131,6 +143,10 @@ export function FileList(props: FileListProps) {
     scrollPaddingEnd: layout.sideways ? EDGE : docked ? 72 : 8,
   });
   const startOf = (strip: number) => virtual.measurementsCache[strip]?.start ?? 0;
+  const total = virtual.getTotalSize();
+  const below = docked ? 72 : 8;
+  // 목록이 짧아지면 브라우저가 스크롤을 당긴다. 당겨질 자리의 줄을 미리 그려 두지 않으면 잠깐 빈다.
+  if (!layout.sideways) virtual.scrollOffset = Math.min(virtual.scrollOffset ?? 0, Math.max(top + total + below - height, 0));
 
   // ── 처음 자리 ────────────────────────────────────────────────
 
@@ -186,6 +202,7 @@ export function FileList(props: FileListProps) {
       virtual.scrollToIndex(first ? 0 : strip, { align: 'auto' });
     },
     focus: () => typed.current?.focus({ preventScroll: true }),
+    nodes: tree?.nodes,
     pointOf: (index) => {
       const element = scroller.current!;
       const box = boxOf(layout, index, startOf, width);
@@ -203,6 +220,9 @@ export function FileList(props: FileListProps) {
       registerList(pane.id, {
         get entries() {
           return latest.current.entries;
+        },
+        get nodes() {
+          return latest.current.nodes;
         },
         step: (...args) => latest.current.step(...args),
         page: (...args) => latest.current.page(...args),
@@ -284,6 +304,11 @@ export function FileList(props: FileListProps) {
     const held = event.ctrlKey || event.shiftKey;
     const isSelected = entry !== undefined && selected.has(entry.path);
     again.current = false;
+    if (entry && event.button === 0 && (event.target as Element).closest('[data-twist]')) {
+      // 화살표는 펼치고 접기만 한다. 골라 둔 것은 그대로다.
+      pressed.current = null;
+      return act.toggleFold(pane.id, entry.path, event.altKey || event.ctrlKey);
+    }
     if (event.button === 1) {
       event.preventDefault();
       if (entry?.isDir) openTab(folder(entry.path), { activate: false });
@@ -315,7 +340,7 @@ export function FileList(props: FileListProps) {
       const shown = { name: first.name.normalize('NFC'), icon: kindOf(first).icon };
       if (place === 'network') return { kind: 'place', place: folder(first.path), ...shown };
       return {
-        kind: 'files', paths: chosen.map((item) => item.path), allFolders: chosen.every((item) => item.isDir),
+        kind: 'files', paths: outermost(chosen.map((item) => item.path)), allFolders: chosen.every((item) => item.isDir),
         ...shown, byRight: event.button === 2,
       };
     });
@@ -326,7 +351,7 @@ export function FileList(props: FileListProps) {
     const index = rowAt(event);
     const entry = entries[index];
     if (event.detail === 1) firstPressed.current = pressed.current;
-    if (!entry || wasDrag() || (event.target as Element).closest('[data-check], input')) return;
+    if (!entry || wasDrag() || (event.target as Element).closest('[data-check], [data-twist], input')) return;
     const held = event.ctrlKey || event.shiftKey;
     if (again.current) {
       const alone = now().selected.size === 1;
@@ -424,9 +449,8 @@ export function FileList(props: FileListProps) {
 
   // ── 그리기 ───────────────────────────────────────────────────
 
-  const total = virtual.getTotalSize();
   const cols = `minmax(0, 1fr)${shownColumns.map((column) => ` ${column.width / 10}rem`).join('')}`;
-  const style = { '--row': `${layout.row}px`, '--cols': cols } as CSSProperties;
+  const style = { '--row': `${layout.row}px`, '--cols': cols, '--deepest': tree?.deepest || undefined } as CSSProperties;
 
   return (
     <div
@@ -449,7 +473,7 @@ export function FileList(props: FileListProps) {
       <div
         ref={scroller}
         className="scroller"
-        role="listbox"
+        role={tree ? 'tree' : 'listbox'}
         aria-multiselectable
         data-scroll
         data-pane-body
@@ -462,11 +486,17 @@ export function FileList(props: FileListProps) {
         onContextMenu={menu}
       >
         {header && (
-          <ColumnHeader view={view} columns={shownColumns} onSort={props.onSort!} onResize={props.onResize} />
+          <ColumnHeader
+            view={view} columns={shownColumns} onSort={props.onSort!} onResize={props.onResize}
+            folds={tree && { any: unfolded(pane).length > 0, toggle: () => act.toggleAll(pane.id) }}
+          />
         )}
-        <div ref={rows} className="rows" style={layout.sideways ? { width: total + EDGE * 2, height: height - bar - 20, marginTop: 8 } : { height: total, marginTop: header ? 0 : 8, marginBottom: docked ? 72 : 8 }}>
+        <div ref={rows} className="rows" style={layout.sideways ? { width: total + EDGE * 2, height: height - bar - 20, marginTop: 8 } : { height: total, marginTop: header ? 0 : 8, marginBottom: below }}>
           {virtual.getVirtualItems().map((item) => (
-            <StripView key={item.key} {...{ layout, entries, pane, cut, renaming }} index={item.index} columns={shownColumns} checkbox={checkboxes} start={item.start - (layout.sideways ? 0 : top)} />
+            <StripView
+              key={item.key} {...{ layout, entries, pane, cut, renaming }} nodes={tree?.nodes} index={item.index} columns={shownColumns}
+              checkbox={checkboxes} start={item.start - (layout.sideways ? 0 : top)}
+            />
           ))}
         </div>
         {marquee && <div className="marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }} />}
@@ -480,6 +510,7 @@ interface StripProps {
   index: number;
   start: number;
   entries: Entry[];
+  nodes: Unfolded['nodes'] | undefined;
   pane: Pane;
   columns: ListColumn[];
   cut: Set<string>;
@@ -487,13 +518,13 @@ interface StripProps {
   checkbox: boolean;
 }
 
-function StripView({ layout, index, start, entries, pane, columns, cut, renaming, checkbox }: StripProps) {
+function StripView({ layout, index, start, entries, nodes, pane, columns, cut, renaming, checkbox }: StripProps) {
   const strip = layout.strips[index]!;
   const style: CSSProperties = layout.sideways
     ? { transform: `translateX(${start}px)`, width: layout.width }
     : { transform: `translateY(${start}px)`, gridTemplateColumns: `repeat(${layout.cols}, minmax(0, 1fr))` };
   return (
-    <div className="strip" style={style}>
+    <div className="strip" style={style} data-strip={index}>
       {strip.label !== null && <div className="group">{strip.label}</div>}
       {entries.slice(strip.from, strip.from + strip.count).map((entry, i) => (
         <FileRow
@@ -508,6 +539,7 @@ function StripView({ layout, index, start, entries, pane, columns, cut, renaming
           cut={cut.size > 0 && cut.has(pathKey(entry.path))}
           renaming={renaming === entry.path}
           checkbox={checkbox}
+          node={nodes?.get(entry.path)}
         />
       ))}
     </div>

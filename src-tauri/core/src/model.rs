@@ -211,6 +211,10 @@ pub enum ViewMode {
     Details,
     Tiles,
     Content,
+    /// 폴더를 그 자리에서 펼쳐 여러 단계를 한 목록으로 본다
+    Tree,
+    /// 위 폴더부터 고른 폴더의 안까지 옆으로 나란히 본다
+    Columns,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -233,7 +237,7 @@ pub struct Column {
     pub visible: bool,
 }
 
-/// 폴더마다 기억하는 보기 방식
+/// 폴더 하나를 보여 주는 방식
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 #[ts(export, export_to = "core.ts")]
@@ -259,6 +263,44 @@ impl Default for FolderView {
                 column(SortKey::Kind, 100, true),
                 column(SortKey::Size, 80, true),
             ],
+        }
+    }
+}
+
+/// 정렬과 묶기
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct Order {
+    pub sort: SortKey,
+    pub descending: bool,
+    pub group: Option<SortKey>,
+}
+
+/// 사용자가 이 폴더에서 바꾼 것만 적는다. 나머지는 위 폴더에서 바꾼 것을, 그것도 없으면 기본 보기를 따른다
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export, export_to = "core.ts")]
+pub struct ViewChange {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mode: Option<ViewMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub order: Option<Order>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub columns: Option<Vec<Column>>,
+}
+
+impl ViewChange {
+    /// 보기를 통째로 적어 두던 때의 것에서 기본 보기와 다른 것만 남긴다.
+    pub fn between(default: &FolderView, view: FolderView) -> Self {
+        let order = |view: &FolderView| Order { sort: view.sort, descending: view.descending, group: view.group };
+        Self {
+            mode: (view.mode != default.mode).then_some(view.mode),
+            order: (order(&view) != order(default)).then(|| order(&view)),
+            columns: (view.columns != default.columns).then_some(view.columns),
         }
     }
 }
@@ -312,6 +354,8 @@ pub struct Settings {
     pub sidebar: Vec<SidebarSection>,
     /// 폴더마다 따로 정하지 않았을 때의 보기
     pub default_view: FolderView,
+    /// 단으로 볼 때 한 단의 너비. 글자 크기 100%일 때의 값
+    pub column_width: u32,
 }
 
 impl Default for Settings {
@@ -334,6 +378,7 @@ impl Default for Settings {
                 .map(SidebarSection::from)
                 .into(),
             default_view: FolderView::default(),
+            column_width: 240,
         }
     }
 }
@@ -799,7 +844,7 @@ pub struct Boot {
 }
 
 /// 폴더마다 정해 둔 보기. 열쇠는 `paths::key`
-pub type FolderViews = std::collections::BTreeMap<String, FolderView>;
+pub type FolderViews = std::collections::BTreeMap<String, ViewChange>;
 
 /// 핵심에서 모든 창으로 보내는 알림
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]

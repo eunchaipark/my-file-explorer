@@ -4,7 +4,7 @@ import type { Connection, Entry, TransferMode } from './bindings/core';
 import { host, toAppError } from './lib/host';
 import { isShortcut } from './lib/kinds';
 import { explain, explainConnect } from './lib/messages';
-import { computerOf, isInside, isLinux, nameOf, parentOf, pathKey, samePath } from './lib/paths';
+import { computerOf, isInside, isLinux, nameOf, outermost, parentOf, pathKey, samePath } from './lib/paths';
 import { askLogin, mayChange, needsLogin } from './state/connections';
 import { changeSettings, connectionOf, core, diskOf, isFavorite, isRemote } from './state/core';
 import { readDir, useDirs } from './state/dirs';
@@ -13,7 +13,8 @@ import { startMeasuring } from './state/places';
 import { textScale } from './state/scale';
 import { shownList } from './state/shown';
 import {
-  activePane, folder, folderOf, go, openTab, pathOf, pickCount, selectFor, setSelection, tabFor, useTabs, type Pane, type Place,
+  activePane, fold, folder, folderOf, go, isListed, openTab, pathOf, pickCount, selectFor, setSelection, tabFor, unfold, unfolded, useTabs,
+  type Opening, type Pane, type Place,
 } from './state/tabs';
 import { confirm, notify, openDialog, report, useUi } from './state/ui';
 
@@ -118,6 +119,70 @@ export async function openTyped(paneId: string, text: string, wanted: () => bool
 
 export const NOT_A_FOLDER = '이 주소는 파일 목록을 제공하지 않습니다';
 
+// ── 트리 ──────────────────────────────────────────────────────
+
+/** 목록에 나올 폴더인지. 다른 곳을 가리키는 폴더는 안이 끝없이 이어질 수 있어 한꺼번에 펼칠 때는 뺀다. */
+const opensUp = (entry: Entry) => {
+  const { showHidden, showProtected } = core().settings;
+  return entry.isDir && !entry.isLink && (showHidden || !entry.hidden) && (showProtected || !(entry.system && entry.hidden));
+};
+
+/** 한꺼번에 펼치는 폴더의 수 */
+const MOST = 300;
+/** 한 번에 읽는 폴더의 수. 느린 디스크나 다른 컴퓨터를 몰아붙이지 않는다. */
+const AT_ONCE = 16;
+
+/** 이 폴더들을 맨 안쪽까지 펼친다. 바깥에서부터 한 층씩 펼치고, 너무 많으면 거기서 그만둔다. */
+export async function unfoldAll(paneId: string, paths: string[]) {
+  const { turn } = paneById(paneId)!;
+  let level = paths;
+  let count = 0;
+  let opening: Opening | undefined;
+  while (level.length) {
+    const next: string[] = [];
+    for (let at = 0; at < level.length; at += AT_ONCE) {
+      if (count >= MOST) return notify(`폴더가 많아 ${MOST}개까지만 펼쳤습니다`);
+      const some = level.slice(at, at + Math.min(AT_ONCE, MOST - count));
+      count += some.length;
+      opening = await unfold(paneId, some, opening);
+      const pane = paneById(paneId);
+      // 그사이에 다른 곳으로 갔거나 다시 접었으면 그만둔다.
+      if (!pane || pane.turn !== turn || !some.every((path) => unfolded(pane).includes(path))) return;
+      const dirs = useDirs.getState();
+      next.push(...some.flatMap((path) => (dirs[pathKey(path)]?.entries ?? []).filter(opensUp).map((entry) => entry.path)));
+    }
+    level = next;
+  }
+}
+
+/** 트리의 화살표. `deep`이면 안쪽까지 모두 펼치거나 접는다. */
+export function toggleFold(paneId: string, path: string, deep = false) {
+  const open = unfolded(paneById(paneId)!).includes(path);
+  if (open) fold(paneId, [path], deep);
+  else void (deep ? unfoldAll(paneId, [path]) : unfold(paneId, [path]));
+}
+
+/** 하나라도 펼쳤으면 모두 접고, 아니면 모두 펼친다. */
+export function toggleAll(paneId: string) {
+  const pane = paneById(paneId)!;
+  const root = folderOf(pane)!;
+  if (unfolded(pane).length) return fold(paneId, pane.open.filter((path) => isInside(path, root)), true);
+  void unfoldAll(paneId, (useDirs.getState()[pathKey(root)]?.entries ?? []).filter(opensUp).map((entry) => entry.path));
+}
+
+/**
+ * 붙여넣거나 새로 만든 것이 들어갈 폴더. 트리에서 펼친 폴더를 골라 두었으면 그 안이고, 다른 것을 골라 두었으면 그것이 있는 폴더다.
+ * 고른 것이 없으면 보고 있는 폴더다.
+ */
+export function insideOf(pane: Pane): string | null {
+  const root = folderOf(pane);
+  if (root === null || pane.cursor === null || !pane.selected.has(pane.cursor)) return root;
+  const open = unfolded(pane);
+  if (open.includes(pane.cursor)) return pane.cursor;
+  const parent = parentOf(pane.cursor);
+  return open.find((path) => parent !== null && samePath(path, parent)) ?? root;
+}
+
 // ── 연결한 주소 ───────────────────────────────────────────────
 
 /** 네트워크에서 찾은 컴퓨터나 공유 폴더를 등록하는 창 */
@@ -176,8 +241,9 @@ export const isAddress = (path: string) => {
 
 let copied: Promise<void> = Promise.resolve();
 
+/** 폴더와 그 안의 것을 함께 골랐으면 폴더만 다룬다. 아래의 일들도 모두 그렇다. */
 export const copyFiles = (paths: string[], cut: boolean) => {
-  if (paths.length) copied = host.copy(paths, cut).catch(report);
+  if (paths.length) copied = host.copy(outermost(paths), cut).catch(report);
 };
 
 /** 연달아 눌러도 방금 복사한 것을 붙여넣는다. */
@@ -193,7 +259,7 @@ export async function makeLinks(paths: string[], dir: string) {
   if (!paths.length) return;
   const since = pickCount();
   try {
-    selectWhenListed(dir, await host.link(paths, dir), since);
+    selectWhenListed(dir, await host.link(outermost(paths), dir), since);
   } catch (error) {
     report(error);
   }
@@ -211,7 +277,7 @@ export function canDrop(paths: string[], dir: string, mode: TransferMode): boole
 }
 
 export function transfer(mode: TransferMode, paths: string[], dir: string) {
-  if (paths.length) void host.transfer(mode, paths, dir).catch(report);
+  if (paths.length) void host.transfer(mode, outermost(paths), dir).catch(report);
 }
 
 export function chooseFolder(mode: TransferMode, paths: string[]) {
@@ -246,10 +312,11 @@ export const copyPath = (paths: string[]) =>
 /** 휴지통으로 보낸다. 다른 컴퓨터에는 휴지통이 없을 수 있어, 거기서는 되돌릴 수 없다고 알리고 지운다. */
 export function trashFiles(paths: string[]) {
   if (paths.some(isRemote)) return void deleteFiles(paths);
-  if (paths.length) void host.trash(paths).catch(report);
+  if (paths.length) void host.trash(outermost(paths)).catch(report);
 }
 
-export async function deleteFiles(paths: string[]) {
+export async function deleteFiles(chosen: string[]) {
+  const paths = outermost(chosen);
   if (!paths.length || !(await mayChange(paths))) return;
   const what = paths.length === 1 ? `‘${nameOf(paths[0]!)}’ 항목` : `${paths.length}개 항목`;
   const yes = await confirm({ title: `${what}을 완전히 삭제합니다`, body: '되돌릴 수 없습니다.', action: '삭제', danger: true });
@@ -269,7 +336,7 @@ export async function purgeTrash(ids: string[] | null, count: number) {
 export function selectWhenListed(dir: string, paths: string[], since: number, then?: () => void) {
   void readDir(dir).then(() => {
     const pane = activePane();
-    if (!paths.length || pickCount() !== since || !samePath(folderOf(pane) ?? '', dir)) return;
+    if (!paths.length || pickCount() !== since || !isListed(pane, dir)) return;
     const wanted = new Set(paths.map(pathKey));
     const found = useDirs.getState()[pathKey(dir)]?.entries.filter((entry) => wanted.has(pathKey(entry.path))) ?? [];
     if (!found.length) return;
@@ -282,6 +349,9 @@ async function make(dir: string, create: () => Promise<string>) {
   const since = pickCount();
   try {
     const path = await create();
+    // 트리에서 접혀 있는 폴더 안에 만들었으면 펼쳐서 보여 준다.
+    const pane = activePane();
+    if (shownList(pane.id)?.nodes?.get(dir)?.open === false) await unfold(pane.id, [dir]);
     selectWhenListed(dir, [path], since, () => void startRename(activePane().id, path));
   } catch (error) {
     report(error);

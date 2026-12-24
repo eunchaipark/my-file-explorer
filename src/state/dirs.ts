@@ -32,6 +32,8 @@ const reading = new Map<string, Reading>();
 const recency = new Set<string>();
 /** 지금 화면에 있는 폴더. 이것들은 기억에서 지우지 않는다. */
 let shown = new Set<string>();
+/** 그 가운데 안의 폴더를 펼쳐 보고 있는 것 */
+let trees = '';
 
 const empty = (path: string): Dir => ({ path, entries: [], ready: false, listed: false, error: null });
 
@@ -130,10 +132,15 @@ export function onListingPart({ id, entries }: ListingPart) {
   }
 }
 
-/** 이 창에서 보는 폴더가 달라졌다. 안 보게 된 폴더를 아직 읽는 중이면 그만둔다. */
-export function setShown(paths: string[]) {
+/**
+ * 이 창에서 보는 폴더가 달라졌다. 안 보게 된 폴더를 아직 읽는 중이면 그만둔다.
+ * `unfolded`는 그 가운데 안의 폴더를 펼쳐 보고 있는 것이다. 이제 막 보기 시작한 폴더를 돌려준다.
+ */
+export function setShown(paths: string[], unfolded: string[]): string[] {
   const next = new Map(paths.map((path) => [pathKey(path), path]));
-  if (next.size === shown.size && [...next.keys()].every((key) => shown.has(key))) return;
+  const roots = unfolded.map(pathKey).sort().join('|');
+  if (roots === trees && next.size === shown.size && [...next.keys()].every((key) => shown.has(key))) return [];
+  const fresh = [...next].filter(([key]) => !shown.has(key)).map(([, path]) => path);
   for (const [key, run] of reading) {
     if (shown.has(key) && !next.has(key)) {
       void host.cancel(run.id);
@@ -142,7 +149,10 @@ export function setShown(paths: string[]) {
     }
   }
   shown = new Set(next.keys());
-  void host.watch([...next.values()].filter((path) => serverOf(path) === null));
+  trees = roots;
+  const local = (path: string) => serverOf(path) === null;
+  void host.watch([...next.values()].filter(local), unfolded.filter(local));
+  return fresh;
 }
 
 /** 폴더 안이 바뀌었다. 보고 있으면 새로 읽고, 아니면 잊는다. */

@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import * as act from '../actions';
-import type { AppError, Connection, Entry, SortKey } from '../bindings/core';
+import type { AppError, Connection, Entry, FolderView, SortKey } from '../bindings/core';
 import { count, fileSize, fullDate, when, withAnd } from '../lib/format';
 import { matches } from '../lib/hangul';
 import { host } from '../lib/host';
@@ -9,12 +10,14 @@ import { menu } from '../lib/menu';
 import { explainConnect, explainFolder } from '../lib/messages';
 import { computerOf, isInside, parentOf, pathKey, samePath } from '../lib/paths';
 import { groupEntries, sortEntries } from '../lib/sort';
+import { unfoldGroups, type Inside } from '../lib/unfold';
 import { openListMenu, SORT_KEYS } from '../menus';
 import { askLogin, isBroken, mayChange, needsLogin } from '../state/connections';
-import { changeView, connectionOf, placeName, useCore, viewOf } from '../state/core';
+import { changeView, connectionOf, placeName, useCore } from '../state/core';
 import { retryDir, useDirs, type Dir } from '../state/dirs';
 import {
-  cancelSearch, changeOrder, folderOf, focusPane, go, goUp, HOME, pathOf, placeOf, searchDeep, setQuery, step, useTabs, type Pane,
+  cancelSearch, changeOrder, folderOf, focusPane, go, goUp, HOME, paneView, pathOf, placeOf, searchDeep, setQuery, step, unfolded, useTabs,
+  type Pane,
 } from '../state/tabs';
 import { openDialog, openMenu, report, useUi } from '../state/ui';
 import { FileList } from './FileList';
@@ -55,28 +58,59 @@ export function PaneView({ id, split, covered }: { id: string; split: boolean; c
   );
 }
 
+const arranged = new WeakMap<Entry[], { by: string; entries: Entry[] }>();
+
+/** 보일 것만 남겨 차례대로 놓는 일. 폴더를 많이 펼쳐 두었어도 달라진 폴더만 다시 놓는다. */
+function useArrange({ sort, descending }: FolderView): (entries: Entry[]) => Entry[] {
+  const showHidden = useCore((state) => state.settings.showHidden);
+  const showProtected = useCore((state) => state.settings.showProtected);
+  return useMemo(() => {
+    const by = `${sort} ${descending} ${showHidden} ${showProtected}`;
+    const isVisible = (entry: Entry) => (showHidden || !entry.hidden) && (showProtected || !(entry.system && entry.hidden));
+    return (source) => {
+      const before = arranged.get(source);
+      if (before?.by === by) return before.entries;
+      const entries = sortEntries(source.filter(isVisible), sort, descending);
+      arranged.set(source, { by, entries });
+      return entries;
+    };
+  }, [sort, descending, showHidden, showProtected]);
+}
+
+const insideOf = (dir: Dir | undefined): Inside => ({
+  entries: dir?.entries ?? NONE,
+  state: dir?.error && !dir.listed ? 'failed' : dir?.ready ? 'ready' : 'reading',
+});
+
 /** 폴더 안이나, 하위 폴더까지 찾은 결과 */
 function Folder({ pane, split }: { pane: Pane; split: boolean }) {
   const { found, query } = pane;
   const path = folderOf(pane);
   const root = path ?? useCore.getState().home;
   const dir = useDirs((state) => (path === null ? undefined : state[pathKey(path)]));
-  const showHidden = useCore((state) => state.settings.showHidden);
-  const showProtected = useCore((state) => state.settings.showProtected);
-  const base = useCore((state) => viewOf(state, root));
-  const { order } = pane.visits[pane.at]!;
-  const view = useMemo(() => (order ? { ...base, ...order } : base), [base, order]);
-  const source = found?.entries ?? dir?.entries ?? NONE;
+  const own = useCore((state) => paneView(state, pane));
+  // 찾은 것은 여러 폴더에 흩어져 있어 트리로 놓을 수 없다.
+  const view = useMemo<FolderView>(() => (found && own.mode === 'tree' ? { ...own, mode: 'details' } : own), [own, found !== null]);
   const ready = found ? found.done : (dir?.ready ?? false);
 
-  const visible = useMemo(
-    () => source.filter((entry) => (showHidden || !entry.hidden) && (showProtected || !(entry.system && entry.hidden))),
-    [source, showHidden, showProtected],
-  );
-  const sorted = useMemo(() => sortEntries(visible, view.sort, view.descending), [visible, view.sort, view.descending]);
+  const arrange = useArrange(view);
+  const sorted = arrange(found?.entries ?? dir?.entries ?? NONE);
   const wanted = found ? '' : query.trim();
   const matched = useMemo(() => (wanted ? sorted.filter((entry) => matches(entry.name, wanted)) : sorted), [sorted, wanted]);
-  const groups = useMemo(() => groupEntries(matched, view), [matched, view]);
+
+  const isTree = view.mode === 'tree';
+  const open = unfolded(pane);
+  const inside = useDirs(useShallow((state) => open.map((at) => state[pathKey(at)])));
+  const tree = useMemo(() => {
+    if (!isTree) return undefined;
+    const dirs = new Map(open.map((at, i) => [pathKey(at), insideOf(inside[i])]));
+    return unfoldGroups(groupEntries(sorted, view), {
+      arrange, inside: (at) => dirs.get(pathKey(at)), fits: wanted ? (entry) => matches(entry.name, wanted) : undefined,
+    });
+  }, [isTree, open, inside, sorted, view, arrange, wanted]);
+  const groups = useMemo(() => tree?.groups ?? groupEntries(matched, view), [tree, matched, view]);
+  const shown = useMemo(() => (tree ? tree.groups.flatMap((group) => group.entries) : matched), [tree, matched]);
+  const folds = useMemo(() => (tree ? [...tree.blocks.keys()].join('|') : ''), [tree]);
 
   const columns = useMemo<ListColumn[]>(() => {
     // 나란히 본 칸에는 너비를 바꿀 열 제목이 없으므로 날짜를 좁혀 이름에 자리를 준다.
@@ -98,7 +132,7 @@ function Folder({ pane, split }: { pane: Pane; split: boolean }) {
   const sort = (key: SortKey) => changeOrder(pane.id, { sort: key, descending: view.sort === key ? !view.descending : false });
   const resize = (key: SortKey, width: number) =>
     changeView(root, { columns: view.columns.map((column) => (column.key === key ? { ...column, width } : column)) });
-  const showEmpty = matched.length === 0 && ready;
+  const showEmpty = shown.length === 0 && ready;
 
   const lost = useLost(path, dir);
   const problem = !found && !lost ? dir?.error : null;
@@ -107,12 +141,12 @@ function Folder({ pane, split }: { pane: Pane; split: boolean }) {
     <>
       <div className="pane-body">
         {problem ? <Problem pane={pane} path={path!} error={problem} />
-          : !ready && matched.length === 0 ? (
+          : !ready && shown.length === 0 ? (
             <Waiting text={found ? '찾는 중' : '여는 중'} onCancel={() => (found ? cancelSearch(pane.id) : turnBack(pane))} />
           )
           : (
             <FileList
-              pane={pane} groups={groups} view={view} columns={columns} ready={ready} dir={found ? null : path}
+              pane={pane} groups={groups} view={view} tree={tree} open={folds} columns={columns} ready={ready} dir={found ? null : path}
               onSort={split ? undefined : sort}
               onResize={resize}
               onOpen={(entries) => void act.openEntries(pane.id, entries)}
@@ -128,7 +162,7 @@ function Folder({ pane, split }: { pane: Pane; split: boolean }) {
         {showEmpty && !problem && <Nothing pane={pane} path={path} />}
       </div>
       <Fold open={lost !== null}>{lost}</Fold>
-      <Status pane={pane} shown={matched} total={visible.length} unknown={visible.length === 0 && (!ready || !!problem)} />
+      <Status pane={pane} shown={shown} total={wanted ? sorted.length : shown.length} unknown={sorted.length === 0 && (!ready || !!problem)} />
     </>
   );
 }

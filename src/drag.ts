@@ -13,7 +13,7 @@ import { appWindow, host } from './lib/host';
 import type { Icon } from './lib/icons';
 import { FOLDER, kindOf } from './lib/kinds';
 import { still } from './lib/motion';
-import { nameOf } from './lib/paths';
+import { isInside, nameOf } from './lib/paths';
 import { openDropMenu } from './menus';
 import { core, isRemote, placeName } from './state/core';
 import * as tabs from './state/tabs';
@@ -45,7 +45,8 @@ const IDLE: Drag = { payload: null, label: '', stripAt: null, favoriteAt: null, 
 export const useDrag = create<Drag>()(() => IDLE);
 
 type Target =
-  | { kind: 'folder'; path: string; name: string | null; element: Element; open: (() => void) | null }
+  /** `lit`은 짙게 할 것. 트리에서는 폴더와 그 안의 것이 함께 짙어진다. */
+  | { kind: 'folder'; path: string; name: string | null; element: Element; lit?: Element[]; open: (() => void) | null }
   | { kind: 'trash'; element: Element }
   | { kind: 'strip'; at: number }
   | { kind: 'zone'; opens: 'tab' | 'window'; element: Element }
@@ -137,14 +138,31 @@ function targetAt(payload: Payload, x: number, y: number): Target | null {
   const dir = closest('dir');
   if (dir) {
     const path = value(dir, 'dir');
-    const pane = dir.closest('[data-pane]')?.getAttribute('data-pane');
-    const whole = dir.hasAttribute('data-pane-body');
-    return {
-      kind: 'folder', path, name: dir.getAttribute('data-drop-name'), element: dir,
-      open: whole ? null : () => tabs.go(pane ?? tabs.activePane().id, tabs.folder(path)),
-    };
+    const list = dir.closest<HTMLElement>('.list');
+    const pane = dir.closest('[data-pane]')?.getAttribute('data-pane') ?? tabs.activePane().id;
+    const found = { kind: 'folder' as const, path, name: dir.getAttribute('data-drop-name'), element: dir };
+    if (dir.hasAttribute('data-pane-body')) return { ...found, open: null };
+    if (list?.dataset.mode !== 'tree') return { ...found, open: () => tabs.go(pane, tabs.folder(path)) };
+    const inside = dir.hasAttribute('data-drop-beside');
+    const lit = [...list.querySelectorAll('.row[data-drop-dir]')].filter((row) => isInside(value(row, 'dir'), path));
+    return { ...found, lit, open: inside ? null : () => spring(pane, path) };
   }
   return null;
+}
+
+/** 끌고 있는 동안 저절로 펼쳐진 폴더 */
+let sprung: { pane: string; path: string }[] = [];
+
+function spring(pane: string, path: string) {
+  if (tabs.unfolded(tabs.useTabs.getState().panes[pane]!).includes(path)) return;
+  sprung.push({ pane, path });
+  void tabs.unfold(pane, [path]);
+}
+
+/** 지나가다 펼쳐진 폴더는 다시 접는다. 파일을 넣은 곳(`into`)은 그대로 펼쳐 둔다. */
+function springBack(into: string | null) {
+  for (const { pane, path } of sprung) if (into === null || !isInside(into, path)) tabs.fold(pane, [path]);
+  sprung = [];
 }
 
 function actionFor(payload: Payload & { kind: 'files' }, dir: string): Action | null {
@@ -202,13 +220,13 @@ function update(x: number, y: number) {
   placeLabel();
 }
 
+let lit: Element[] = [];
+
 function highlight(next: Target | null) {
-  const before = target && 'element' in target ? target.element : null;
-  const after = next && 'element' in next ? next.element : null;
-  if (before !== after) {
-    before?.removeAttribute('data-over');
-    after?.setAttribute('data-over', '');
-  }
+  const after = !next || !('element' in next) ? [] : next.kind === 'folder' && next.lit ? next.lit : [next.element];
+  for (const element of lit) if (!after.includes(element)) element.removeAttribute('data-over');
+  for (const element of after) element.setAttribute('data-over', '');
+  lit = after;
   target = next;
 }
 
@@ -235,17 +253,18 @@ function begin(payload: Payload, x: number, y: number) {
   requestAnimationFrame(scrollNearEdge);
 }
 
-function end() {
+function end(into: string | null = null) {
   clearTimeout(hover);
   hovered = null;
   highlight(null);
   useDrag.setState(IDLE);
+  springBack(into);
 }
 
 function drop() {
   const { payload } = useDrag.getState();
   const [to, at] = [target, point];
-  end();
+  end(to?.kind === 'folder' ? to.path : null);
   if (!payload || !to) return;
   switch (payload.kind) {
     case 'files':

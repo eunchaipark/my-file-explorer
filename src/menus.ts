@@ -1,7 +1,8 @@
 /** 우클릭 메뉴. 누른 곳에 맞는 항목을 고른다. */
 
 import {
-  AppWindow, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpDown, Calculator, Check, ClipboardPaste, Columns2, Copy, CopyPlus, Download, ExternalLink,
+  AppWindow, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpDown, Calculator, Check, ChevronDown, ChevronsUpDown, ChevronUp,
+  ClipboardPaste, Columns2, Copy, CopyPlus, Download, ExternalLink,
   FileSymlink, FilePlus, FolderOpen, FolderPlus, Group, History, LayoutGrid, Link, ListChecks, Network,
   PanelRightClose, Pencil, Pin, PinOff, Plus, RefreshCw, RotateCcw, Rows3, Scissors, Settings2, ShieldCheck, SlidersHorizontal,
   SquareTerminal, Star, StarOff, Trash2, Undo2, Unplug, X, Ellipsis, Eye, EyeOff, ZoomIn, ZoomOut,
@@ -167,9 +168,19 @@ async function fileMenu(pane: Pane, entry: Entry, at: At) {
 async function folderMenu(pane: Pane, entry: Entry, at: At) {
   const paths = [entry.path];
   const place = tabs.folder(entry.path);
+  // 트리에서는 그 안을 바로 보고 있으므로 거기에 새로 만들 수도 있다.
+  const node = shownList(pane.id)?.nodes?.get(entry.path);
   return menu(
     { label: '열기', icon: FolderOpen, keys: 'Enter', run: () => void act.openEntry(pane.id, entry) },
     ...openElsewhere(place),
+    node && '-',
+    node && {
+      label: node.open ? '접기' : '펼치기', icon: node.open ? ChevronUp : ChevronDown, keys: node.open ? '←' : '→',
+      run: () => act.toggleFold(pane.id, entry.path),
+    },
+    node && { label: '안쪽까지 모두 펼치기', icon: ChevronsUpDown, keys: 'Ctrl+→', run: () => void act.unfoldAll(pane.id, paths) },
+    node && (await newItems(entry.path)),
+    node && '-',
     pane.found && { label: '들어 있는 폴더 열기', icon: FolderOpen, run: () => act.revealIn(pane.id, entry.path) },
     '-',
     favoriteItem(entry.path), terminal(entry.path),
@@ -202,7 +213,7 @@ async function manyMenu(pane: Pane, entries: Entry[], at: At) {
 
 export const VIEW_MODES: [ViewMode, string][] = [
   ['extraLarge', '아주 큰 아이콘'], ['large', '큰 아이콘'], ['medium', '보통 아이콘'], ['small', '작은 아이콘'],
-  ['list', '목록'], ['details', '자세히'], ['tiles', '타일'], ['content', '내용'],
+  ['list', '목록'], ['details', '자세히'], ['tiles', '타일'], ['content', '내용'], ['tree', '트리'], ['columns', '단'],
 ];
 
 export const SORT_KEYS: [SortKey, string][] = [
@@ -235,15 +246,15 @@ const shownItems = (): MenuItem => {
   };
 };
 
-const viewItems = (path: string, view: FolderView): MenuItem => ({
+const viewItems = (pane: Pane, path: string, view: FolderView): MenuItem => ({
   label: '보기', icon: LayoutGrid,
   items: menu(
     ...VIEW_MODES.map(([mode, label], i): MenuItem => ({
-      label, checked: view.mode === mode, keys: `Ctrl+Shift+${i + 1}`, run: () => changeView(path, { mode }),
+      label, checked: view.mode === mode, keys: `Ctrl+Shift+${(i + 1) % 10}`, run: () => tabs.changeMode(pane.id, mode),
     })),
     '-',
     { label: '간단히 보기', checked: core().settings.compact, run: () => changeSettings({ compact: !core().settings.compact }) },
-    view.mode === 'details' && {
+    (view.mode === 'details' || view.mode === 'tree') && {
       label: '열 추가',
       items: view.columns.map((column): MenuItem => ({
         label: SORT_KEYS.find(([key]) => key === column.key)![1], checked: column.visible,
@@ -254,7 +265,7 @@ const viewItems = (path: string, view: FolderView): MenuItem => ({
     },
     shownItems(),
     '-',
-    { label: '모든 폴더에 이 보기 쓰기', run: () => void host.setView(null, view).catch(report) },
+    { label: '모든 폴더에 이 보기 쓰기', run: () => void host.setEveryView(view).catch(report) },
   ),
 });
 
@@ -312,7 +323,7 @@ async function blankMenu(pane: Pane, dir: string, at: At) {
     '-',
     ...pasteItems(dir), undoItem(),
     '-',
-    viewItems(dir, view), sortItems(pane, view), groupItems(pane, view),
+    viewItems(pane, dir, view), sortItems(pane, view), groupItems(pane, view),
     { label: '새로 고침', icon: RefreshCw, keys: 'F5', run: () => refresh(tabs.folder(dir)) },
     '-',
     terminal(dir), properties([dir]),
@@ -373,7 +384,7 @@ export async function openMoreMenu(paneId: string, at: At) {
     ...(dir === null ? [] : [
       await newItems(dir), ...pasteItems(dir), undoItem(),
       '-' as const,
-      viewItems(dir, view), sortItems(pane, view), groupItems(pane, view),
+      viewItems(pane, dir, view), sortItems(pane, view), groupItems(pane, view),
       { label: '모두 선택', icon: ListChecks, keys: 'Ctrl+A', run: () => selectAll(paneId) },
       { label: '선택 반전', icon: Rows3, run: () => invertSelection(paneId) },
       '-' as const,
@@ -431,9 +442,10 @@ export function openPreviewMenu(at: At, target?: Element) {
   ));
 }
 
-/** 보고 있는 곳을 다시 읽는다. 크게 미리 보던 파일도 다시 연다. */
+/** 보고 있는 곳을 다시 읽는다. 트리에서 펼친 폴더와 크게 미리 보던 파일도 다시 연다. */
 export function refresh(place: Place) {
   useViewer.setState(({ reloads }) => ({ reloads: reloads + 1 }));
+  for (const path of tabs.alongside(tabs.activePane())) void readDir(path);
   if ('path' in place) void readDir(place.path, false, false);
   else if (place.kind === 'home') refreshHome(true);
   else refreshTrash(true);

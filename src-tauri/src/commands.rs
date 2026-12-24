@@ -13,7 +13,7 @@ use explorer_core::{
     model::{
         Address, AddressKind, Boot, Connection, ConnectionDraft, CoreEvent, Decision, Entry, FolderView,
         FrequentFolder, ListingPart, LoginDraft, NewTemplate, Programs, RecentItem, Resolved, Settings, ShortcutTarget,
-        TrashEntry,
+        TrashEntry, ViewChange,
     },
     ops::Mode,
     paths,
@@ -203,10 +203,11 @@ fn cancel<R: Runtime>(window: WebviewWindow<R>, app: Shared, id: u64) {
     app.cancel(window.label(), id);
 }
 
-/// 이 창에 보이는 폴더들. 바뀌면 알려 준다.
+/// 이 창에 보이는 폴더들. 바뀌면 알려 준다. `trees`는 그 가운데 안의 폴더를 펼쳐 보고 있는 것이다.
 #[tauri::command(async)]
-fn watch<R: Runtime>(window: WebviewWindow<R>, app: Shared, dirs: Vec<String>) {
-    app.engine.watcher().set(window.label(), dirs.iter().filter_map(|dir| to_path(dir).ok()).collect());
+fn watch<R: Runtime>(window: WebviewWindow<R>, app: Shared, dirs: Vec<String>, trees: Vec<String>) {
+    let paths = |list: Vec<String>| list.iter().filter_map(|dir| to_path(dir).ok()).collect();
+    app.engine.watcher().set(window.label(), paths(dirs), paths(trees));
 }
 
 /// 항목 하나의 정보. 오른쪽 패널이 저절로 묻는 것이라 이것 때문에 접속하지는 않는다.
@@ -837,16 +838,19 @@ fn set_settings<R: Runtime>(handle: AppHandle<R>, app: Shared, settings: Setting
     Ok(())
 }
 
-/// 폴더 하나의 보기를 정한다. 폴더가 없으면 모든 폴더에 같은 보기를 쓴다.
+/// 폴더 하나에서 바꾼 보기를 적는다.
 #[tauri::command(async)]
-fn set_view<R: Runtime>(handle: AppHandle<R>, app: Shared, path: Option<String>, view: FolderView) -> Result<()> {
-    match path {
-        Some(path) => app.store.set_folder_view(&to_path(&path)?, &view)?,
-        None => {
-            app.store.clear_folder_views()?;
-            emit(&handle, CoreEvent::Settings(app.store.change_settings(|settings| settings.default_view = view)?));
-        }
-    }
+fn set_view<R: Runtime>(handle: AppHandle<R>, app: Shared, path: String, view: ViewChange) -> Result<()> {
+    app.store.set_folder_view(&to_path(&path)?, &view)?;
+    emit(&handle, CoreEvent::FolderViews(app.store.folder_views()?));
+    Ok(())
+}
+
+/// 모든 폴더에 같은 보기를 쓴다.
+#[tauri::command(async)]
+fn set_every_view<R: Runtime>(handle: AppHandle<R>, app: Shared, view: FolderView) -> Result<()> {
+    app.store.clear_folder_views()?;
+    emit(&handle, CoreEvent::Settings(app.store.change_settings(|settings| settings.default_view = view)?));
     emit(&handle, CoreEvent::FolderViews(app.store.folder_views()?));
     Ok(())
 }
@@ -932,6 +936,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         shortcut_target,
         set_settings,
         set_view,
+        set_every_view,
         preview::preview_file,
         preview::preview_text,
         preview::preview_bytes,

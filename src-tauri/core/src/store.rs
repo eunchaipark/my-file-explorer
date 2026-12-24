@@ -2,7 +2,7 @@
 
 use crate::{
     error::Result,
-    model::{Favorite, FolderView, FolderViews, Settings, SidebarSectionId},
+    model::{Favorite, FolderViews, Settings, SidebarSectionId, ViewChange},
     paths,
 };
 use parking_lot::Mutex;
@@ -474,10 +474,19 @@ impl Store {
         let mut query = db.prepare("SELECT path_key, view FROM folder_views")?;
         let rows = query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows.into_iter().filter_map(|(key, view)| Some((key, serde_json::from_str(&view).ok()?))).collect())
+        let default = read_settings(&db)?.default_view;
+        let read = |text: &str| {
+            let value: serde_json::Value = serde_json::from_str(text).ok()?;
+            // 0.3까지는 바꾼 것이 하나여도 보기를 통째로 적었다.
+            if value.get("sort").is_some() {
+                return Some(ViewChange::between(&default, serde_json::from_value(value).ok()?));
+            }
+            serde_json::from_value(value).ok()
+        };
+        Ok(rows.into_iter().filter_map(|(key, view)| Some((key, read(&view)?))).collect())
     }
 
-    pub fn set_folder_view(&self, path: &Path, view: &FolderView) -> Result<()> {
+    pub fn set_folder_view(&self, path: &Path, view: &ViewChange) -> Result<()> {
         self.0.lock().execute(
             "INSERT OR REPLACE INTO folder_views (path_key, view) VALUES (?1, ?2)",
             params![paths::key(path), serde_json::to_string(view)?],
@@ -576,6 +585,7 @@ fn read_settings(db: &Connection) -> Result<Settings> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{FolderView, Order, SortKey, ViewMode};
 
     fn dir(name: &str) -> PathBuf {
         if cfg!(windows) {
@@ -692,5 +702,28 @@ mod tests {
         store.set("settings", r#"{"showHidden":true}"#).unwrap();
         assert!(store.settings().unwrap().show_hidden);
         assert!(store.settings().unwrap().show_extensions);
+    }
+
+    #[test]
+    fn a_folder_remembers_only_what_was_changed_in_it() {
+        let store = Store::in_memory().unwrap();
+        let tree = ViewChange { mode: Some(ViewMode::Tree), ..ViewChange::default() };
+        store.set_folder_view(&dir("가"), &tree).unwrap();
+        // 0.3에서는 정렬만 바꿔도 보기를 통째로 적어 두었다.
+        let mut whole = FolderView { sort: SortKey::Size, descending: true, ..FolderView::default() };
+        let old = |name: &str, view: &FolderView| {
+            let row = [paths::key(&dir(name)), serde_json::to_string(view).unwrap()];
+            store.0.lock().execute("INSERT INTO folder_views VALUES (?1, ?2)", row).unwrap();
+        };
+        old("나", &whole);
+        whole.columns[0].width = 200;
+        old("다", &FolderView { mode: ViewMode::Large, ..whole.clone() });
+
+        let views = store.folder_views().unwrap();
+        let of = |name: &str| views[&paths::key(&dir(name))].clone();
+        let order = Some(Order { sort: SortKey::Size, descending: true, group: None });
+        assert_eq!(of("가"), tree);
+        assert_eq!(of("나"), ViewChange { order: order.clone(), ..ViewChange::default() });
+        assert_eq!(of("다"), ViewChange { mode: Some(ViewMode::Large), order, columns: Some(whole.columns) });
     }
 }

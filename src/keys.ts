@@ -1,11 +1,12 @@
 /** 단축키. 원래 탐색기와 같고 Alt+1~9와 Ctrl+Shift+T만 더했다. 한글 입력 중에도 되도록 글자 대신 자리로 알아본다. */
 
 import * as act from './actions';
+import type { ViewMode } from './bindings/core';
 import { glide, heading } from './lib/glide';
 import { appWindow } from './lib/host';
 import { findLabel } from './lib/preview';
 import { openListMenu, openPreviewMenu, refresh, selectAll, VIEW_MODES } from './menus';
-import { changeView, core, viewOf } from './state/core';
+import { core } from './state/core';
 import { closePreview, isPreviewing, openPreview, stepPreview, useViewer } from './state/preview';
 import { focusList, shownList } from './state/shown';
 import * as tabs from './state/tabs';
@@ -82,8 +83,8 @@ const IN_LIST: Record<string, Run> = {
   'Ctrl+KeyC': () => isTrash() || isNetwork() || act.copyFiles(paths(), false),
   'Ctrl+Insert': () => isTrash() || isNetwork() || act.copyFiles(paths(), false),
   'Ctrl+KeyX': () => dir() && act.copyFiles(paths(), true),
-  'Ctrl+KeyV': () => dir() && act.pasteInto(dir()!),
-  'Shift+Insert': () => dir() && act.pasteInto(dir()!),
+  'Ctrl+KeyV': () => dir() && act.pasteInto(act.insideOf(pane())!),
+  'Shift+Insert': () => dir() && act.pasteInto(act.insideOf(pane())!),
   'Ctrl+KeyZ': act.undo,
   'Ctrl+KeyY': act.redo,
   'Ctrl+KeyA': () => isHome() || selectAll(pane().id),
@@ -91,7 +92,7 @@ const IN_LIST: Record<string, Run> = {
   Delete: () => remove(false),
   'Ctrl+KeyD': () => remove(false),
   'Shift+Delete': () => remove(true),
-  'Ctrl+Shift+KeyN': () => dir() && void act.newFolder(dir()!),
+  'Ctrl+Shift+KeyN': () => dir() && void act.newFolder(act.insideOf(pane())!),
   Backspace: () => back(),
   Escape: () => {
     if (useUi.getState().panelOver) useUi.setState({ panelOver: false });
@@ -191,6 +192,44 @@ function nextArea(by: number) {
   }
 }
 
+const OPENS = ['ArrowRight', 'NumpadAdd', 'NumpadMultiply'];
+const CLOSES = ['ArrowLeft', 'NumpadSubtract'];
+
+/**
+ * 트리에서 →는 고른 폴더를 펼치고, 이미 펼쳤으면 그 안으로 들어간다. ←는 접고, 접을 것이 없으면 들어 있는 폴더로 나온다.
+ * Ctrl과 함께 누르면 안쪽까지 모두 펼치고 접는다. 숫자판의 +, −, *도 원래 탐색기의 폴더 목록처럼 쓴다. 처리했으면 참
+ */
+function turnFold(event: KeyboardEvent): boolean {
+  const now = pane();
+  const list = shownList(now.id);
+  if (!list?.nodes || now.cursor === null || event.altKey || event.shiftKey) return false;
+  const opens = OPENS.includes(event.code);
+  if (!opens && !CLOSES.includes(event.code)) return false;
+  const { nodes, entries } = list;
+  const at = entries.findIndex((entry) => entry.path === now.cursor);
+  if (at < 0) return false;
+  const byArrow = event.code.startsWith('Arrow');
+  const deep = event.ctrlKey || event.code === 'NumpadMultiply';
+  const folders = act.selectedEntries(now).filter((entry) => entry.isDir).map((entry) => entry.path);
+  const move = (to: number) => {
+    const { path } = entries[to]!;
+    tabs.setSelection(now.id, [path], path);
+    list.reveal(to);
+  };
+  if (opens) {
+    const shut = folders.filter((path) => !nodes.get(path)?.open);
+    if (deep) void act.unfoldAll(now.id, folders);
+    else if (shut.length) void tabs.unfold(now.id, shut);
+    else if (byArrow && entries[at + 1] && nodes.get(entries[at + 1]!.path)?.parent === now.cursor) move(at + 1);
+    return true;
+  }
+  const wide = folders.filter((path) => nodes.get(path)?.open);
+  const parent = nodes.get(now.cursor)?.parent ?? null;
+  if (wide.length) tabs.fold(now.id, wide, deep);
+  else if (byArrow && parent !== null) move(entries.findIndex((entry) => entry.path === parent));
+  return true;
+}
+
 const STEPS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
 /** 화살표, Home, End, PageUp, PageDown. 처리했으면 참 */
@@ -233,20 +272,20 @@ function pressSpace(event: KeyboardEvent): boolean {
 }
 
 function byNumber(event: KeyboardEvent): boolean {
-  const digit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code)?.[1];
+  const digit = /^(?:Digit|Numpad)([0-9])$/.exec(event.code)?.[1];
   if (!digit) return false;
-  const n = Number(digit) - 1;
+  // 0은 9 다음이다.
+  const n = (Number(digit) + 9) % 10;
   if (event.altKey && !event.ctrlKey && !event.shiftKey) {
-    const favorite = core().favorites[n];
+    const favorite = n < 9 ? core().favorites[n] : undefined;
     if (favorite) tabs.go(pane().id, tabs.folder(favorite.path));
-    return true;
+    return n < 9;
   }
   if (event.ctrlKey && event.shiftKey) {
-    const path = isPreviewing() ? null : dir();
-    if (path && VIEW_MODES[n]) changeView(path, { mode: VIEW_MODES[n][0] });
+    if (!isPreviewing() && VIEW_MODES[n]) tabs.changeMode(pane().id, VIEW_MODES[n][0]);
     return true;
   }
-  if (event.ctrlKey && !event.altKey) {
+  if (event.ctrlKey && !event.altKey && n < 9) {
     const { tabs: all } = tabs.useTabs.getState();
     // 탐색기처럼 Ctrl+9는 마지막 탭이다.
     const tab = n === 8 ? all.at(-1) : all[n];
@@ -286,23 +325,24 @@ function onKey(event: KeyboardEvent) {
       IN_PREVIEW[key](event);
     }
   } else if (IN_LIST[key]) IN_LIST[key](event);
-  else if (!(moveCursor(event) || pressSpace(event))) return;
+  else if (!(turnFold(event) || moveCursor(event) || pressSpace(event))) return;
   event.preventDefault();
 }
 
 /** Ctrl+마우스 휠로 아이콘 크기와 보기 방식을 바꾼다. 미리 보는 중이면 확대하고 축소한다. */
+const SIZES: ViewMode[] = VIEW_MODES.map(([mode]) => mode).filter((mode) => mode !== 'tree' && mode !== 'columns');
 let wheel = 0;
 function onWheel(event: WheelEvent) {
   if (!event.ctrlKey) return;
   event.preventDefault();
   if (isPreviewing()) return useViewer.getState().viewer?.wheel?.(event);
-  const path = dir();
   wheel += event.deltaY;
-  if (!path || Math.abs(wheel) < 60) return;
-  const at = VIEW_MODES.findIndex(([mode]) => mode === viewOf(core(), path).mode);
-  const next = VIEW_MODES[Math.min(Math.max(at + Math.sign(wheel), 0), VIEW_MODES.length - 1)]!;
+  if (!dir() || Math.abs(wheel) < 60) return;
+  const at = SIZES.indexOf(tabs.paneView(core(), pane()).mode);
+  const next = SIZES[Math.min(Math.max(at + Math.sign(wheel), 0), SIZES.length - 1)]!;
   wheel = 0;
-  changeView(path, { mode: next[0] });
+  // 트리와 단은 크기가 아니라 모양이 다른 보기라, 휠을 굴리다 바뀌면 놀란다.
+  if (at >= 0) tabs.changeMode(pane().id, next);
 }
 
 /** 마우스로 누른 버튼에 포커스가 남아 있으면, 다음에 누른 스페이스바와 Enter가 목록이 아니라 그 버튼을 또 누른다. */

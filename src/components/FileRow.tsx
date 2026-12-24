@@ -1,12 +1,15 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { ChevronRight } from 'lucide-react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { renameEntry, startRename } from '../actions';
 import type { Entry, SortKey, ViewMode } from '../bindings/core';
 import { fileSize, fullDate, when } from '../lib/format';
 import { toAppError } from '../lib/host';
 import { kindOf } from '../lib/kinds';
-import { explain } from '../lib/messages';
-import { splitName } from '../lib/paths';
+import { explain, explainFolder } from '../lib/messages';
+import { pathKey, splitName } from '../lib/paths';
+import type { Node, Note } from '../lib/unfold';
 import { shownName, useCore } from '../state/core';
+import { useDirs } from '../state/dirs';
 import { shownList } from '../state/shown';
 import { notify, useUi } from '../state/ui';
 import { CheckBox, EntryName, FileIcon } from './parts';
@@ -37,10 +40,28 @@ interface Props {
   cut: boolean;
   renaming: boolean;
   checkbox: boolean;
+  /** 트리에서의 자리. 트리가 아니거나 맨 바깥의 파일이면 없다. */
+  node?: Node;
+}
+
+const NOTES: Record<Note, string> = { empty: '비어 있음', reading: '여는 중', failed: '열 수 없음' };
+
+const whyClosed = (path: string) => {
+  const error = useDirs.getState()[pathKey(path)]?.error;
+  return error ? explainFolder(error, path) : undefined;
+};
+
+/** 줄에 아무것도 달라지지 않았으면 다시 그리지 않는다. 폴더를 펼치면 자리(`node`)는 모두 새로 적는다. */
+function sameRow(before: Props, after: Props): boolean {
+  const { node: one, ...rest } = before;
+  const { node: other, ...now } = after;
+  const [a, b] = [one ?? ({} as Partial<Node>), other ?? ({} as Partial<Node>)];
+  return (Object.keys(now) as (keyof typeof now)[]).every((key) => rest[key] === now[key])
+    && (['depth', 'parent', 'open', 'note', 'through'] as const).every((key) => a[key] === b[key]);
 }
 
 export const FileRow = memo(function FileRow(props: Props) {
-  const { entry, index, pane, mode, columns, selected, cursor, cut, renaming, checkbox } = props;
+  const { entry, index, pane, mode, columns, selected, cursor, cut, renaming, checkbox, node } = props;
   const check = checkbox && <span data-check><CheckBox checked={selected} /></span>;
   const [box, size] = PICTURE[mode] ?? [16, 16];
   const icon = <FileIcon entry={entry} size={size} />;
@@ -48,13 +69,18 @@ export const FileRow = memo(function FileRow(props: Props) {
   const name = renaming ? <RenameField entry={entry} pane={pane} index={index} /> : <EntryName entry={entry} />;
   const grip = (inside: ReactNode) => <span className="grip" data-grip={renaming ? undefined : ''}>{inside}</span>;
 
+  const tree = mode === 'tree';
   const inside = () => {
     switch (mode) {
       case 'details':
+      case 'tree':
         return (
           <>
             <span className="first">
+              {tree && node && node.depth > 0 && <i className="guides" style={{ '--depth': node.depth } as CSSProperties} />}
+              {tree && <Twist open={entry.isDir ? node?.open : undefined} />}
               {check}{grip(<>{icon}{name}</>)}
+              {node?.note && <small className="twist-note" data-note={node.note} data-tip={node.note === 'failed' ? whyClosed(entry.path) : undefined}>{NOTES[node.note]}</small>}
             </span>
             {columns.map((column) => (
               <span key={column.key} className="cell" data-end={column.end || undefined} data-tip={column.tip?.(entry)} data-tip-short={column.tip && ''}>
@@ -100,18 +126,28 @@ export const FileRow = memo(function FileRow(props: Props) {
   return (
     <div
       className="row"
-      role="option"
+      role={tree ? 'treeitem' : 'option'}
       aria-selected={selected}
+      aria-level={tree ? (node?.depth ?? 0) + 1 : undefined}
+      aria-expanded={tree && entry.isDir ? node?.open === true : undefined}
       data-i={index}
+      data-through={node?.through || undefined}
       data-cursor={cursor || undefined}
       data-cut={cut || undefined}
       data-hidden={entry.hidden || undefined}
-      data-drop-dir={entry.isDir ? entry.path : undefined}
+      data-drop-dir={entry.isDir ? entry.path : (node?.parent ?? undefined)}
+      data-drop-beside={!entry.isDir && node?.parent ? '' : undefined}
     >
       {inside()}
     </div>
   );
-});
+}, sameRow);
+
+/** 폴더를 그 자리에 펼치는 화살표. 파일이면 자리만 비워 이름의 줄을 맞춘다. */
+function Twist({ open }: { open: boolean | undefined }) {
+  if (open === undefined) return <i className="twist" />;
+  return <i className="twist" data-twist data-open={open || undefined}><ChevronRight size={16} strokeWidth={1.5} /></i>;
+}
 
 let pen: CanvasRenderingContext2D | null = null;
 const widthOf = (text: string, font: string) => {

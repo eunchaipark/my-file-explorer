@@ -47,14 +47,14 @@ export function SettingsDialog() {
     const view = paneView(core(), activePane());
     return ask(
       { title: '모든 폴더에 지금 폴더의 보기를 적용합니다', body: '폴더마다 정해 둔 보기는 지워집니다.', action: '적용' },
-      () => host.setView(null, view), '모든 폴더에 적용했습니다',
+      () => host.setEveryView(view), '모든 폴더에 적용했습니다',
     );
   };
   const reset = () => ask(
     { title: '설정과 폴더 보기를 처음 상태로 되돌립니다', body: '즐겨찾기와 최근 기록은 그대로 둡니다.', action: '되돌리기' },
     async () => {
       await changeSettings(core().defaults);
-      await host.setView(null, core().defaults.defaultView);
+      await host.setEveryView(core().defaults.defaultView);
     },
     '처음 상태로 되돌렸습니다',
   );

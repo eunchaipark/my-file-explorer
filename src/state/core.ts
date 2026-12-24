@@ -1,7 +1,7 @@
 /** 모든 창이 함께 보는 상태. 핵심이 알려 주는 대로 바뀐다. */
 
 import { create } from 'zustand';
-import type { Boot, Connection, Entry, FolderView, Settings } from '../bindings/core';
+import type { Boot, Connection, Entry, FolderView, Order, Settings, ViewChange } from '../bindings/core';
 import { host } from '../lib/host';
 import { computerOf, crumbs, isInside, isLinux, nameOf, pathKey, setWindowsPaths, volumeOf, type Crumb } from '../lib/paths';
 
@@ -30,14 +30,44 @@ export function changeSettings(change: Partial<Settings>): Promise<void> {
   return save(() => host.setSettings(settings));
 }
 
-/** 이 폴더에 쓸 보기. 따로 정하지 않았으면 기본 보기 */
+export const orderOf = ({ sort, descending, group }: FolderView): Order => ({ sort, descending, group });
+
+/** 정해 둔 것이 그대로인 동안 다시 셈하지 않는다. 물을 때마다 같은 것을 돌려주어야 화면을 헛되이 다시 그리지 않는다. */
+let made = { from: [] as unknown[], starts: new Set<string>(), views: new Map<string, FolderView>() };
+
+/**
+ * 이 폴더에 쓸 보기. 이 폴더에서 바꾼 것이 먼저고, 바꾸지 않은 것은 가장 가까운 위 폴더에서 바꾼 대로다.
+ * 디스크, 사용자 폴더, 문서나 다운로드 같은 곳에서는 더 올라가지 않는다. `C:\`에서 바꾼 것이 문서까지 바꾸면 놀란다.
+ */
 export function viewOf(state: CoreState, path: string | null): FolderView {
-  return (path !== null && state.folderViews[pathKey(path)]) || state.settings.defaultView;
+  const { folderViews, known, disks, locations, connections, home } = state;
+  const { defaultView: base } = state.settings;
+  if (path === null) return base;
+  const from = [folderViews, base, known, disks, locations, connections, home];
+  if (from.some((part, i) => part !== made.from[i])) {
+    const starts = [...known, ...disks, ...locations, ...connections].map((item) => item.path);
+    made = { from, starts: new Set([home, ...starts].map(pathKey)), views: new Map() };
+  }
+  const key = pathKey(path);
+  const before = made.views.get(key);
+  if (before) return before;
+  let found: ViewChange = {};
+  for (const crumb of crumbs(path).reverse()) {
+    const at = pathKey(crumb.path);
+    found = { ...folderViews[at], ...found };
+    if (made.starts.has(at)) break;
+  }
+  const { mode = base.mode, order = orderOf(base), columns = base.columns } = found;
+  const view = { mode, ...order, columns };
+  made.views.set(key, view);
+  return view;
 }
 
-export function changeView(path: string, change: Partial<FolderView>) {
-  const view = { ...viewOf(core(), path), ...change };
-  useCore.setState({ folderViews: { ...core().folderViews, [pathKey(path)]: view } });
+/** 이 폴더의 보기를 바꾼다. 따로 바꾸지 않은 하위 폴더도 함께 바뀐다. */
+export function changeView(path: string, change: ViewChange) {
+  const key = pathKey(path);
+  const view = { ...core().folderViews[key], ...change };
+  useCore.setState({ folderViews: { ...core().folderViews, [key]: view } });
   void save(() => host.setView(path, view));
 }
 

@@ -24,20 +24,31 @@ export function play(element: Element | null | undefined, frames: Keyframe[], du
 
 // ── 사라지기 ──────────────────────────────────────────────────
 
+let sheet: CSSStyleSheet | null = null;
+
+/** 그림자만 두는 자리. 닫힌 섀도 루트라서 화면의 다른 코드는 여기 있는 것을 보지 못한다. */
+export function shade(className: string): { host: HTMLElement; root: ShadowRoot } {
+  if (!sheet) {
+    sheet = new CSSStyleSheet();
+    const rules = [...document.styleSheets].flatMap((from) => [...from.cssRules]).filter((rule) => !(rule instanceof CSSFontFaceRule));
+    // 그림자 안의 것은 멈춰 있고, 그림자가 통째로만 움직인다.
+    sheet.replaceSync(`${rules.map((rule) => rule.cssText).join('\n')}\n* { animation: none !important; transition: none !important; }`);
+  }
+  const host = Object.assign(document.createElement('div'), { className, inert: true });
+  host.setAttribute('aria-hidden', 'true');
+  const root = host.attachShadow({ mode: 'closed' });
+  root.adoptedStyleSheets = [sheet];
+  return { host, root };
+}
+
 let stage: ShadowRoot | null = null;
 
-/** 사라지는 모습만 두는 곳. 닫힌 섀도 루트라서 화면의 다른 코드는 여기 있는 것을 보지 못한다. */
+/** 사라지는 모습이 잠깐 머무는 곳 */
 function theStage(): ShadowRoot {
   if (stage) return stage;
-  const host = Object.assign(document.createElement('div'), { className: 'stage', inert: true });
-  host.setAttribute('aria-hidden', 'true');
+  const { host, root } = shade('stage');
   document.body.append(host);
-  stage = host.attachShadow({ mode: 'closed' });
-  const sheet = new CSSStyleSheet();
-  const rules = [...document.styleSheets].flatMap((from) => [...from.cssRules]).filter((rule) => !(rule instanceof CSSFontFaceRule));
-  // 그림자 안의 것은 멈춰 있고, 그림자가 통째로만 움직인다.
-  sheet.replaceSync(`${rules.map((rule) => rule.cssText).join('\n')}\n* { animation: none !important; transition: none !important; }`);
-  stage.adoptedStyleSheets = [sheet];
+  stage = root;
   return stage;
 }
 
@@ -125,9 +136,11 @@ function passAway(view: HTMLElement, content: HTMLElement) {
   const inside = content.cloneNode(false) as HTMLElement;
   inside.append(...content.childNodes);
   Object.assign(inside.style, { position: 'absolute', left: `${box.left - frame.left}px`, top: `${box.top - frame.top}px`, width: `${box.width}px` });
-  const { mode } = view.parentElement!.dataset;
+  const list = view.parentElement!;
   const passing = Object.assign(document.createElement('div'), { className: 'list passing' });
-  if (mode) passing.dataset.mode = mode;
+  if (list.dataset.mode) passing.dataset.mode = list.dataset.mode;
+  // 줄의 높이와 열의 너비
+  for (const name of list.style) if (name.startsWith('--')) passing.style.setProperty(name, list.style.getPropertyValue(name));
   Object.assign(passing.style, { left: `${frame.left}px`, top: `${frame.top}px`, width: `${view.clientWidth}px`, height: `${view.clientHeight}px` });
   passing.append(inside);
   theStage().append(passing);

@@ -1,11 +1,14 @@
 /** 목록이 지금 어떤 순서와 모양으로 보이는지. 키보드와 메뉴가 화면을 거치지 않고 찾아본다. */
 
 import type { Entry } from '../bindings/core';
+import type { Node } from '../lib/unfold';
 import { activePane } from './tabs';
 
 export interface ShownList {
   /** 보이는 차례대로 */
   entries: Entry[];
+  /** 트리로 볼 때, 펼치고 접을 수 있는 줄의 자리 */
+  nodes?: ReadonlyMap<string, Node>;
   /** 한 칸 옆이나 아래의 항목. 끝이면 그대로 */
   step(index: number, dx: number, dy: number): number;
   /** 한 화면에 들어가는 만큼 */

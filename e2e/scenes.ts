@@ -5,7 +5,8 @@ import type { AppError, Boot, Conflict, Job } from '../src/bindings/core';
 import { CONNECTIONS, HOME, KINDS, LONG, LONGS, NEWER, NOW, PHOTOS, SITE } from './sample';
 import { problem, row } from './windows';
 
-const visit = (path: string | null, kind = 'folder') => ({ visits: [{ place: path === null ? { kind } : { kind, path }, scroll: 0, selected: [], cursor: null }], at: 0 });
+const visit = (path: string | null, kind = 'folder', open: string[] = []) =>
+  ({ visits: [{ place: path === null ? { kind } : { kind, path }, scroll: 0, selected: [], cursor: null }], at: 0, open });
 const tab = (...panes: ReturnType<typeof visit>[]) => ({ panes, focus: 0, pinned: false });
 export const job = (more: Partial<Job>): Job => ({
   id: 1, kind: 'copy', phase: 'running', window: 'w1', count: 4, firstName: '강의 1편.mp4', dest: 'D:\\', filesDone: 1, filesTotal: 4, progress: 0.62,
@@ -83,6 +84,25 @@ export const SCENES: Record<string, Scene> = {
   '목록': { boot: open(`${HOME}\\Documents`), act: view(5) },
   '타일': { boot: open(`${HOME}\\Documents`), act: view(7) },
   '내용': { boot: open(`${HOME}\\Documents`), act: view(8) },
+  '트리': { boot: open(`${HOME}\\Documents`), act: async (page) => {
+    await view(9)(page);
+    await page.locator('.twist').first().click();
+    await row(page, `${LONG}.csv`).click();
+  } },
+  '모두 펼친 트리': { boot: open(HOME), act: async (page) => {
+    await view(9)(page);
+    await page.getByRole('button', { name: '모두 펼치기' }).click();
+    await expect(row(page, '회의 메모.txt')).toBeVisible();
+    await page.keyboard.press('End');
+    await expect(page.locator('.twist-note').first()).toBeVisible();
+  } },
+  '나란히 본 트리': {
+    boot: {
+      tabs: { active: 0, tabs: [tab(visit(HOME, 'folder', [`${HOME}\\Projects`, SITE, `${SITE}\\사진 원본`]), visit(`${HOME}\\Documents`, 'folder', [LONGS]))] },
+      folderViews: Object.fromEntries([HOME, `${HOME}\\Documents`].map((path) => [path.toLowerCase(), { mode: 'tree' }])),
+    },
+    act: (page) => row(page, `${LONG}.md`).click(),
+  },
   '나란히 보기와 여러 탭': {
     boot: {
       tabs: { active: 0, tabs: [tab(visit(`${HOME}\\Downloads`), visit(`${HOME}\\Documents`)), tab(visit(`${HOME}\\Documents\\${LONG}`)), ...Array.from({ length: 7 }, () => tab(visit(SITE)))] },

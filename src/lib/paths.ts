@@ -27,6 +27,23 @@ export function isInside(child: string, parent: string): boolean {
   return a === b || a.startsWith(b.endsWith(separator()) ? b : b + separator());
 }
 
+/** 폴더와 그 안의 것을 함께 골랐으면 폴더만 남긴다. 안의 것은 폴더를 따라간다. */
+export function outermost(paths: string[]): string[] {
+  const keys = paths.map(pathKey);
+  const chosen = new Set(keys);
+  const up = (key: string) => key.slice(0, Math.max(key.lastIndexOf(separator()), 0));
+  // 같은 폴더에 든 것이 대부분이라, 폴더마다 한 번만 알아본다.
+  const known = new Map<string, boolean>([['', false]]);
+  const covered = (key: string): boolean => {
+    const before = known.get(key);
+    if (before !== undefined) return before;
+    const found = chosen.has(key) || covered(up(key));
+    known.set(key, found);
+    return found;
+  };
+  return paths.filter((_, i) => !covered(up(keys[i]!)));
+}
+
 /** 네트워크 전체. 그 안에 컴퓨터가 있고, 컴퓨터 안에 공유 폴더가 있다. */
 const NETWORK = '\\\\';
 

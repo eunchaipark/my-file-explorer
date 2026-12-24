@@ -10,7 +10,9 @@
 /* 물러나는 앞의 목록 */
 .passing { container: pane / inline-size; position: fixed; inset: auto; overflow: clip; }
 .strip { position: absolute; inset: 0 16px auto; display: grid; }
-.list[data-settle] .strip { transition: transform var(--t-move) var(--ease); }
+/* 있던 줄이 먼저 비켜서고, 새로 나온 줄은 그다음에 나타난다. 함께 움직이면 글자가 겹쳐 보인다. */
+.list[data-settle] .strip { transition: transform var(--t-move) var(--ease), opacity var(--t-hover) 120ms; }
+@starting-style { .list[data-settle] .strip { opacity: 0; } }
 .list[data-mode="list"] .strip { inset: 0 auto auto 0; }
 
 /* ── 열 제목 ─────────────────────────────────────────────── */
@@ -29,10 +31,11 @@
   font-size: var(--f-12);
 }
 .column { position: relative; display: flex; min-width: 0; }
-.column > button:first-child { display: flex; flex: 1; align-items: center; gap: var(--s-4); min-width: 0; border-radius: var(--radius-xs); }
-.column[data-end] > button:first-child { justify-content: flex-end; }
+.column > button:not(.icon-button) { display: flex; flex: 1; align-items: center; gap: var(--s-4); min-width: 0; border-radius: var(--radius-xs); }
+.column[data-end] > button { justify-content: flex-end; }
 .column[aria-sort] { color: var(--text-primary); }
 .column svg { transition: rotate var(--t-move) var(--ease); }
+.column .icon-button { height: auto; }
 .column svg[data-down] { rotate: 180deg; }
 .column-grip { position: absolute; z-index: 1; top: 4px; bottom: 4px; left: -10px; width: 9px; cursor: col-resize; }
 .column-grip::after { content: ""; position: absolute; inset: 4px 4px 4px auto; width: 1px; background: var(--border); opacity: 0; transition: opacity var(--t-hover); }
@@ -70,7 +73,7 @@
 .row .check { opacity: 0; }
 .row:hover .check, .row[aria-selected="true"] .check { opacity: 1; }
 
-.list[data-mode="details"] .row {
+.list:is([data-mode="details"], [data-mode="tree"]) .row {
   display: grid;
   grid-template-columns: var(--cols);
   align-items: center;
@@ -78,6 +81,44 @@
   padding: 0 8px;
 }
 .first { display: flex; align-items: center; gap: var(--s-8); min-width: 0; padding-right: var(--s-12); }
+
+/* 트리. 한 단계 들어갈 때마다 `--step`만큼 밀린다. 아주 깊이 펼쳐도 이름이 들어갈 자리는 남긴다. */
+.list[data-mode="tree"] { --step: min(2rem, 45cqi / var(--deepest, 1)); }
+.list[data-mode="tree"] :is(.row, .columns) { padding-left: 0; }
+.list[data-mode="tree"] .first { gap: 0; height: 100%; }
+.list[data-mode="tree"] .first > [data-check] { display: flex; margin-right: var(--s-8); }
+/* 들어 있는 폴더의 화살표 한가운데에서 내려오는 선 */
+.guides {
+  --line: min(1.25rem, var(--step) * 0.625);
+  flex: none;
+  align-self: stretch;
+  width: calc(var(--depth) * var(--step));
+  background: repeating-linear-gradient(to right, transparent 0 calc(var(--line) - 1px), var(--border) 0 var(--line), transparent 0 var(--step));
+}
+.twist { display: grid; flex: none; align-self: stretch; place-items: center; width: 2.4rem; }
+.twist > svg { border-radius: var(--radius-xs); transition: rotate var(--t-move) var(--ease), background var(--t-hover); }
+.twist[data-open] > svg { rotate: 90deg; }
+.twist[data-twist]:hover > svg { background: var(--bg-active); color: var(--text-primary); }
+/* 자리가 모자라면 이름보다 먼저 줄어든다. */
+.twist-note {
+  flex: 0 100 auto;
+  min-width: 0;
+  margin-left: var(--s-8);
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--f-12);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 금방 열리면 보이지 않는다. */
+.twist-note[data-note="reading"] { animation: appear var(--t-move) 400ms both; }
+/* 찾는 것이 안에 있어서 나온 폴더 */
+.row[data-through] > * { opacity: 0.5; }
+
+/* 펼치고 접는 동안 아래에 있던 줄을 덮어 두는 것. components/useCurtain.ts */
+.curtain { position: absolute; z-index: 2; left: 0; right: 0; overflow: clip; pointer-events: none; }
+:host(.curtain) > .list { background: var(--bg-surface); }
+:host(.curtain) .twist-note[data-note="reading"] { display: none; }
 .list[data-mode="list"] .row, .list[data-mode="small"] .row {
   display: flex;
   align-items: center;

@@ -67,7 +67,7 @@ window: string, onWindows: boolean, settings: Settings,
 /**
  * ‘기본값으로 되돌리기’에 쓴다
  */
-defaults: Settings, folderViews: { [key in string]: FolderView }, favorites: Array<Favorite>, connections: Array<Connection>, disks: Array<Disk>, locations: Array<Location>, known: Array<KnownFolder>, 
+defaults: Settings, folderViews: { [key in string]: ViewChange }, favorites: Array<Favorite>, connections: Array<Connection>, disks: Array<Disk>, locations: Array<Location>, known: Array<KnownFolder>, 
 /**
  * 사용자 폴더. 홈에서 찾을 때 여기서부터 찾는다
  */
@@ -134,7 +134,7 @@ name: string, login: LoginDraft, readOnly: boolean, };
 /**
  * 핵심에서 모든 창으로 보내는 알림
  */
-export type CoreEvent = { "type": "jobs", "data": Array<Job> } | { "type": "history", "data": HistoryState } | { "type": "dirs", "data": Array<string> } | { "type": "moved", "data": Array<[string, string]> } | { "type": "favorites", "data": Array<Favorite> } | { "type": "connections", "data": Array<Connection> } | { "type": "disks", "data": Array<Disk> } | { "type": "locations", "data": Array<Location> } | { "type": "settings", "data": Settings } | { "type": "folderViews", "data": { [key in string]: FolderView } } | { "type": "clipboard", "data": Clipboard } | { "type": "recent" } | { "type": "trash" } | { "type": "textScale", "data": number } | { "type": "update", "data": UpdateState } | { "type": "listing", "data": ListingPart } | { "type": "search", "data": SearchProgress } | { "type": "folderSize", "data": FolderSize } | { "type": "closing" } | { "type": "tabOver", "data": number | null } | { "type": "tabDrop", "data": TabDrop } | { "type": "ghost", "data": string };
+export type CoreEvent = { "type": "jobs", "data": Array<Job> } | { "type": "history", "data": HistoryState } | { "type": "dirs", "data": Array<string> } | { "type": "moved", "data": Array<[string, string]> } | { "type": "favorites", "data": Array<Favorite> } | { "type": "connections", "data": Array<Connection> } | { "type": "disks", "data": Array<Disk> } | { "type": "locations", "data": Array<Location> } | { "type": "settings", "data": Settings } | { "type": "folderViews", "data": { [key in string]: ViewChange } } | { "type": "clipboard", "data": Clipboard } | { "type": "recent" } | { "type": "trash" } | { "type": "textScale", "data": number } | { "type": "update", "data": UpdateState } | { "type": "listing", "data": ListingPart } | { "type": "search", "data": SearchProgress } | { "type": "folderSize", "data": FolderSize } | { "type": "closing" } | { "type": "tabOver", "data": number | null } | { "type": "tabDrop", "data": TabDrop } | { "type": "ghost", "data": string };
 
 export type Decision = { id: number, choice: ConflictChoice, };
 
@@ -189,7 +189,7 @@ export type FileBrief = { path: string, name: string, isDir: boolean, size: numb
 export type FolderSize = { id: number, bytes: number, files: number, folders: number, done: boolean, };
 
 /**
- * 폴더마다 기억하는 보기 방식
+ * 폴더 하나를 보여 주는 방식
  */
 export type FolderView = { mode: ViewMode, sort: SortKey, descending: boolean, group: SortKey | null, columns: Array<Column>, };
 
@@ -283,6 +283,11 @@ export type NewVersion = { version: string,
 notes: string, };
 
 /**
+ * 정렬과 묶기
+ */
+export type Order = { sort: SortKey, descending: boolean, group: SortKey | null, };
+
+/**
  * 사진을 찍을 때 남은 기록
  */
 export type PictureInfo = { 
@@ -339,7 +344,11 @@ startFolder: string | null, restoreWindows: boolean, sidebar: Array<SidebarSecti
 /**
  * 폴더마다 따로 정하지 않았을 때의 보기
  */
-defaultView: FolderView, };
+defaultView: FolderView, 
+/**
+ * 단으로 볼 때 한 단의 너비. 글자 크기 100%일 때의 값
+ */
+columnWidth: number, };
 
 export type ShortcutTarget = { path: string, isDir: boolean, exists: boolean, };
 
@@ -441,4 +450,9 @@ supported: boolean, found: NewVersion | null, phase: UpdatePhase,
  */
 progress: number, };
 
-export type ViewMode = "extraLarge" | "large" | "medium" | "small" | "list" | "details" | "tiles" | "content";
+/**
+ * 사용자가 이 폴더에서 바꾼 것만 적는다. 나머지는 위 폴더에서 바꾼 것을, 그것도 없으면 기본 보기를 따른다
+ */
+export type ViewChange = { mode?: ViewMode, order?: Order, columns?: Array<Column>, };
+
+export type ViewMode = "extraLarge" | "large" | "medium" | "small" | "list" | "details" | "tiles" | "content" | "tree" | "columns";

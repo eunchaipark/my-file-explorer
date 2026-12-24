@@ -34,6 +34,8 @@ export function sortEntries(entries: readonly Entry[], key: SortKey, descending:
 export interface Group {
   label: string;
   entries: Entry[];
+  /** 접어 둔 묶음이면, 나오지 않은 것의 수 */
+  folded?: number;
 }
 
 function groupOf(entry: Entry, key: SortKey, now: number): [number, string] {

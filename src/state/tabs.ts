@@ -1,10 +1,10 @@
 /** 탭, 나란히 보기, 뒤로 가기 기록, 선택. 창마다 따로 있고, 창 사이로 옮길 때는 통째로 넘긴다. */
 
 import { create } from 'zustand';
-import type { Entry, FolderView, SearchProgress } from '../bindings/core';
+import type { Entry, FolderView, Order, SearchProgress, ViewMode } from '../bindings/core';
 import { host, nextId } from '../lib/host';
-import { isInside, parentOf, pathKey, samePath, serverOf } from '../lib/paths';
-import { changeView, core, trail, viewOf, type CoreState } from './core';
+import { crumbs, isInside, parentOf, pathKey, samePath, serverOf } from '../lib/paths';
+import { changeView, core, orderOf, trail, useCore, viewOf, type CoreState } from './core';
 import { readDir, setShown, useDirs } from './dirs';
 
 /** `network`는 컴퓨터나 공유 폴더가 모여 있는 곳이다. 열어 볼 수만 있어 폴더와 따로 둔다. */
@@ -14,14 +14,13 @@ export const HOME: Place = { kind: 'home' };
 export const TRASH: Place = { kind: 'trash' };
 export const folder = (path: string): Place => ({ kind: serverOf(path) === null ? 'folder' : 'network', path });
 
-/** 정렬과 묶기. 같은 폴더라도 탭마다 다르게 볼 수 있다. */
-export type Order = Pick<FolderView, 'sort' | 'descending' | 'group'>;
-
 /** 들렀던 곳. 돌아오면 정렬, 스크롤, 선택이 그대로다. */
 export interface Visit {
   place: Place;
-  /** 비어 있으면 폴더에 정해 둔 대로 */
+  /** 정렬과 묶기. 같은 폴더라도 탭마다 다르게 볼 수 있다. 비어 있으면 폴더에 정해 둔 대로 */
   order: Order | null;
+  /** 단으로 보며 옆 단으로 옮겨 온 곳인지. 그러면 폴더에 정해 둔 보기와 상관없이 단으로 본다. */
+  columns?: boolean;
   scroll: number;
   selected: string[];
   cursor: string | null;
@@ -51,6 +50,8 @@ export interface Pane {
   found: Found | null;
   /** `cursor`가 가리키는 파일을 크게 미리 보는 중인지 */
   preview: boolean;
+  /** 트리로 볼 때 펼친 폴더. 위 폴더를 접어도 남아 있어, 다시 펼치면 안쪽까지 그대로다. */
+  open: string[];
 }
 
 export interface Tab {
@@ -71,7 +72,7 @@ interface Tabs {
 
 /** 저장하거나 다른 창으로 넘길 때의 모습 */
 export interface SavedTab {
-  panes: { visits: Visit[]; at: number }[];
+  panes: { visits: Visit[]; at: number; open?: string[] }[];
   focus: number;
   pinned: boolean;
 }
@@ -115,17 +116,15 @@ export function previewed(tabs = state()): string | null {
 
 // ── 만들기와 저장 ─────────────────────────────────────────────
 
-const orderOf = ({ sort, descending, group }: FolderView): Order => ({ sort, descending, group });
-
 const visit = (place: Place): Visit => ({
   place, order: place.kind === 'folder' ? orderOf(viewOf(core(), place.path)) : null, scroll: 0, selected: [], cursor: null,
 });
 
-function makePane(visits: Visit[], at: number): Pane {
+function makePane({ visits, at, open = [] }: SavedTab['panes'][number]): Pane {
   const now = visits[at]!;
   const pane: Pane = {
     id: id(), visits, at, turn: 0, motion: null,
-    selected: new Set(now.selected), cursor: now.cursor, anchor: now.cursor, query: '', found: null, preview: false,
+    selected: new Set(now.selected), cursor: now.cursor, anchor: now.cursor, query: '', found: null, preview: false, open,
   };
   scrolls.set(pane.id, now.scroll);
   return pane;
@@ -140,7 +139,7 @@ export function saveTab(tab: Tab): SavedTab {
   const panes = tab.panes.map((paneId) => {
     const pane = leave(state().panes[paneId]!);
     const from = Math.max(0, pane.at - MAX_VISITS + 1);
-    return { visits: pane.visits.slice(from, from + MAX_VISITS), at: pane.at - from };
+    return { visits: pane.visits.slice(from, from + MAX_VISITS), at: pane.at - from, open: pane.open };
   });
   return { panes, focus: tab.panes.indexOf(tab.focus), pinned: tab.pinned };
 }
@@ -149,7 +148,7 @@ export function saveTab(tab: Tab): SavedTab {
 function insertTab(from: SavedTab, wanted: number, activate: boolean, quiet = false): Tab {
   const edge = state().tabs.filter((tab) => tab.pinned).length;
   const index = from.pinned ? Math.min(wanted, edge) : Math.max(wanted, edge);
-  const panes = from.panes.map(({ visits, at }) => makePane(visits, at));
+  const panes = from.panes.map(makePane);
   const tab: Tab = {
     id: id(), panes: panes.map((pane) => pane.id), focus: (panes[from.focus] ?? panes[0]!).id, pinned: from.pinned,
   };
@@ -184,6 +183,8 @@ export function restoreTabs(from: unknown) {
     clearTimeout(saving);
     saving = window.setTimeout(save, 150);
   });
+  // 보기를 바꾸면 트리로 펼친 폴더나 옆 단에 나올 폴더도 달라진다.
+  useCore.subscribe((now, before) => (now.folderViews !== before.folderViews || now.settings !== before.settings) && watchShown());
   window.addEventListener('blur', save);
   watchShown();
   save();
@@ -208,12 +209,30 @@ export function watchExpanded(paths: string[]) {
   watchShown();
 }
 
+/** 단으로 볼 때 고른 폴더의 안을 보여 주는 마지막 단. 칸마다 하나다. */
+const peeks = new Map<string, string>();
+export function watchPeek(paneId: string, path: string | null) {
+  if (path === null) peeks.delete(paneId);
+  else peeks.set(paneId, path);
+  watchShown();
+}
+
+/** 보고 있는 폴더 말고도 함께 나와 있는 폴더. 트리에서 펼친 것과 단으로 볼 때 옆 단에 있는 것 */
+export const alongside = (pane: Pane): string[] => {
+  const peek = peeks.get(pane.id);
+  return [...unfolded(pane), ...lineOf(pane).slice(0, -1), ...(peek === undefined ? [] : [peek])];
+};
+
 function watchShown() {
   const panes = Object.values(state().panes);
   const open = panes.map(pathOf).filter((path) => path !== null);
+  const others = panes.flatMap(alongside);
   // 홈이나 찾은 결과에서 미리 보는 파일은 들어 있는 폴더를 열어 두지 않았어도 바뀌면 알아야 한다.
   const beside = panes.filter((pane) => pane.preview).map((pane) => parentOf(pane.cursor ?? '')).filter((path) => path !== null);
-  setShown([...open, ...expanded, ...beside]);
+  const trees = panes.filter((pane) => unfolded(pane).length).map((pane) => pathOf(pane)!);
+  const fresh = new Set(setShown([...open, ...others, ...expanded, ...beside], trees));
+  // 안 보는 동안에는 바뀐 것을 듣지 못했으므로 다시 읽는다. 이름을 바꾼 폴더처럼 읽은 것이 없어진 때도 있다.
+  for (const path of others) if (fresh.has(path) || !useDirs.getState()[pathKey(path)]) void readDir(path);
 }
 
 // ── 탭 ────────────────────────────────────────────────────────
@@ -321,7 +340,7 @@ const changeTab = (tabId: string, change: Partial<Tab>) =>
 export function splitWith(place: Place) {
   const tab = activeTab();
   if (tab.panes.length > 1) return go(tab.panes[1]!, place);
-  const pane: Pane = { ...makePane([visit(place)], 0), motion: 'forward' };
+  const pane: Pane = { ...makePane({ visits: [visit(place)], at: 0 }), motion: 'forward' };
   useTabs.setState({ panes: { ...state().panes, [pane.id]: pane } });
   changeTab(tab.id, { panes: [...tab.panes, pane.id], focus: pane.id });
   load(pane);
@@ -403,7 +422,10 @@ export function go(paneId: string, place: Place, select: string[] = []) {
   const pane = leave(before);
   const from = pathOf(before);
   const outward = 'path' in place ? from !== null && isInside(from, place.path) : place.kind === 'home';
-  const visits = [...pane.visits.slice(0, pane.at + 1), { ...visit(place), selected: select, cursor: select[0] ?? null }];
+  const inward = 'path' in place && from !== null && isInside(place.path, from);
+  const next: Visit = { ...visit(place), selected: select, cursor: select[0] ?? null };
+  if ((outward || inward) && place.kind === 'folder' && paneView(core(), before).mode === 'columns') next.columns = true;
+  const visits = [...pane.visits.slice(0, pane.at + 1), next];
   arrive(pane, visits.length - 1, visits, outward ? 'back' : 'forward');
 }
 
@@ -435,6 +457,7 @@ export function leavePlace(root: string) {
     const here = pane.visits[pane.at]!;
     const before = pane.visits.slice(0, pane.at).filter((item) => !inside(item));
     const after = pane.visits.slice(pane.at + 1).filter((item) => !inside(item));
+    change(pane.id, { open: pane.open.filter((path) => !isInside(path, root)) });
     if (inside(here)) arrive(pane, before.length, [...before, visit(HOME), ...after], 'back');
     else change(pane.id, { visits: [...before, here, ...after], at: before.length });
   }
@@ -455,10 +478,12 @@ export function followMoved(moved: [string, string][]) {
       return path === item.place.path ? item : { ...item, place: folder(path) };
     });
     const selected = [...pane.selected].map(relocate);
-    if (visits.every((item, i) => item === pane.visits[i]) && selected.every((path) => pane.selected.has(path))) continue;
+    const open = pane.open.map(relocate);
+    const same = visits.every((item, i) => item === pane.visits[i]) && open.every((path, i) => path === pane.open[i]);
+    if (same && selected.every((path) => pane.selected.has(path))) continue;
     changed = true;
     panes[pane.id] = {
-      ...pane, visits, selected: new Set(selected),
+      ...pane, visits, open, selected: new Set(selected),
       cursor: pane.cursor && relocate(pane.cursor), anchor: pane.anchor && relocate(pane.anchor),
     };
   }
@@ -470,13 +495,31 @@ export function followMoved(moved: [string, string][]) {
   }
 }
 
-// ── 정렬과 묶기 ───────────────────────────────────────────────
+// ── 보기, 정렬, 묶기 ──────────────────────────────────────────
 
-/** 이 칸에서 쓰는 보기 */
+const made = new WeakMap<Visit, { base: FolderView; view: FolderView }>();
+
+/** 이 칸에서 쓰는 보기. 달라지지 않았으면 같은 것을 돌려준다. */
 export function paneView(shared: CoreState, pane: Pane): FolderView {
-  const view = viewOf(shared, folderOf(pane) ?? shared.home);
-  const { order } = pane.visits[pane.at]!;
-  return order ? { ...view, ...order } : view;
+  const base = viewOf(shared, folderOf(pane) ?? shared.home);
+  const now = pane.visits[pane.at]!;
+  if (!now.order && !now.columns) return base;
+  const before = made.get(now);
+  if (before?.base === base) return before.view;
+  const view: FolderView = { ...base, ...now.order, ...(now.columns && { mode: 'columns' }) };
+  made.set(now, { base, view });
+  return view;
+}
+
+/** 이 폴더를 보는 방식을 바꾼다. */
+export function changeMode(paneId: string, mode: ViewMode) {
+  const pane = state().panes[paneId];
+  const here = pane && placeOf(pane);
+  if (here?.kind !== 'folder') return;
+  if (pane!.visits.some((item) => item.columns)) {
+    change(paneId, { visits: pane!.visits.map((item) => (item.columns && samePlace(item.place, here) ? { ...item, columns: false } : item)) });
+  }
+  changeView(here.path, { mode });
 }
 
 /** 이 탭에 적어 두고, 다음에 이 폴더를 새로 열 때도 쓴다. 이미 이 폴더를 보던 다른 탭은 그대로다. */
@@ -486,13 +529,97 @@ export function changeOrder(paneId: string, wanted: Partial<Order>) {
   const here = placeOf(pane);
   const order = { ...orderOf(paneView(core(), pane)), ...wanted };
   change(paneId, { visits: pane.visits.map((item) => (samePlace(item.place, here) ? { ...item, order } : item)) });
-  if (here.kind === 'folder') changeView(here.path, order);
+  if (here.kind === 'folder') changeView(here.path, { order });
 }
 
 /** 모든 폴더에 같은 보기를 쓰기로 하면 탭에 적어 둔 것도 지운다. */
 export function forgetOrders() {
-  const plain = (pane: Pane): Pane => ({ ...pane, visits: pane.visits.map((item) => ({ ...item, order: null })) });
+  const plain = (pane: Pane): Pane => ({ ...pane, visits: pane.visits.map((item) => ({ ...item, order: null, columns: false })) });
   useTabs.setState({ panes: Object.fromEntries(Object.entries(state().panes).map(([key, pane]) => [key, plain(pane)])) });
+}
+
+// ── 트리와 단 ─────────────────────────────────────────────────
+
+const NO_PATHS: string[] = [];
+const seen = new WeakMap<string[], Map<string, string[]>>();
+
+/** 트리에 펼쳐져 나와 있는 폴더. 위 폴더가 접혀 있으면 그 안에서 펼친 것은 나오지 않는다. */
+export function unfolded(pane: Pane): string[] {
+  const root = folderOf(pane);
+  if (root === null || pane.found || !pane.open.length || paneView(core(), pane).mode !== 'tree') return NO_PATHS;
+  const roots = seen.get(pane.open) ?? new Map<string, string[]>();
+  seen.set(pane.open, roots);
+  const before = roots.get(root);
+  if (before) return before;
+  const open = new Set(pane.open.map(pathKey));
+  const above = crumbs(root).length;
+  const paths = pane.open.filter((path) => {
+    const inside = isInside(path, root) ? crumbs(path).slice(above) : [];
+    return inside.length > 0 && inside.every((crumb) => open.has(pathKey(crumb.path)));
+  });
+  roots.set(root, paths);
+  return paths;
+}
+
+/** 이 폴더 안에 있는 것이 목록에 나와 있는지 */
+export const isListed = (pane: Pane, dir: string) =>
+  !pane.found && [folderOf(pane), ...unfolded(pane)].some((path) => path !== null && samePath(path, dir));
+
+const MAX_OPEN = 300;
+
+/** 사용자가 방금 펼친 것. 한 번에 여러 폴더를 펼치면 읽는 대로 하나씩 나오므로 묶어 둔다. */
+export interface Opening {
+  paths: Set<string>;
+  time: number;
+}
+let opening: Opening = { paths: new Set(), time: 0 };
+/** 이 폴더가 방금 펼친 것이면, 함께 펼친 것까지 */
+export const openingOf = (path: string): Opening | null =>
+  opening.paths.has(path) && performance.now() - opening.time < 3000 ? opening : null;
+
+/** 트리에서 폴더를 그 자리에 펼친다. 다 읽으면 끝난다. 앞서 펼친 것에 이어서 펼치는 것이면 `after`를 준다. */
+export async function unfold(paneId: string, paths: string[], after: Opening | null = null): Promise<Opening | undefined> {
+  const pane = state().panes[paneId];
+  if (!pane || !paths.length) return;
+  const before = new Set(unfolded(pane));
+  const keys = new Set(paths.map(pathKey));
+  let open = [...pane.open.filter((path) => !keys.has(pathKey(path))), ...paths];
+  let extra = open.length - MAX_OPEN;
+  if (extra > 0) {
+    // 오래전에 펼친 것부터 잊되, 나와 있는 것은 그대로 둔다.
+    const shown = new Set(unfolded({ ...pane, open }));
+    open = open.filter((path) => shown.has(path) || extra-- <= 0);
+  }
+  const now = after ?? { paths: new Set(), time: 0 };
+  for (const path of paths) now.paths.add(path);
+  now.time = performance.now();
+  opening = now;
+  change(paneId, { open });
+  // 사용자가 펼친 것이므로 등록한 주소면 접속한다. 안쪽에 먼저 펼쳐 두었던 것도 함께 나온다.
+  await Promise.all(unfolded(state().panes[paneId]!).filter((path) => !before.has(path)).map((path) => readDir(path, false, false)));
+  return now;
+}
+
+/** 트리에서 접는다. `deep`이면 안쪽에서 펼친 것도 모두 접는다. 고른 것이 안에 있었으면 접은 폴더를 고른다. */
+export function fold(paneId: string, paths: string[], deep = false) {
+  const pane = state().panes[paneId];
+  if (!pane) return;
+  const tops = [...paths].sort((a, b) => a.length - b.length);
+  const over = (path: string) => tops.find((top) => path !== top && isInside(path, top));
+  const open = pane.open.filter((path) => !paths.some((top) => samePath(path, top) || (deep && isInside(path, top))));
+  const up = (path: string) => over(path) ?? path;
+  const hides = [...pane.selected].some(over);
+  change(paneId, {
+    open, selected: hides ? new Set([...pane.selected].map(up)) : pane.selected,
+    cursor: pane.cursor && up(pane.cursor), anchor: pane.anchor && up(pane.anchor),
+  });
+}
+
+/** 단으로 볼 때 왼쪽부터 나오는 폴더들. 마지막이 보고 있는 폴더다. */
+export function lineOf(pane: Pane): string[] {
+  const path = folderOf(pane);
+  if (path === null || pane.found || paneView(core(), pane).mode !== 'columns') return NO_PATHS;
+  return trail(core(), path).map((crumb) => crumb.path).filter((at) => serverOf(at) === null);
 }
 
 // ── 선택 ──────────────────────────────────────────────────────
