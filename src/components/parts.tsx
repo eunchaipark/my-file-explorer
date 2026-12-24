@@ -126,7 +126,8 @@ export function FileIcon({ entry, size = 16 }: { entry: IconEntry; size?: number
 
 interface SegmentedProps<T extends string> {
   value: T;
-  options: { value: T; label: string; icon?: LucideIcon }[];
+  /** `text`는 아이콘 아래에 함께 적는 말. 없으면 가리킬 때 `label`이 나온다. */
+  options: { value: T; label: string; icon?: LucideIcon; text?: string; disabled?: boolean }[];
   onChange: (value: T) => void;
   label: string;
   className?: string;
@@ -139,12 +140,13 @@ export function Segmented<T extends string>({ value, options, onChange, label, c
   return (
     <div ref={group} role="group" aria-label={label} className={`segmented ${className}`}>
       {mark && <i className="segmented-mark" {...mark} />}
-      {options.map(({ value: option, label: text, icon: Icon }) => (
+      {options.map(({ value: option, label: name, icon: Icon, text, disabled }) => (
         <button
-          key={option} type="button" aria-pressed={option === value} onClick={() => onChange(option)}
-          aria-label={Icon && text} data-tip={Icon && text}
+          key={option} type="button" aria-pressed={option === value} disabled={disabled} onClick={() => onChange(option)}
+          aria-label={Icon && !text ? name : undefined} data-tip={Icon && !text ? name : undefined}
         >
-          {Icon ? <Icon size={16} strokeWidth={1.5} /> : text}
+          {Icon && <Icon size={16} strokeWidth={1.5} />}
+          {Icon ? text : name}
         </button>
       ))}
     </div>

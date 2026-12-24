@@ -41,6 +41,7 @@ const ANYWHERE: Record<string, Run> = {
   'Alt+ArrowLeft': () => back(),
   'Alt+ArrowRight': () => tabs.step(pane().id, 1),
   'Alt+ArrowUp': () => (isPreviewing() ? closePreview() : tabs.goUp(pane().id)),
+  'Alt+KeyV': () => isPreviewing() || dir() === null || useUi.setState((ui) => ({ viewing: ui.viewing === null ? pane().id : null })),
   'Alt+KeyP': () => isPreviewing() || act.togglePart('panelPreview'),
   'Alt+Shift+KeyP': () => isPreviewing() || act.togglePart('panelInfo'),
   'Ctrl+Shift+KeyE': () => {
@@ -318,8 +319,9 @@ let composed = { code: '', time: 0 };
 function onKey(event: KeyboardEvent) {
   const { target } = event;
   if (!(target instanceof HTMLElement)) return;
-  // 메뉴와 입력 창은 스스로 키를 다룬다.
-  if (target.closest('[role="menu"], [role="dialog"], .dialog')) return;
+  // 메뉴와 입력 창은 스스로 키를 다룬다. 보기 설정은 열어 둔 채로 다른 단축키를 쓸 수 있다.
+  const inSheet = target.closest('.view-sheet') !== null;
+  if (!inSheet && target.closest('[role="menu"], [role="dialog"], .dialog')) return;
   if (event.isComposing) composed = { code: event.code, time: event.timeStamp };
   else if (composed.code === event.code && event.timeStamp - composed.time < 40) return;
 
@@ -332,7 +334,7 @@ function onKey(event: KeyboardEvent) {
   const run = ANYWHERE[key];
   if (run) run(event);
   else if (byNumber(event)) { /* 번호로 여는 것 */ }
-  else if (typing) return;
+  else if (typing || inSheet) return;
   else if (previewing) {
     if (!useViewer.getState().viewer?.key?.(key, event)) {
       if (!IN_PREVIEW[key]) return;

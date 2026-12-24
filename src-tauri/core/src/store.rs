@@ -486,7 +486,12 @@ impl Store {
         Ok(rows.into_iter().filter_map(|(key, view)| Some((key, read(&view)?))).collect())
     }
 
+    /// 바꾼 것이 하나도 없으면 지워서 다시 위 폴더를 따르게 한다.
     pub fn set_folder_view(&self, path: &Path, view: &ViewChange) -> Result<()> {
+        if *view == ViewChange::default() {
+            self.0.lock().execute("DELETE FROM folder_views WHERE path_key = ?1", [paths::key(path)])?;
+            return Ok(());
+        }
         self.0.lock().execute(
             "INSERT OR REPLACE INTO folder_views (path_key, view) VALUES (?1, ?2)",
             params![paths::key(path), serde_json::to_string(view)?],
@@ -725,5 +730,9 @@ mod tests {
         assert_eq!(of("가"), tree);
         assert_eq!(of("나"), ViewChange { order: order.clone(), ..ViewChange::default() });
         assert_eq!(of("다"), ViewChange { mode: Some(ViewMode::Large), order, columns: Some(whole.columns) });
+
+        // 바꾼 것을 모두 되돌리면 적어 둔 것도 없어진다.
+        store.set_folder_view(&dir("가"), &ViewChange::default()).unwrap();
+        assert!(!store.folder_views().unwrap().contains_key(&paths::key(&dir("가"))));
     }
 }

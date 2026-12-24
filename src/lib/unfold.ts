@@ -73,10 +73,10 @@ export function unfoldGroups(groups: Group[], { arrange, inside, fits }: Rules):
     }
   };
 
-  const spread = groups.map(({ label, entries }) => {
+  const spread = groups.map((group) => {
     const out: Entry[] = [];
-    walk(entries, 0, null, out);
-    return { label, entries: out };
+    walk(group.entries, 0, null, out);
+    return { ...group, entries: out, size: out.reduce((sum, { path }) => sum + (nodes.get(path)?.depth ? 0 : 1), 0) };
   });
   return { groups: spread.length > 1 ? spread.filter((group) => group.entries.length) : spread, nodes, blocks, deepest };
 }

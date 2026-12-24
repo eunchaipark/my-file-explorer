@@ -122,7 +122,7 @@ const VIEW: FolderView = {
 const SETTINGS: Settings = {
   showHidden: false, showProtected: false, showExtensions: true, showCheckboxes: false, singleClick: false, compact: false,
   motion: true, rightPanel: true, panelPreview: true, panelInfo: true, checkUpdates: true, startFolder: null, restoreWindows: true, defaultView: VIEW,
-  columnWidth: 240,
+  columnWidth: 240, listMode: 'details', iconMode: 'large',
   sidebar: (['favorites', 'connections', 'places'] as const).map((id) => ({ id, collapsed: false, hidden: false })),
 };
 

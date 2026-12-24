@@ -43,7 +43,16 @@
 
 /* ── 줄 ──────────────────────────────────────────────────── */
 
-.group { display: flex; align-items: flex-end; height: var(--h-control); padding: 0 8px 4px; color: var(--text-secondary); font-size: var(--f-11); }
+/* 묶음의 제목 */
+.group { display: flex; grid-column: 1 / -1; align-items: center; gap: 4px; min-width: 0; height: var(--h-control); padding: 4px 8px 0 4px; color: var(--text-secondary); font-size: var(--f-12); }
+.group > svg { flex: none; rotate: 90deg; transition: rotate var(--t-move) var(--ease); }
+.group[aria-expanded="false"] > svg { rotate: 0deg; }
+.group > small { flex: none; margin-left: 4px; color: var(--text-tertiary); font-size: var(--f-11); }
+.group:hover > :is(svg, .cut) { color: var(--text-primary); }
+/* 제목을 누르려다 잘못 누르지 않게 줄 끝에 둔다. */
+.group > button { flex: none; margin-left: auto; padding: 0 4px; border-radius: var(--radius-xs); font-size: var(--f-11); white-space: nowrap; opacity: 0; transition: opacity var(--t-hover); }
+.group:hover > button { opacity: 1; }
+.group > button:hover { background: var(--bg-hover); color: var(--text-primary); }
 
 .row {
   position: relative;

@@ -31,6 +31,49 @@
 .menu-line { height: 1px; margin: 4px 8px; background: var(--border); }
 .menu-anchor { position: fixed; pointer-events: none; }
 
+/* ── 보기 설정 ───────────────────────────────────────────── */
+
+.view-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+  width: calc(24px + 36rem);
+  max-width: calc(100vw - 16px);
+  max-height: var(--radix-popover-content-available-height);
+  padding: var(--s-12);
+}
+.view-sheet > * { flex: none; }
+.view-sheet:focus-visible { outline: none; }
+.view-sheet > .kinds { display: grid; grid-template-columns: repeat(4, 1fr); }
+.kinds > button { display: flex; flex-direction: column; justify-content: center; gap: 4px; min-width: 0; padding: var(--s-8) 4px 6px; font-size: var(--f-12); }
+.view-shape { display: flex; align-items: center; min-height: var(--h-control); }
+.view-shape > .segmented { flex: 1; }
+.view-shape > .segmented > button { flex: 1 1 auto; min-width: 0; }
+.view-shape > .button { flex: 1; justify-content: center; }
+.view-sheet p { margin: 0; color: var(--text-secondary); font-size: var(--f-12); word-break: keep-all; overflow-wrap: anywhere; }
+.view-sheet header { display: flex; align-items: center; justify-content: space-between; gap: var(--s-8); min-height: calc(4px + 2rem); }
+.view-sheet h4 { margin: 0; color: var(--text-secondary); font-weight: 500; font-size: var(--f-12); }
+.choices { display: flex; flex-wrap: wrap; gap: 4px; }
+.choices > button {
+  min-height: var(--h-menu);
+  padding: 0 var(--s-8);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  white-space: nowrap;
+  transition: background var(--t-hover);
+}
+.choices > button:hover { background: var(--bg-active); }
+.choices > button[aria-checked="true"] { background: var(--accent-soft); font-weight: 500; }
+.turn { display: inline-flex; align-items: center; gap: 2px; min-height: calc(4px + 2rem); margin-right: -6px; padding: 0 6px; border-radius: var(--radius-xs); font-size: var(--f-12); white-space: nowrap; }
+.turn:hover { background: var(--bg-hover); }
+.turn > svg { color: var(--text-secondary); transition: rotate var(--t-move) var(--ease); }
+.turn > svg[data-up] { rotate: -180deg; }
+.view-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); column-gap: var(--s-12); padding-top: 4px; border-top: 1px solid var(--border); }
+.view-sheet > footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-8); padding-top: var(--s-12); border-top: 1px solid var(--border); }
+.view-sheet > footer > p { flex: 1 1 14rem; }
+.view-sheet > footer > div { display: flex; flex-wrap: wrap; gap: 4px; }
+.view-sheet > footer .button { min-height: var(--h-menu); padding: 0 var(--s-8); font-size: var(--f-12); white-space: nowrap; }
+
 /* ── 아래 도구막대 ───────────────────────────────────────── */
 
 .dock {

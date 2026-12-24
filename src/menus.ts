@@ -1,7 +1,8 @@
 /** 우클릭 메뉴. 누른 곳에 맞는 항목을 고른다. */
 
 import {
-  AppWindow, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpDown, Calculator, Check, ChevronDown, ChevronsUpDown, ChevronUp,
+  AppWindow, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpDown, Calculator, Check, ChevronDown, ChevronsDownUp,
+  ChevronsUpDown, ChevronUp,
   ClipboardPaste, Columns2, Copy, CopyPlus, Download, ExternalLink,
   FileSymlink, FilePlus, FolderOpen, FolderPlus, Group, History, LayoutGrid, Link, ListChecks, Network,
   PanelRightClose, Pencil, Pin, PinOff, Plus, RefreshCw, RotateCcw, Rows3, Scissors, Settings2, ShieldCheck, SlidersHorizontal,
@@ -9,7 +10,7 @@ import {
 } from 'lucide-react';
 import * as act from './actions';
 import type {
-  Connection, Disk, Entry, Favorite, FolderView, FrequentFolder, NewTemplate, Programs, RecentItem, SidebarSectionId, SortKey, TransferMode,
+  Connection, Disk, Entry, Favorite, FolderView, FrequentFolder, NewTemplate, Programs, RecentItem, SidebarSectionId, TransferMode,
   TrashEntry, ViewMode,
 } from './bindings/core';
 import { host } from './lib/host';
@@ -18,6 +19,7 @@ import { isProgram, isShortcut, kindOf } from './lib/kinds';
 import { menu, type MenuEntry, type MenuItem } from './lib/menu';
 import { isLinux, parentOf, samePath, serverOf, volumeOf } from './lib/paths';
 import { hasPreview } from './lib/preview';
+import { directionOf, SORT_KEYS, startsDescending } from './lib/views';
 import { changeSettings, changeView, connectionOf, core, isFavorite, isRemote, placeName } from './state/core';
 import { readDir } from './state/dirs';
 import { programsOf, refreshHome, refreshTrash } from './state/places';
@@ -216,10 +218,6 @@ export const VIEW_MODES: [ViewMode, string][] = [
   ['list', '목록'], ['details', '자세히'], ['tiles', '타일'], ['content', '내용'], ['tree', '트리'], ['columns', '단'],
 ];
 
-export const SORT_KEYS: [SortKey, string][] = [
-  ['name', '이름'], ['modified', '수정한 날짜'], ['created', '만든 날짜'], ['kind', '종류'], ['size', '크기'],
-];
-
 /** 오른쪽 패널에 보일 것 */
 const panelItems = (): MenuItem[] => {
   const { settings } = core();
@@ -272,10 +270,13 @@ const viewItems = (pane: Pane, path: string, view: FolderView): MenuItem => ({
 const sortItems = (pane: Pane, view: FolderView): MenuItem => ({
   label: '정렬', icon: ArrowUpDown,
   items: menu(
-    ...SORT_KEYS.map(([sort, label]): MenuItem => ({ label, checked: view.sort === sort, run: () => tabs.changeOrder(pane.id, { sort }) })),
+    ...SORT_KEYS.map(([sort, label]): MenuItem => ({
+      label, checked: view.sort === sort, run: () => void (view.sort === sort || tabs.sortBy(pane.id, sort)),
+    })),
     '-',
-    { label: '오름차순', checked: !view.descending, run: () => tabs.changeOrder(pane.id, { descending: false }) },
-    { label: '내림차순', checked: view.descending, run: () => tabs.changeOrder(pane.id, { descending: true }) },
+    ...[startsDescending(view.sort), !startsDescending(view.sort)].map((descending): MenuItem => ({
+      label: directionOf(view.sort, descending), checked: view.descending === descending, run: () => tabs.changeOrder(pane.id, { descending }),
+    })),
   ),
 });
 
@@ -324,6 +325,9 @@ async function blankMenu(pane: Pane, dir: string, at: At) {
     ...pasteItems(dir), undoItem(),
     '-',
     viewItems(pane, dir, view), sortItems(pane, view), groupItems(pane, view),
+    view.mode === 'tree' && (tabs.unfolded(pane).length > 0
+      ? { label: '모두 접기', icon: ChevronsDownUp, run: () => act.toggleAll(pane.id) }
+      : { label: '모두 펼치기', icon: ChevronsUpDown, run: () => act.toggleAll(pane.id) }),
     { label: '새로 고침', icon: RefreshCw, keys: 'F5', run: () => refresh(tabs.folder(dir)) },
     '-',
     terminal(dir), properties([dir]),

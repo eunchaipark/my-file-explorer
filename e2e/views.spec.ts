@@ -1,4 +1,4 @@
-import { mkdirSync, renameSync } from 'node:fs';
+import { mkdirSync, renameSync, utimesSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { expect, test, type App } from './app';
 
@@ -470,4 +470,147 @@ test('단의 너비를 끌어서 바꾸고, 두 번 눌러 이름에 맞춘다',
   await expect.poll(() => width(last)).toBeGreaterThan(300);
   const cut = await last.locator(`[data-tip="${long}"] .name-head`).evaluate((head) => head.scrollWidth - head.clientWidth);
   expect(cut).toBeLessThanOrEqual(0);
+});
+
+// ── 보기 바꾸기 ───────────────────────────────────────────────
+
+const mode = (page: Page) => expect(page.locator('.list').last());
+
+test('버튼으로 네 가지 보기를 오가고, 갈래마다 고른 모양을 기억한다', async ({ app }) => {
+  app.files({ ...WORK, 'Other/가.txt': '' });
+  await app.start();
+  await app.go(app.path('Work'));
+  let { page } = app;
+  const by = (name: string) => page.locator('.toolbar').getByRole('button', { name, exact: true });
+  await mode(page).toHaveAttribute('data-mode', 'details');
+  await by('트리로 보기').click();
+  await mode(page).toHaveAttribute('data-mode', 'tree');
+  await by('단으로 보기').click();
+  await mode(page).toHaveAttribute('data-mode', 'columns');
+  await by('아이콘으로 보기').click();
+  await mode(page).toHaveAttribute('data-mode', 'large');
+
+  // 설정은 여러 가지를 바꾸는 동안 닫히지 않는다.
+  await page.keyboard.press('Alt+v');
+  const sheet = page.getByRole('dialog', { name: '보기 설정' });
+  await sheet.getByRole('button', { name: '보통' }).click();
+  await mode(page).toHaveAttribute('data-mode', 'medium');
+  await sheet.getByRole('button', { name: '목록' }).click();
+  await sheet.getByRole('button', { name: '내용' }).click();
+  await mode(page).toHaveAttribute('data-mode', 'content');
+  await sheet.getByRole('button', { name: '트리' }).click();
+  await sheet.getByRole('button', { name: '모두 펼치기' }).click();
+  await expect(app.row('깊은.txt')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+
+  // 다른 갈래에 다녀오거나 앱을 껐다 켜도 마지막에 고른 모양으로 돌아온다.
+  await app.restart();
+  ({ page } = app);
+  await by('아이콘으로 보기').click();
+  await mode(page).toHaveAttribute('data-mode', 'medium');
+  await by('목록으로 보기').click();
+  await mode(page).toHaveAttribute('data-mode', 'content');
+  await app.go(app.path('Other'));
+  await mode(page).toHaveAttribute('data-mode', 'details');
+  await by('아이콘으로 보기').click();
+  await mode(page).toHaveAttribute('data-mode', 'medium');
+});
+
+test('보기 설정에서 정렬하고 묶고, 무엇을 따르는지 보고 되돌린다', async ({ app }) => {
+  app.files({ 'Work/작은.txt': 1, 'Work/중간.txt': 200, 'Work/큰.png': 5000, 'Work/안/나.txt': 7, 'Work/안/가.txt': 3 });
+  await app.start();
+  await app.go(app.path('Work'));
+  const { page } = app;
+  await page.getByRole('button', { name: '보기 설정' }).click();
+  const sheet = page.getByRole('dialog', { name: '보기 설정' });
+  await expect(sheet).toContainText('기본 보기입니다');
+  const sort = sheet.getByRole('radiogroup', { name: '정렬' });
+  await sort.getByRole('radio', { name: '크기' }).click();
+  await expect.poll(() => app.names()).toEqual(['안', '큰.png', '중간.txt', '작은.txt']);
+  await sheet.getByRole('button', { name: '큰 것부터' }).click();
+  await expect.poll(() => app.names()).toEqual(['안', '작은.txt', '중간.txt', '큰.png']);
+  await sheet.getByRole('radiogroup', { name: '묶기' }).getByRole('radio', { name: '종류' }).click();
+  await expect(page.locator('.group').first()).toBeVisible();
+  await expect(sheet).toContainText('이 폴더에서 정한 보기입니다');
+
+  // 하위 폴더에서는 위에서 정한 것을 따른다고 알려 준다.
+  await app.go(app.path('Work/안'));
+  await page.keyboard.press('Alt+v');
+  await expect(sheet).toContainText('‘Work’에서 정한 보기를 따릅니다');
+  await expect(sort.getByRole('radio', { name: '크기' })).toHaveAttribute('aria-checked', 'true');
+  await sort.getByRole('radio', { name: '이름' }).click();
+  await expect(sheet).toContainText('이 폴더에서 정한 보기입니다');
+  await sheet.getByRole('button', { name: '되돌리기' }).click();
+  await expect(sheet).toContainText('‘Work’에서 정한 보기를 따릅니다');
+  await expect(sort.getByRole('radio', { name: '크기' })).toHaveAttribute('aria-checked', 'true');
+
+  // 열어 둔 채로 목록을 눌러도 바로 골라진다.
+  await app.row('가.txt').click();
+  await expect(sheet).toHaveCount(0);
+  expect(await app.selected()).toEqual(['가.txt']);
+});
+
+test('다운로드 폴더는 최근에 받은 것이 맨 위에 나온다', async ({ app }) => {
+  app.files({ 'Downloads/가 옛것.txt': '', 'Downloads/나 새것.txt': '', 'Downloads/안/가.txt': '', 'Downloads/안/나.txt': '' });
+  utimesSync(app.path('Downloads/가 옛것.txt'), 1_700_000_000, 1_700_000_000);
+  utimesSync(app.path('Downloads/안/가.txt'), 1_700_000_000, 1_700_000_000);
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('Downloads'));
+  await expect.poll(() => app.names()).toEqual(['안', '나 새것.txt', '가 옛것.txt']);
+  // 그 안의 폴더는 이름대로
+  await app.go(app.path('Downloads/안'));
+  await expect.poll(() => app.names()).toEqual(['가.txt', '나.txt']);
+  // 바꾸면 바꾼 대로 기억한다.
+  await app.go(app.path('Downloads'));
+  await page.locator('.columns').getByRole('button', { name: '이름' }).click();
+  await expect.poll(() => app.names()).toEqual(['안', '가 옛것.txt', '나 새것.txt']);
+  await app.restart();
+  await expect.poll(() => app.names()).toEqual(['안', '가 옛것.txt', '나 새것.txt']);
+});
+
+test('묶음을 접고 펼치고, 한 묶음을 통째로 고른다', async ({ app }) => {
+  app.files({ 'Work/글 1.txt': '', 'Work/글 2.txt': '', 'Work/그림 1.png': '', 'Work/그림 2.png': '', 'Work/폴더/안.txt': '' });
+  await app.start();
+  await app.go(app.path('Work'));
+  let { page } = app;
+  await page.keyboard.press('Alt+v');
+  await page.getByRole('radiogroup', { name: '묶기' }).getByRole('radio', { name: '종류' }).click();
+  await page.keyboard.press('Escape');
+  const title = (name: string) => page.locator('.group', { hasText: name });
+  await expect(title('이미지')).toContainText('2');
+  const all = ['폴더', '그림 1.png', '그림 2.png', '글 1.txt', '글 2.txt'];
+  await expect.poll(async () => (await app.names()).sort()).toEqual([...all].sort());
+
+  // 접은 묶음에서 골라 둔 것은 풀린다. 보이지 않는 것이 함께 지워지면 안 된다.
+  await app.all();
+  await title('이미지').click();
+  await expect(title('이미지')).toHaveAttribute('aria-expanded', 'false');
+  await expect(app.row('그림 1.png')).toHaveCount(0);
+  await expect.poll(async () => (await app.selected()).sort()).toEqual(['글 1.txt', '글 2.txt', '폴더'].sort());
+
+  await title('텍스트').hover();
+  await title('텍스트').getByRole('button', { name: '모두 선택' }).click();
+  await expect.poll(async () => (await app.selected()).sort()).toEqual(['글 1.txt', '글 2.txt']);
+
+  // 거르는 동안에는 접어 둔 것도 나온다.
+  await page.keyboard.press('Control+f');
+  await page.keyboard.type('그림');
+  await expect.poll(async () => (await app.names()).sort()).toEqual(['그림 1.png', '그림 2.png']);
+  await page.keyboard.press('Escape');
+  await expect(title('이미지')).toHaveAttribute('aria-expanded', 'false');
+
+  // 앱을 껐다 켜도 접은 대로다.
+  await app.restart();
+  ({ page } = app);
+  await expect(title('이미지')).toHaveAttribute('aria-expanded', 'false');
+  await expect.poll(async () => (await app.names()).sort()).toEqual(['글 1.txt', '글 2.txt', '폴더'].sort());
+  // Alt와 함께 누르면 모든 묶음이 함께 움직인다.
+  await title('이미지').click({ modifiers: ['Alt'] });
+  await expect.poll(async () => (await app.names()).length).toBe(5);
+  await title('텍스트').click({ button: 'right' });
+  await app.menu('묶음 모두 접기').click();
+  await expect.poll(async () => (await app.names()).length).toBe(0);
+  await expect(page.locator('.empty')).toHaveCount(0);
 });

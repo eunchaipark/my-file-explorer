@@ -54,10 +54,17 @@ export function arrange(source: Entry[], { sort, descending }: Pick<FolderView, 
 
 export interface Group {
   label: string;
+  /** 목록에 나올 것. 접어 둔 묶음이면 비어 있다. */
   entries: Entry[];
-  /** 접어 둔 묶음이면, 나오지 않은 것의 수 */
-  folded?: number;
+  /** 이 묶음에 든 수. 트리에서 펼친 폴더의 안은 세지 않는다. */
+  size: number;
 }
+
+export const oneGroup = (entries: Entry[], label = ''): Group => ({ label, entries, size: entries.length });
+
+/** 접어 둔 묶음은 제목만 남긴다. */
+export const shutGroups = (groups: Group[], shut: ReadonlySet<string>): Group[] =>
+  shut.size ? groups.map((group) => (shut.has(group.label) ? { ...group, entries: [] } : group)) : groups;
 
 function groupOf(entry: Entry, key: SortKey, now: number): [number, string] {
   switch (key) {
@@ -100,7 +107,7 @@ function groupOf(entry: Entry, key: SortKey, now: number): [number, string] {
 }
 
 export function groupEntries(entries: Entry[], view: FolderView, now = Date.now()): Group[] {
-  if (!view.group) return [{ label: '', entries }];
+  if (!view.group) return [oneGroup(entries)];
   const groups = new Map<string, { rank: number; entries: Entry[] }>();
   for (const entry of entries) {
     const [rank, label] = groupOf(entry, view.group, now);
@@ -110,5 +117,5 @@ export function groupEntries(entries: Entry[], view: FolderView, now = Date.now(
   }
   return [...groups]
     .sort(([a, x], [b, y]) => x.rank - y.rank || compareNames(a, b))
-    .map(([label, { entries }]) => ({ label, entries }));
+    .map(([label, { entries }]) => oneGroup(entries, label));
 }

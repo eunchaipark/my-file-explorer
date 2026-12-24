@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Entry } from '../bindings/core';
 import { boxOf, inArea, makeLayout, stepFrom, stripOf, stripSize, type Layout } from './layout';
-import type { Group } from './sort';
+import { oneGroup, shutGroups } from './sort';
 
-const group = (label: string, count: number): Group => ({ label, entries: Array.from({ length: count }, () => ({}) as Entry) });
+const group = (label: string, count: number) => oneGroup(Array.from({ length: count }, () => ({}) as Entry), label);
 const room = { width: 700, height: 320, scale: 1, compact: false };
 const starts = (layout: Layout) => (at: number) => {
   let sum = 0;
@@ -19,6 +19,18 @@ describe('목록의 자리', () => {
     expect(stepFrom(layout, 2, 0, 1, 5)).toBe(3);
     expect(stepFrom(layout, 4, 0, 1, 5)).toBe(4);
     expect(boxOf(layout, 2, starts(layout), 700)).toEqual({ x: 16, y: 64, width: 668, height: 32 });
+  });
+
+  it('접어 둔 묶음은 제목만 남고, 화살표는 그 너머로 간다', () => {
+    const groups = shutGroups([group('오늘', 2), group('어제', 3), group('올해', 1)], new Set(['어제']));
+    const layout = makeLayout('details', groups, room);
+    expect(layout.strips.map(({ label, size, shut }) => [label, size, shut])).toEqual([
+      ['오늘', 2, false], [null, undefined, undefined], [null, undefined, undefined], ['어제', 3, true], ['올해', 1, false], [null, undefined, undefined],
+    ]);
+    expect(stepFrom(layout, 1, 0, 1, 3)).toBe(2);
+    expect(stepFrom(layout, 2, 0, -1, 3)).toBe(1);
+    // 옆으로 넘어가는 보기에서는 제목만 있는 칸이 하나 남는다.
+    expect(makeLayout('list', groups, room).strips.map(({ label, count }) => [label, count])).toEqual([['오늘', 2], ['어제', 0], ['올해', 1]]);
   });
 
   it('묶으면 제목이 한 줄을 차지하고, 화살표는 제목을 건너뛴다', () => {

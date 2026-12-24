@@ -119,6 +119,21 @@ export const SCENES: Record<string, Scene> = {
       await expect(page.locator('.pane').nth(1).locator('.step')).toHaveCount(2);
     },
   },
+  '보기 설정': { boot: open(`${HOME}\\Documents`), act: async (page) => {
+    await view(9)(page);
+    await page.getByRole('button', { name: '보기 설정' }).click();
+    await expect(page.getByRole('dialog', { name: '보기 설정' })).toBeVisible();
+  } },
+  '묶어 본 단': {
+    boot: {
+      ...open(KINDS), folderViews: { [KINDS.toLowerCase()]: { mode: 'columns', order: { sort: 'name', descending: false, group: 'kind' } } },
+    },
+    act: async (page) => {
+      await page.locator('.group[data-group]').nth(1).click();
+      await page.locator('.group[data-group]').nth(3).hover();
+      await expect(page.locator('[data-group-all]').nth(2)).toHaveCSS('opacity', '1');
+    },
+  },
   '나란히 보기와 여러 탭': {
     boot: {
       tabs: { active: 0, tabs: [tab(visit(`${HOME}\\Downloads`), visit(`${HOME}\\Documents`)), tab(visit(`${HOME}\\Documents\\${LONG}`)), ...Array.from({ length: 7 }, () => tab(visit(SITE)))] },

@@ -356,6 +356,9 @@ pub struct Settings {
     pub default_view: FolderView,
     /// 단으로 볼 때 한 단의 너비. 글자 크기 100%일 때의 값
     pub column_width: u32,
+    /// 목록으로 볼 때와 아이콘으로 볼 때 마지막에 고른 모양. 다른 보기에 다녀와도 그 모양으로 돌아온다
+    pub list_mode: ViewMode,
+    pub icon_mode: ViewMode,
 }
 
 impl Default for Settings {
@@ -379,6 +382,8 @@ impl Default for Settings {
                 .into(),
             default_view: FolderView::default(),
             column_width: 240,
+            list_mode: ViewMode::Details,
+            icon_mode: ViewMode::Large,
         }
     }
 }

@@ -99,16 +99,28 @@
 .star > svg { fill: currentColor; fill-opacity: 0; transition: fill-opacity var(--t-move) var(--ease); }
 .star[aria-pressed="true"] { color: var(--text-primary); }
 .star[aria-pressed="true"] > svg { fill-opacity: 1; }
-.view-toggle { margin-right: 4px; }
 .view-toggle button { padding: 0; }
+.toolbar .view-open { display: inline-flex; align-items: center; justify-content: center; gap: 2px; width: 24px; }
+.view-open > svg:last-child { flex: none; color: var(--text-secondary); transition: rotate var(--t-move) var(--ease); }
+.view-open[data-state="open"] { background: var(--bg-hover); }
+.view-open[data-state="open"] > svg:last-child { rotate: 180deg; }
+/* 네 갈래 버튼이 옆에 나와 있으면 화살표만으로 알 수 있다. */
+.view-open > svg:first-child { display: none; }
 
 /* 자리가 모자라면 찾기 칸은 돋보기만 남기고, 누르면 경로 자리에 펼친다. */
-@container pane (width < 56rem) {
+@container pane (width < 80rem) { .search { width: calc(32px + 10.4rem); } }
+@container pane (width < 60rem) {
   .toolbar [data-wide] { display: none; }
+  .toolbar .view-open { width: 40px; }
+  .view-open > svg:first-child { display: block; }
   .toolbar > .search:not([data-open]) { display: none; }
   .toolbar > .search-open { display: inline-grid; }
   .toolbar > .search[data-open] { flex: 1; width: auto; animation: appear var(--t-move) var(--ease); }
   .toolbar:has(> .search[data-open]) > :is(.path, .search-open) { display: none; }
+}
+@container pane (width < 36rem) {
+  .toolbar .view-open { width: 32px; }
+  .view-open > svg:last-child { display: none; }
 }
 
 /* ── 맨 아래 줄 ──────────────────────────────────────────── */

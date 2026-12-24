@@ -56,10 +56,11 @@ test('보기, 정렬, 묶기, 열은 폴더마다 기억한다', async ({ app })
   await app.start();
   const { page } = app;
   await app.go(app.path('A'));
-  await page.locator('.columns').getByRole('button', { name: '크기' }).click();
-  await expect.poll(() => app.names()).toEqual(['폴더', '작은.txt', '중간.png', '큰.txt']);
+  // 크기와 날짜는 처음 누르면 큰 것과 최근 것이 먼저다.
   await page.locator('.columns').getByRole('button', { name: '크기' }).click();
   await expect.poll(() => app.names()).toEqual(['폴더', '큰.txt', '중간.png', '작은.txt']);
+  await page.locator('.columns').getByRole('button', { name: '크기' }).click();
+  await expect.poll(() => app.names()).toEqual(['폴더', '작은.txt', '중간.png', '큰.txt']);
 
   await page.locator('.scroller').click({ button: 'right', position: { x: 300, y: 500 } });
   await app.menu('묶어 보기').hover();
@@ -84,7 +85,6 @@ test('같은 폴더도 탭마다 다르게 정렬해 보고, 다시 켜도 그�
   await app.go(app.path('A'));
   await page.keyboard.press('Control+t');
   await app.go(app.path('A'));
-  await bySize();
   await bySize();
   await expect.poll(() => app.names()).toEqual(['나.txt', '가.txt']);
   await page.keyboard.press('Control+1');

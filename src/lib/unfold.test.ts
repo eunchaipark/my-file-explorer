@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Entry } from '../bindings/core';
+import { oneGroup } from './sort';
 import { above, unfoldGroups, type Inside } from './unfold';
 
 const make = (path: string, isDir: boolean) => ({ path, name: path.split('/').at(-1)!, isDir }) as Entry;
@@ -13,7 +14,7 @@ const TREE: Record<string, Entry[]> = {
   나: [],
 };
 const spread = (open: string[], more: { states?: Record<string, Inside['state']>; fits?: (entry: Entry) => boolean } = {}) =>
-  unfoldGroups([{ label: '', entries: TREE['']! }], {
+  unfoldGroups([oneGroup(TREE['']!)], {
     arrange: (entries) => entries,
     inside: (path) => (open.includes(path) ? { entries: TREE[path] ?? [], state: more.states?.[path] ?? 'ready' } : undefined),
     fits: more.fits,
@@ -56,7 +57,7 @@ describe('폴더를 그 자리에 펼친 목록', () => {
   });
 
   it('묶음은 바깥에만 있고, 남은 것이 없는 묶음은 빠진다', () => {
-    const groups = [{ label: '폴더', entries: [dir('가'), dir('나')] }, { label: '글', entries: [file('다.txt')] }];
+    const groups = [oneGroup([dir('가'), dir('나')], '폴더'), oneGroup([file('다.txt')], '글')];
     const found = unfoldGroups(groups, {
       arrange: (entries) => entries,
       inside: (path) => (path === '가' ? { entries: TREE['가']!, state: 'ready' } : undefined),
@@ -64,5 +65,7 @@ describe('폴더를 그 자리에 펼친 목록', () => {
     });
     expect(found.groups).toHaveLength(1);
     expect(found.groups[0]!.entries.map((entry) => entry.path)).toEqual(['가', '가/일.txt']);
+    // 제목에 적는 수는 바깥의 것만 센다.
+    expect(found.groups[0]!.size).toBe(1);
   });
 });

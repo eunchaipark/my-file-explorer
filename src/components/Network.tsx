@@ -4,7 +4,7 @@ import type { Entry, FolderView } from '../bindings/core';
 import { matches } from '../lib/hangul';
 import { host } from '../lib/host';
 import { isLinux, pathKey, serverOf } from '../lib/paths';
-import { sortEntries, type Group } from '../lib/sort';
+import { oneGroup, sortEntries } from '../lib/sort';
 import { openListMenu } from '../menus';
 import { useCore, viewOf } from '../state/core';
 import { useDirs } from '../state/dirs';
@@ -24,9 +24,9 @@ export function Network({ pane, path }: { pane: Pane; path: string }) {
   const source = dir?.entries ?? NONE;
   const ready = dir?.ready ?? false;
   const query = pane.query.trim();
-  const groups = useMemo<Group[]>(() => {
+  const groups = useMemo(() => {
     const matched = query ? source.filter((entry) => matches(entry.name, query)) : source;
-    return [{ label: '', entries: sortEntries(matched, 'name', false) }];
+    return [oneGroup(sortEntries(matched, 'name', false))];
   }, [source, query]);
   const view = useMemo<FolderView>(() => ({ ...base, mode: 'tiles', sort: 'name', descending: false, group: null }), [base]);
   const { entries } = groups[0]!;

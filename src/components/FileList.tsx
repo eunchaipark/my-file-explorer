@@ -1,4 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
+import { ChevronRight, ChevronsDownUp, ChevronsUpDown, ListChecks } from 'lucide-react';
 import {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type CSSProperties, type MouseEvent, type PointerEvent,
@@ -8,18 +9,19 @@ import type { Entry, FolderView, SortKey } from '../bindings/core';
 import { wasDrag, watchDrag } from '../drag';
 import { jamo, startsWith } from '../lib/hangul';
 import { kindOf } from '../lib/kinds';
-import { boxOf, EDGE, inArea, makeLayout, stepFrom, stripOf, stripSize, type Box, type Layout } from '../lib/layout';
+import { boxOf, EDGE, inArea, makeLayout, stepFrom, stripOf, stripSize, type Box, type Layout, type Strip } from '../lib/layout';
 import { MOVE, usePassing, useSoftChange } from '../lib/motion';
 import { outermost, pathKey } from '../lib/paths';
-import type { Group } from '../lib/sort';
+import { count } from '../lib/format';
+import { shutGroups, type Group } from '../lib/sort';
 import type { Unfolded } from '../lib/unfold';
 import { useCore } from '../state/core';
 import { grow, useScale } from '../state/scale';
 import { registerList, type ShownList } from '../state/shown';
 import {
-  focusPane, folder, go, isShown, openTab, placeOf, rememberScroll, scrollOf, setSelection, unfolded, useTabs, type Pane,
+  focusPane, folder, go, isShown, openTab, placeOf, rememberScroll, scrollOf, setSelection, setShut, shutIn, unfolded, useTabs, type Pane,
 } from '../state/tabs';
-import { closeMenu, useUi, type At } from '../state/ui';
+import { closeMenu, openMenu, useUi, type At } from '../state/ui';
 import { ColumnHeader } from './ColumnHeader';
 import { useDocked } from './Dock';
 import { FileRow, type ListColumn } from './FileRow';
@@ -90,7 +92,7 @@ function useSettling(entries: Entry[], shape: string, ready: boolean, covered: b
 }
 
 export function FileList(props: FileListProps) {
-  const { pane, groups, view, tree, columns, dir, ready, step, onOpen, onMenu } = props;
+  const { pane, view, tree, columns, dir, ready, step, onOpen, onMenu } = props;
   // 고른 것, 키보드, 기억하는 스크롤은 보고 있는 폴더의 것이다. 옆 단은 누르면 그 단으로 옮겨 온 다음에 고른다.
   const current = step?.current ?? true;
   const cursorHere = current ? pane.cursor : step!.through;
@@ -106,6 +108,10 @@ export function FileList(props: FileListProps) {
   const docked = useDocked();
   const [marquee, setMarquee] = useState<Box | null>(null);
 
+  // 이름을 쳐서 거르는 동안에는 접어 둔 묶음에 있는 것도 보여 준다.
+  const filtering = current && !pane.found && pane.query.trim() !== '';
+  const shut = useMemo(() => shutIn(pane, dir), [pane.shut, dir]);
+  const groups = useMemo(() => (filtering ? props.groups : shutGroups(props.groups, shut)), [props.groups, shut, filtering]);
   const entries = useMemo(() => (groups.length === 1 ? groups[0]!.entries : groups.flatMap((group) => group.entries)), [groups]);
   const indexOf = useMemo(() => new Map(entries.map((entry, i) => [entry.path, i])), [entries]);
   const cut = useMemo(() => new Set(clipboard.cut ? clipboard.paths.map(pathKey) : []), [clipboard]);
@@ -124,7 +130,7 @@ export function FileList(props: FileListProps) {
   // 나란히 보면 열이 줄어들므로 그때도 부드럽게 바꾼다.
   useSoftChange(rows, `${view.mode}|${view.sort}|${view.descending}|${view.group}|${header}`);
   const shape = `${view.mode}|${view.sort}|${view.descending}|${view.group}|${pane.query}|${width}`;
-  const covered = useCurtain(rows, scroller, header ? top : bar, { layout, entries, shape, open: props.open ?? '' });
+  const covered = useCurtain(rows, scroller, header ? top : bar, { layout, entries, shape, open: [props.open, ...shut].join('|') });
   const settling = useSettling(entries, shape, ready, covered);
 
   const keyOf = useCallback(
@@ -278,6 +284,27 @@ export function FileList(props: FileListProps) {
     }
   };
 
+  // ── 묶음 ─────────────────────────────────────────────────────
+
+  const titleAt = (event: { target: EventTarget }) => (event.target as Element).closest<HTMLElement>('[data-group]')?.dataset.group;
+  const groupOf = (label: string) => props.groups.find((group) => group.label === label)?.entries ?? [];
+  const labels = () => props.groups.map((group) => group.label);
+  const turnGroups = (names: string[], away: boolean) => setShut(pane.id, dir, names, away, names.flatMap(groupOf));
+  const pickGroup = (label: string, more: boolean) => {
+    const paths = groupOf(label).map((entry) => entry.path);
+    setSelection(pane.id, more ? [...now().selected, ...paths] : paths, paths[0]);
+  };
+  const groupMenu = (label: string, at: At) => {
+    const away = shut.has(label);
+    openMenu(at, [
+      { label: away ? '펼치기' : '접기', icon: ChevronRight, run: () => turnGroups([label], !away) },
+      ...(away ? [] : [{ label: '모두 선택', icon: ListChecks, run: () => pickGroup(label, false) }]),
+      '-',
+      { label: '묶음 모두 접기', icon: ChevronsDownUp, keys: 'Alt+누르기', run: () => turnGroups(labels(), true) },
+      { label: '묶음 모두 펼치기', icon: ChevronsUpDown, run: () => turnGroups(labels(), false) },
+    ]);
+  };
+
   // ── 마우스 ───────────────────────────────────────────────────
 
   const [byKeys, setByKeys] = useState(false);
@@ -307,10 +334,17 @@ export function FileList(props: FileListProps) {
     const index = rowAt(event);
     const entry = entries[index];
     pressed.current = entry?.path ?? null;
+    const title = titleAt(event);
+    const wholeGroup = (event.target as Element).closest('[data-group-all]') !== null;
+    if (title !== undefined && !wholeGroup) {
+      if (event.button === 0) turnGroups(event.altKey ? labels() : [title], !shut.has(title));
+      return;
+    }
     // 오른쪽 단으로 이어진 폴더가 고른 것이 되어, Ctrl이나 Shift와 함께 누르면 거기서부터 고른다.
     if (!current && event.button !== 1) go(pane.id, folder(dir!), step!.through === null ? [] : [step!.through], true);
     const { selected } = now();
     const held = event.ctrlKey || event.shiftKey;
+    if (title !== undefined) return pickGroup(title, held);
     const isSelected = entry !== undefined && selected.has(entry.path);
     again.current = false;
     if (entry && event.button === 0 && (event.target as Element).closest('[data-twist]')) {
@@ -403,6 +437,8 @@ export function FileList(props: FileListProps) {
 
   const menu = (event: MouseEvent) => {
     event.preventDefault();
+    const title = titleAt(event);
+    if (title !== undefined) return groupMenu(title, { x: event.clientX, y: event.clientY });
     if ((event.target as Element).closest('.columns')) return props.onHeaderMenu?.({ x: event.clientX, y: event.clientY });
     if (event.shiftKey && !['trash', 'network'].includes(placeOf(pane).kind)) act.windowsMenu(now(), event.clientX, event.clientY);
     else onMenu({ x: event.clientX, y: event.clientY });
@@ -515,6 +551,19 @@ export function FileList(props: FileListProps) {
   );
 }
 
+/** 묶음의 제목. 누르면 접히고 펼쳐진다. ‘목록’ 보기에서 옆으로 이어진 칸에는 자리만 비워 둔다. */
+function GroupTitle({ label, size, shut }: Strip) {
+  if (!label) return <div className="group" />;
+  return (
+    <div className="group" role="button" aria-expanded={!shut} data-group={label}>
+      <ChevronRight size={14} strokeWidth={1.5} />
+      <span className="cut">{label}</span>
+      <small>{count(size ?? 0)}</small>
+      {!shut && <button type="button" tabIndex={-1} data-group-all>모두 선택</button>}
+    </div>
+  );
+}
+
 interface StripProps {
   layout: Layout;
   index: number;
@@ -536,7 +585,7 @@ function StripView({ layout, index, start, entries, nodes, step, pane, columns, 
     : { transform: `translateY(${start}px)`, gridTemplateColumns: `repeat(${layout.cols}, minmax(0, 1fr))` };
   return (
     <div className="strip" style={style} data-strip={index}>
-      {strip.label !== null && <div className="group">{strip.label}</div>}
+      {strip.label !== null && <GroupTitle {...strip} />}
       {entries.slice(strip.from, strip.from + strip.count).map((entry, i) => (
         <FileRow
           key={entry.path}

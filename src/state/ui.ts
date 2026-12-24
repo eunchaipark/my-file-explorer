@@ -58,10 +58,12 @@ interface Ui {
   typingPath: string | null;
   /** 좁아서 아이콘만 남은 찾기 칸을 펼친 쪽 */
   searching: string | null;
+  /** 보기 설정을 열어 둔 쪽 */
+  viewing: string | null;
 }
 
 export const useUi = create<Ui>()(() => ({
-  toast: null, menu: null, dialog: null, question: null, panelOver: false, jobsOpen: false, renaming: null, typingPath: null, searching: null,
+  toast: null, menu: null, dialog: null, question: null, panelOver: false, jobsOpen: false, renaming: null, typingPath: null, searching: null, viewing: null,
 }));
 
 const set = useUi.setState;

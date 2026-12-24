@@ -1,24 +1,17 @@
-import { ArrowUp, ChevronLeft, ChevronRight, Ellipsis, LayoutGrid, List, PanelRight, Search, X } from 'lucide-react';
+import { ArrowUp, ChevronLeft, ChevronRight, Ellipsis, PanelRight, Search, X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { togglePanel } from '../actions';
 import { openMoreMenu } from '../menus';
-import { changeView, useCore, viewOf } from '../state/core';
 import { focusList } from '../state/shown';
 import { folderOf, focusPane, goUp, parentPlace, placeOf, searchDeep, setQuery, step, type Pane } from '../state/tabs';
 import { useUi } from '../state/ui';
-import { IconButton, Segmented } from './parts';
+import { IconButton } from './parts';
 import { PathBar } from './PathBar';
-
-const VIEWS = [
-  { value: 'details', label: '목록으로 보기', icon: List },
-  { value: 'large', label: '아이콘으로 보기', icon: LayoutGrid },
-] as const;
+import { ViewButton, ViewToggle } from './ViewSettings';
 
 export function Toolbar({ pane, split }: { pane: Pane; split: boolean }) {
   const place = placeOf(pane);
-  const path = folderOf(pane);
-  const mode = useCore((state) => viewOf(state, path).mode);
-  const listed = mode === 'details' || mode === 'content' || mode === 'list';
+  const isFolder = folderOf(pane) !== null;
   return (
     <div className="toolbar" onPointerDown={() => focusPane(pane.id)}>
       <IconButton icon={ChevronLeft} label="뒤로" keys="Alt+←" disabled={pane.at === 0} onClick={() => step(pane.id, -1)} />
@@ -28,14 +21,8 @@ export function Toolbar({ pane, split }: { pane: Pane; split: boolean }) {
       )}
       <PathBar pane={pane} />
       <SearchField pane={pane} />
-      {path !== null && (
-        <span className="view-toggle" data-wide="">
-          <Segmented
-            label="보기 전환" value={listed ? 'details' : 'large'} options={[...VIEWS]}
-            onChange={(next) => changeView(path, { mode: next })}
-          />
-        </span>
-      )}
+      {isFolder && <span data-wide=""><ViewToggle pane={pane} /></span>}
+      {isFolder && <ViewButton pane={pane} />}
       <IconButton
         icon={Ellipsis} label="더보기"
         onClick={(event) => {

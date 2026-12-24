@@ -15,8 +15,14 @@ import { useSize } from './useSize';
 
 const pen = document.createElement('canvas').getContext('2d')!;
 
-/** 들어가는 만큼만 뒤에서부터 보여 준다. 지금 폴더의 이름은 늘 남는다. */
-function visibleCount(names: string[], room: number, scale: number): number {
+interface Fit {
+  count: number;
+  /** 앞을 줄였다는 점 세 개를 보여 줄지 */
+  dots: boolean;
+}
+
+/** 들어가는 만큼만 뒤에서부터 보여 준다. 지금 폴더의 이름은 늘 남고, 그마저 모자라면 점 세 개도 뺀다. */
+function fit(names: string[], room: number, scale: number): Fit {
   const family = getComputedStyle(document.body).fontFamily;
   const width = (name: string, current: boolean) => {
     pen.font = `${current ? 600 : 400} ${(current ? 14 : 13) * scale}px ${family}`;
@@ -24,14 +30,15 @@ function visibleCount(names: string[], room: number, scale: number): number {
   };
   const between = 16;
   const dots = 24 + between;
-  let used = width(names.at(-1)!, true);
+  const last = width(names.at(-1)!, true);
+  let used = last;
   let count = 1;
   for (let i = names.length - 2; i >= 0; i--) {
     used += width(names[i]!, false) + between;
     if (used + (i > 0 ? dots : 0) > room) break;
     count += 1;
   }
-  return count;
+  return { count, dots: count < names.length && room - dots >= Math.min(last, 60 * scale) };
 }
 
 export function PathBar({ pane }: { pane: Pane }) {
@@ -54,24 +61,27 @@ const typePath = (pane: Pane) => {
 
 function Crumbs({ pane, path }: { pane: Pane; path: string }) {
   const ref = useRef<HTMLDivElement>(null);
+  const star = useRef<HTMLButtonElement>(null);
   const { width } = useSize(ref);
   const scale = useScale((state) => state.value);
   const favorite = useCore((state) => isFavorite(state, path));
   const [fonts, setFonts] = useState(0);
   const names = useCore((state) => trail(state, path).map((crumb) => crumb.name).join('\n'));
   const all = useMemo(() => trail(core(), path), [path, names]);
-  const [count, setCount] = useState(1);
+  const [{ count, dots }, setFit] = useState<Fit>({ count: 1, dots: false });
 
   useEffect(() => void document.fonts.ready.then(() => setFonts(1)), []);
   useLayoutEffect(() => {
-    if (width) setCount(visibleCount(all.map((crumb) => crumb.name), width - 32, scale));
+    if (!width) return;
+    // 좁은 창에는 별이 없어 그 자리까지 쓴다.
+    const next = fit(all.map((crumb) => crumb.name), width - (star.current?.offsetWidth ?? 0), scale);
+    setFit((before) => (before.count === next.count && before.dots === next.dots ? before : next));
   }, [all, width, scale, fonts]);
 
-  const hidden = all.slice(0, -count);
   return (
     <div ref={ref} className="path-room">
       <nav className="crumbs" aria-label="경로">
-        {hidden.length > 0 && (
+        {dots && (
           <>
             <IconButton
               icon={Ellipsis} label="전체 경로" small
@@ -103,7 +113,7 @@ function Crumbs({ pane, path }: { pane: Pane; path: string }) {
       </nav>
       {serverOf(path) === null && (
         <button
-          type="button" className="icon-button star" data-wide="" aria-pressed={favorite}
+          ref={star} type="button" className="icon-button star" data-wide="" aria-pressed={favorite}
           aria-label={favorite ? '즐겨찾기 해제' : '즐겨찾기 등록'} data-tip={favorite ? '즐겨찾기 해제' : '즐겨찾기 등록'}
           onClick={() => toggleFavorite(path)}
         >

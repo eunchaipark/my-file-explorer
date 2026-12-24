@@ -11,12 +11,13 @@ import { explainConnect, explainFolder } from '../lib/messages';
 import { computerOf, isInside, parentOf, pathKey, samePath } from '../lib/paths';
 import { arrange, groupEntries } from '../lib/sort';
 import { unfoldGroups, type Inside } from '../lib/unfold';
-import { openListMenu, SORT_KEYS } from '../menus';
+import { SORT_KEYS } from '../lib/views';
+import { openListMenu } from '../menus';
 import { askLogin, isBroken, mayChange, needsLogin } from '../state/connections';
 import { changeView, connectionOf, placeName, useCore } from '../state/core';
 import { retryDir, useDirs, type Dir } from '../state/dirs';
 import {
-  cancelSearch, changeOrder, folderOf, focusPane, go, goUp, HOME, paneView, pathOf, placeOf, searchDeep, setQuery, step, unfolded, useTabs,
+  cancelSearch, folderOf, focusPane, go, goUp, HOME, pathOf, placeOf, searchDeep, setQuery, sortBy, step, unfolded, useTabs, viewShown,
   type Pane,
 } from '../state/tabs';
 import { openDialog, openMenu, report, useUi } from '../state/ui';
@@ -44,7 +45,7 @@ const label = (key: SortKey) => SORT_KEYS.find(([sort]) => sort === key)![1];
 /** `covered`는 큰 미리보기에 덮여 있는지. 그동안은 누르거나 키보드로 갈 수 없다. */
 export function PaneView({ id, split, covered }: { id: string; split: boolean; covered: boolean }) {
   const pane = useTabs((state) => state.panes[id]);
-  const inSteps = useCore((state) => pane !== undefined && placeOf(pane).kind === 'folder' && !pane.found && paneView(state, pane).mode === 'columns');
+  const inSteps = useCore((state) => pane !== undefined && placeOf(pane).kind === 'folder' && viewShown(state, pane).mode === 'columns');
   if (!pane) return null;
   const place = placeOf(pane);
   // 옮길 때마다 새로 그려서 스크롤이 섞이지 않게 하고, 들어오는 움직임을 보여 준다.
@@ -82,12 +83,7 @@ function Folder({ pane, split }: { pane: Pane; split: boolean }) {
   const path = folderOf(pane);
   const root = path ?? useCore.getState().home;
   const dir = useDirs((state) => (path === null ? undefined : state[pathKey(path)]));
-  const own = useCore((state) => paneView(state, pane));
-  // 찾은 것은 여러 폴더에 흩어져 있어 트리나 단으로 놓을 수 없다.
-  const view = useMemo<FolderView>(
-    () => (found && (own.mode === 'tree' || own.mode === 'columns') ? { ...own, mode: 'details' } : own),
-    [own, found !== null],
-  );
+  const view = useCore((state) => viewShown(state, pane));
   const ready = found ? found.done : (dir?.ready ?? false);
 
   const arrange = useArrange(view);
@@ -126,7 +122,6 @@ function Folder({ pane, split }: { pane: Pane; split: boolean }) {
     return [where, ...list.filter((column) => column.key !== 'kind')];
   }, [view.columns, found !== null, root, split]);
 
-  const sort = (key: SortKey) => changeOrder(pane.id, { sort: key, descending: view.sort === key ? !view.descending : false });
   const resize = (key: SortKey, width: number) =>
     changeView(root, { columns: view.columns.map((column) => (column.key === key ? { ...column, width } : column)) });
   const showEmpty = shown.length === 0 && ready;
@@ -144,7 +139,7 @@ function Folder({ pane, split }: { pane: Pane; split: boolean }) {
           : (
             <FileList
               pane={pane} groups={groups} view={view} tree={tree} open={folds} columns={columns} ready={ready} dir={found ? null : path}
-              onSort={split ? undefined : sort}
+              onSort={split ? undefined : (key) => sortBy(pane.id, key)}
               onResize={resize}
               onOpen={(entries) => void act.openEntries(pane.id, entries)}
               onMenu={(at) => void openListMenu(pane.id, at)}

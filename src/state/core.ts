@@ -33,15 +33,22 @@ export function changeSettings(change: Partial<Settings>): Promise<void> {
 export const orderOf = ({ sort, descending, group }: FolderView): Order => ({ sort, descending, group });
 
 /** 정해 둔 것이 그대로인 동안 다시 셈하지 않는다. 물을 때마다 같은 것을 돌려주어야 화면을 헛되이 다시 그리지 않는다. */
-let made = { from: [] as unknown[], starts: new Set<string>(), views: new Map<string, FolderView>() };
+let made = { from: [] as unknown[], starts: new Set<string>(), views: new Map<string, FolderView>(), newest: '' };
 
 /** 정해 둔 것이 바뀌었으면 셈해 둔 것을 버린다. */
-function settle({ folderViews, known, disks, locations, connections, home, settings: { defaultView } }: CoreState) {
+function settle({ folderViews, known, disks, locations, connections, home, defaults, settings: { defaultView } }: CoreState) {
   const from = [folderViews, defaultView, known, disks, locations, connections, home];
   if (from.every((part, i) => part === made.from[i])) return;
   const starts = [...known, ...disks, ...locations, ...connections].map((item) => item.path);
-  made = { from, starts: new Set([home, ...starts].map(pathKey)), views: new Map() };
+  // 다운로드는 방금 받은 것이 맨 위에 있어야 한다. 기본 정렬을 손수 바꿨으면 그것을 따른다.
+  const downloads = sameOrder(defaultView, defaults.defaultView) ? known.find((item) => item.name === DOWNLOADS)?.path : undefined;
+  made = { from, starts: new Set([home, ...starts].map(pathKey)), views: new Map(), newest: downloads ? pathKey(downloads) : '' };
 }
+
+/** 핵심이 다운로드 폴더에 붙이는 이름 */
+const DOWNLOADS = '다운로드';
+const NEWEST: Order = { sort: 'modified', descending: true, group: null };
+const sameOrder = (a: FolderView, b: FolderView) => a.sort === b.sort && a.descending === b.descending && a.group === b.group;
 
 /** 이 폴더가 든 곳의 맨 위. 디스크, 사용자 폴더, 문서나 다운로드 같은 곳이다. 거기 들지 않았으면 이 경로의 맨 위 */
 export function startOf(state: CoreState, path: string): string {
@@ -62,16 +69,25 @@ export function viewOf(state: CoreState, path: string | null): FolderView {
   const key = pathKey(path);
   const before = made.views.get(key);
   if (before) return before;
-  let found: ViewChange = {};
-  for (const crumb of crumbs(path).reverse()) {
-    const at = pathKey(crumb.path);
-    found = { ...folderViews[at], ...found };
-    if (made.starts.has(at)) break;
-  }
-  const { mode = base.mode, order = orderOf(base), columns = base.columns } = found;
+  const found = climb(path).reduce<ViewChange>((all, at) => ({ ...folderViews[at], ...all }), {});
+  const { mode = base.mode, order = key === made.newest ? NEWEST : orderOf(base), columns = base.columns } = found;
   const view = { mode, ...order, columns };
   made.views.set(key, view);
   return view;
+}
+
+/** 이 폴더부터 보기를 물려주는 맨 위 폴더까지 */
+function climb(path: string): string[] {
+  const up = crumbs(path).map((crumb) => pathKey(crumb.path)).reverse();
+  const top = up.findIndex((at) => made.starts.has(at));
+  return top < 0 ? up : up.slice(0, top + 1);
+}
+
+/** 이 폴더의 보기가 어느 폴더에서 정한 것인지. 어디서도 바꾸지 않았으면 null */
+export function viewFrom(state: CoreState, path: string): string | null {
+  settle(state);
+  const at = climb(path).find((key) => state.folderViews[key]);
+  return crumbs(path).find((crumb) => pathKey(crumb.path) === at)?.path ?? null;
 }
 
 /** 이 폴더의 보기를 바꾼다. 따로 바꾸지 않은 하위 폴더도 함께 바뀐다. */
@@ -80,6 +96,13 @@ export function changeView(path: string, change: ViewChange) {
   const view = { ...core().folderViews[key], ...change };
   useCore.setState({ folderViews: { ...core().folderViews, [key]: view } });
   void save(() => host.setView(path, view));
+}
+
+/** 이 폴더에서 바꾼 것을 지워 다시 위 폴더를 따르게 한다. */
+export function clearView(path: string) {
+  const { [pathKey(path)]: _, ...folderViews } = core().folderViews;
+  useCore.setState({ folderViews });
+  void save(() => host.setView(path, {}));
 }
 
 type Named = Pick<CoreState, 'connections' | 'disks' | 'known' | 'locations'>;

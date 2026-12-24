@@ -348,7 +348,11 @@ defaultView: FolderView,
 /**
  * 단으로 볼 때 한 단의 너비. 글자 크기 100%일 때의 값
  */
-columnWidth: number, };
+columnWidth: number, 
+/**
+ * 목록으로 볼 때와 아이콘으로 볼 때 마지막에 고른 모양. 다른 보기에 다녀와도 그 모양으로 돌아온다
+ */
+listMode: ViewMode, iconMode: ViewMode, };
 
 export type ShortcutTarget = { path: string, isDir: boolean, exists: boolean, };
 

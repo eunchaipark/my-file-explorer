@@ -7,8 +7,9 @@ import type { Group } from './sort';
 export interface Strip {
   /** 묶어 볼 때의 제목. ‘목록’ 보기에서는 칸 맨 위에, 나머지는 따로 한 줄로 놓인다. */
   label: string | null;
-  /** 제목이 있으면, 이 묶음에 든 수 */
+  /** 제목이 있으면, 이 묶음에 든 수와 접혀 있는지 */
   size?: number;
+  shut?: boolean;
   from: number;
   count: number;
 }
@@ -82,10 +83,13 @@ export function makeLayout(mode: ViewMode, groups: Group[], room: Room): Layout 
   for (const group of groups) {
     // 가로로 넘어가는 보기에서는 창 높이에 들어가는 만큼이 한 칸이다.
     const per = sideways ? Math.max(1, Math.floor((room.height - (grouped ? head : 0)) / row)) : cols;
-    if (grouped && !sideways) strips.push({ label: group.label, size: group.folded ?? group.entries.length, from, count: 0 });
+    const { label, size: many } = group;
+    const shut = group.entries.length === 0;
+    if (grouped && (!sideways || shut)) strips.push({ label, size: many, shut, from, count: 0 });
     for (let at = 0; at < group.entries.length; at += per) {
       const count = Math.min(per, group.entries.length - at);
-      strips.push({ label: sideways && grouped ? (at === 0 ? group.label : '') : null, from: from + at, count });
+      const title = sideways && grouped ? (at === 0 ? { label, size: many } : { label: '' }) : { label: null };
+      strips.push({ ...title, from: from + at, count });
     }
     from += group.entries.length;
   }
