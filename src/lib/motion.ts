@@ -132,6 +132,9 @@ export function useLeave<T extends HTMLElement>(way: Way = 'sink'): RefObject<T 
  */
 export function passAway(view: HTMLElement, content: HTMLElement) {
   if (still() || !view.isConnected || !content.hasChildNodes() || document.visibilityState !== 'visible') return;
+  // 스크롤하는 동안 위에 붙어 있던 줄은 지금 자리에 박아 둔다. 옮겨 갈 곳에는 스크롤이 없다.
+  const pinned = [...content.querySelectorAll<HTMLElement>('[data-pin]')].map((line) => [line, line.offsetTop] as const);
+  for (const [line, top] of pinned) Object.assign(line.style, { position: 'relative', top: `${top}px` });
   const [seen, box] = [view.getBoundingClientRect(), content.getBoundingClientRect()];
   // 옆으로 넘겨 가려진 데까지 사이드바나 패널 위로 나오지 않게 한다.
   const room = view.closest('.steps')?.getBoundingClientRect() ?? seen;
@@ -148,7 +151,12 @@ export function passAway(view: HTMLElement, content: HTMLElement) {
   if (list.dataset.mode) passing.dataset.mode = list.dataset.mode;
   // 줄의 높이와 열의 너비
   for (const name of list.style) if (name.startsWith('--')) passing.style.setProperty(name, list.style.getPropertyValue(name));
-  Object.assign(passing.style, { left: `${frame.left}px`, top: `${frame.top}px`, width: `${width}px`, height: `${view.clientHeight}px` });
+  // 위쪽 막대와 열 제목에 가려 있던 줄은 물러나는 동안에도 보이지 않는다.
+  const bar = seen.top + Number.parseFloat(getComputedStyle(view).paddingTop);
+  const roof = Math.max(bar, view.querySelector('.columns')?.getBoundingClientRect().bottom ?? 0) - seen.top;
+  Object.assign(passing.style, {
+    left: `${frame.left}px`, top: `${frame.top}px`, width: `${width}px`, height: `${view.clientHeight}px`, clipPath: `inset(${roof}px 0 0)`,
+  });
   passing.append(inside);
   theStage().append(passing);
   passing.animate([{ opacity: 1 }, { opacity: 0 }], { duration: PASS, easing: 'ease-out', fill: 'forwards' }).onfinish = () => passing.remove();

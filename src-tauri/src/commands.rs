@@ -20,6 +20,7 @@ use explorer_core::{
     platform::{self, Modifiers},
     recent, search,
     store::now_ms,
+    watch::Wanted,
 };
 use serde_json::Value;
 use std::{
@@ -203,11 +204,12 @@ fn cancel<R: Runtime>(window: WebviewWindow<R>, app: Shared, id: u64) {
     app.cancel(window.label(), id);
 }
 
-/// 이 창에 보이는 폴더들. 바뀌면 알려 준다. `trees`는 그 가운데 안의 폴더를 펼쳐 보고 있는 것이다.
+/// 이 창에 보이는 폴더들. 바뀌면 알려 준다.
+/// 그 가운데 `trees`는 안의 폴더를 펼쳐 보고 있는 것이고, `whole`은 하위 폴더의 파일까지 한꺼번에 보고 있는 것이다.
 #[tauri::command(async)]
-fn watch<R: Runtime>(window: WebviewWindow<R>, app: Shared, dirs: Vec<String>, trees: Vec<String>) {
+fn watch<R: Runtime>(window: WebviewWindow<R>, app: Shared, dirs: Vec<String>, trees: Vec<String>, whole: Vec<String>) {
     let paths = |list: Vec<String>| list.iter().filter_map(|dir| to_path(dir).ok()).collect();
-    app.engine.watcher().set(window.label(), paths(dirs), paths(trees));
+    app.engine.watcher().set(window.label(), Wanted { dirs: paths(dirs), trees: paths(trees), whole: paths(whole) });
 }
 
 /// 항목 하나의 정보. 오른쪽 패널이 저절로 묻는 것이라 이것 때문에 접속하지는 않는다.

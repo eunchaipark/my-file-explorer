@@ -3,10 +3,10 @@
 import { create } from 'zustand';
 import type { Entry, FolderView, Order, SearchProgress, SortKey, ViewMode } from '../bindings/core';
 import { host, nextId } from '../lib/host';
-import { crumbs, isInside, parentOf, pathKey, samePath, serverOf } from '../lib/paths';
+import { crumbs, isInside, nameOf, parentOf, pathKey, samePath, serverOf } from '../lib/paths';
 import { familyOf, startsDescending, type Family } from '../lib/views';
 import { changeSettings, changeView, clearView, core, orderOf, startOf, trail, useCore, viewOf, type CoreState } from './core';
-import { readDir, setShown, useDirs } from './dirs';
+import { readDir, reconcile, setShown, useDirs } from './dirs';
 
 /** `network`는 컴퓨터나 공유 폴더가 모여 있는 곳이다. 열어 볼 수만 있어 폴더와 따로 둔다. */
 export type Place = { kind: 'home' } | { kind: 'trash' } | { kind: 'folder' | 'network'; path: string };
@@ -22,18 +22,30 @@ export interface Visit {
   order: Order | null;
   /** 단으로 보며 옆 단으로 옮겨 온 곳이면, 맨 왼쪽 단의 폴더. 그러면 폴더에 정해 둔 보기와 상관없이 단으로 본다. */
   columns?: string;
+  /** 하위 폴더에 든 파일까지 한꺼번에 보는지. 다른 폴더로 가면 풀리고, 뒤로 돌아오면 그대로다. */
+  flat?: boolean;
   scroll: number;
   selected: string[];
   cursor: string | null;
 }
 
-/** 하위 폴더까지 찾은 결과 */
+/** 하위 폴더까지 찾은 결과이거나, 한꺼번에 보려고 모은 파일 */
 export interface Found {
   id: number;
+  /** 찾은 말. 한꺼번에 볼 때는 비어 있다. */
   text: string;
   entries: Entry[];
   scanned: number;
   done: boolean;
+  /** 너무 많아서 일부만 모았는지 */
+  full: boolean;
+  /** 다시 모으는 동안 대신 보여 줄, 앞서 모은 것 */
+  before?: Entry[];
+  /** 모은 뒤에 안이 바뀌어서 다시 모아야 하는지 */
+  stale?: boolean;
+  /** 모으기 시작한 때와, 다 모으는 데 걸린 시간 */
+  since: number;
+  took?: number;
 }
 
 export interface Pane {
@@ -90,6 +102,9 @@ const id = () => `${Date.now().toString(36)}-${nextId()}`;
 const scrolls = new Map<string, number>();
 export const rememberScroll = (pane: string, top: number) => void scrolls.set(pane, top);
 export const scrollOf = (pane: string) => scrolls.get(pane) ?? 0;
+/** 이름으로 거르기 시작할 때 보고 있던 자리. 거르기를 지우면 여기로 돌아온다. */
+const rests = new Map<string, number>();
+export const restOf = (pane: string) => rests.get(pane) ?? 0;
 
 export const placeOf = (pane: Pane): Place => pane.visits[pane.at]!.place;
 /** 보고 있는 폴더. 파일을 넣거나 바꾸는 일은 모두 여기에 한다. */
@@ -228,12 +243,13 @@ export const alongside = (pane: Pane): string[] => {
 
 function watchShown() {
   const panes = Object.values(state().panes);
+  const whole = panes.filter(isFlat).map(folderOf).filter((path) => path !== null);
   const open = panes.map(pathOf).filter((path) => path !== null);
   const others = panes.flatMap(alongside);
   // 홈이나 찾은 결과에서 미리 보는 파일은 들어 있는 폴더를 열어 두지 않았어도 바뀌면 알아야 한다.
   const beside = panes.filter((pane) => pane.preview).map((pane) => parentOf(pane.cursor ?? '')).filter((path) => path !== null);
   const trees = panes.filter((pane) => unfolded(pane).length).map((pane) => pathOf(pane)!);
-  const fresh = new Set(setShown([...open, ...others, ...expanded, ...beside], trees));
+  const fresh = new Set(setShown([...open, ...others, ...expanded, ...beside], trees, whole));
   // 안 보는 동안에는 바뀐 것을 듣지 못했으므로 다시 읽는다. 이름을 바꾼 폴더처럼 읽은 것이 없어진 때도 있다.
   for (const path of others) if (fresh.has(path) || !useDirs.getState()[pathKey(path)]) void readDir(path);
 }
@@ -419,7 +435,8 @@ export function go(paneId: string, place: Place, select: string[] = [], along = 
   if (samePlace(placeOf(before), place)) {
     // 같은 폴더를 다시 누르면 새로 읽기만 한다.
     if (before.preview) setPreview(paneId, false);
-    if (before.found || before.query) setQuery(paneId, '');
+    if (before.found?.text || before.query) setQuery(paneId, '');
+    if (isFlat(before)) gatherAgain(paneId);
     if (select.length) setSelection(paneId, select, select[0]!);
     return load(before);
   }
@@ -475,6 +492,14 @@ export function followMoved(moved: [string, string][]) {
     const hit = moved.find(([from]) => isInside(path, from));
     return hit ? hit[1] + path.slice(hit[0].length) : path;
   };
+  /** 찾은 결과도 새 이름과 자리로 바뀐다. 찾던 폴더 밖으로 나간 것은 뺀다. */
+  const follow = (entries: Entry[], root: string) => {
+    const next = entries.flatMap((entry) => {
+      const path = relocate(entry.path);
+      return path === entry.path ? [entry] : isInside(path, root) ? [{ ...entry, path, name: nameOf(path) }] : [];
+    });
+    return next.length === entries.length && next.every((entry, i) => entry === entries[i]) ? entries : next;
+  };
   const panes = { ...state().panes };
   let changed = false;
   for (const pane of Object.values(panes)) {
@@ -486,11 +511,15 @@ export function followMoved(moved: [string, string][]) {
     });
     const selected = [...pane.selected].map(relocate);
     const open = pane.open.map(relocate);
-    const same = visits.every((item, i) => item === pane.visits[i]) && open.every((path, i) => path === pane.open[i]);
+    const root = relocate(folderOf(pane) ?? core().home);
+    const entries = pane.found && follow(pane.found.entries, root);
+    const before = pane.found?.before && follow(pane.found.before, root);
+    const found = entries === (pane.found?.entries ?? null) && before === pane.found?.before ? pane.found : { ...pane.found!, entries: entries!, before };
+    const same = found === pane.found && visits.every((item, i) => item === pane.visits[i]) && open.every((path, i) => path === pane.open[i]);
     if (same && selected.every((path) => pane.selected.has(path))) continue;
     changed = true;
     panes[pane.id] = {
-      ...pane, visits, open, selected: new Set(selected),
+      ...pane, visits, open, found, selected: new Set(selected),
       cursor: pane.cursor && relocate(pane.cursor), anchor: pane.anchor && relocate(pane.anchor),
     };
   }
@@ -520,10 +549,16 @@ export function paneView(shared: CoreState, pane: Pane): FolderView {
 
 const plainer = new WeakMap<FolderView, FolderView>();
 
-/** 화면에 나와 있는 보기. 찾은 것은 여러 폴더에 흩어져 있어 트리나 단으로 놓지 못하고 자세히 보여 준다. */
+/** 하위 폴더의 파일까지 한꺼번에 보는 중인지 */
+export const isFlat = (pane: Pane) => pane.visits[pane.at]!.flat === true;
+/** 한 폴더가 아니라 여러 폴더에 흩어진 것을 보는 중인지 */
+export const isScattered = (pane: Pane) => pane.found !== null || isFlat(pane);
+const hasShape = (mode: ViewMode) => mode === 'tree' || mode === 'columns';
+
+/** 화면에 나와 있는 보기. 여러 폴더에 흩어진 것은 트리나 단으로 놓지 못하고 자세히 보여 준다. */
 export function viewShown(shared: CoreState, pane: Pane): FolderView {
   const own = paneView(shared, pane);
-  if (!pane.found || (own.mode !== 'tree' && own.mode !== 'columns')) return own;
+  if (!isScattered(pane) || !hasShape(own.mode)) return own;
   if (!plainer.has(own)) plainer.set(own, { ...own, mode: 'details' });
   return plainer.get(own)!;
 }
@@ -533,6 +568,8 @@ export function changeMode(paneId: string, mode: ViewMode) {
   const pane = state().panes[paneId];
   const here = pane && placeOf(pane);
   if (here?.kind !== 'folder') return;
+  // 트리와 단은 폴더를 보여 주는 보기라, 고르면 한꺼번에 보던 것이 풀린다.
+  if (hasShape(mode)) showFlat(paneId, false);
   if (pane!.visits.some((item) => item.columns)) {
     change(paneId, { visits: pane!.visits.map((item) => (item.columns && samePlace(item.place, here) ? { ...item, columns: undefined } : item)) });
   }
@@ -544,7 +581,7 @@ export function changeMode(paneId: string, mode: ViewMode) {
 /** 다른 갈래로 바꾼다. 목록과 아이콘은 그 갈래에서 마지막에 고른 모양으로 돌아간다. */
 export function changeFamily(paneId: string, family: Family) {
   const pane = state().panes[paneId];
-  if (!pane || familyOf(paneView(core(), pane).mode) === family) return;
+  if (!pane || familyOf(viewShown(core(), pane).mode) === family) return;
   const { listMode, iconMode } = core().settings;
   changeMode(paneId, family === 'list' ? listMode : family === 'icons' ? iconMode : family);
 }
@@ -618,7 +655,7 @@ const seen = new WeakMap<string[], Map<string, string[]>>();
 /** 트리에 펼쳐져 나와 있는 폴더. 위 폴더가 접혀 있으면 그 안에서 펼친 것은 나오지 않는다. */
 export function unfolded(pane: Pane): string[] {
   const root = folderOf(pane);
-  if (root === null || pane.found || !pane.open.length || paneView(core(), pane).mode !== 'tree') return NO_PATHS;
+  if (root === null || isScattered(pane) || !pane.open.length || paneView(core(), pane).mode !== 'tree') return NO_PATHS;
   const roots = seen.get(pane.open) ?? new Map<string, string[]>();
   seen.set(pane.open, roots);
   const before = roots.get(root);
@@ -635,7 +672,7 @@ export function unfolded(pane: Pane): string[] {
 
 /** 이 폴더 안에 있는 것이 목록에 나와 있는지 */
 export const isListed = (pane: Pane, dir: string) =>
-  !pane.found && [folderOf(pane), ...unfolded(pane)].some((path) => path !== null && samePath(path, dir));
+  !isScattered(pane) && [folderOf(pane), ...unfolded(pane)].some((path) => path !== null && samePath(path, dir));
 
 const MAX_OPEN = 300;
 
@@ -690,7 +727,7 @@ export function fold(paneId: string, paths: string[], deep = false) {
 /** 단으로 볼 때 왼쪽부터 나오는 폴더들. 마지막이 보고 있는 폴더다. 단으로 보지 않으면 비어 있다. */
 export function lineOf(pane: Pane): string[] {
   const path = folderOf(pane);
-  if (path === null || pane.found || paneView(core(), pane).mode !== 'columns') return NO_PATHS;
+  if (path === null || isScattered(pane) || paneView(core(), pane).mode !== 'columns') return NO_PATHS;
   const { columns } = pane.visits[pane.at]!;
   const left = columns && isInside(path, columns) ? columns : startOf(core(), path);
   return crumbs(path).map((crumb) => crumb.path).filter((at) => serverOf(at) === null && isInside(at, left));
@@ -725,30 +762,92 @@ export const setPreview = (paneId: string, preview: boolean) => change(paneId, {
 
 // ── 찾기 ──────────────────────────────────────────────────────
 
+const UNPICKED = { selected: NOTHING, cursor: null, anchor: null };
+
 export function setQuery(paneId: string, query: string) {
   const pane = state().panes[paneId];
   if (!pane) return;
-  stopSearch(pane);
-  change(paneId, { query, found: null, selected: NOTHING, cursor: null, anchor: null, preview: false, ...(pane.found && { motion: 'fade' }) });
+  // 하위 폴더까지 한꺼번에 보던 중이면 모아 둔 것에서 거른다.
+  const searched = Boolean(pane.found?.text);
+  if (searched) stopSearch(pane);
+  const filters = query.trim() !== '';
+  if (filters && !pane.query.trim()) rests.set(paneId, scrollOf(paneId));
+  // 거르기를 지우면 그 안에서 고른 것은 그대로 남아, 어디에 있던 것인지 보인다. 하위 폴더에서 찾은 것은 이 목록에 없다.
+  const here = folderOf(pane);
+  const kept = filters ? [] : [...pane.selected].filter((path) => !searched || (here !== null && samePath(parentOf(path) ?? '', here)));
+  const cursor = kept.find((path) => path === pane.cursor) ?? kept[0] ?? null;
+  if (searched) scrolls.set(paneId, cursor === null ? restOf(paneId) : 0);
+  change(paneId, {
+    query, preview: false, ...(cursor === null ? UNPICKED : { selected: new Set(kept), cursor, anchor: cursor }),
+    ...(searched && { found: null, motion: 'fade' }),
+  });
 }
 
 /** 하위 폴더까지 찾는다. 찾는 대로 목록에 더해진다. */
 export function searchDeep(paneId: string) {
   const pane = state().panes[paneId];
   const text = pane?.query.trim();
-  if (!pane || !text || ['trash', 'network'].includes(placeOf(pane).kind)) return;
-  const root = folderOf(pane) ?? core().home;
-  stopSearch(pane);
-  const found: Found = { id: nextId(), text, entries: [], scanned: 0, done: false };
-  change(paneId, { found, selected: NOTHING, cursor: null, anchor: null, motion: 'fade' });
-  void host.search(found.id, root, text, core().settings.showHidden).catch(() => onFound({ id: found.id, entries: [], scanned: 0, done: true }));
+  if (!pane || !text || isFlat(pane) || ['trash', 'network'].includes(placeOf(pane).kind)) return;
+  scrolls.set(paneId, 0);
+  change(paneId, { ...UNPICKED, motion: 'fade' });
+  gather(paneId, text);
 }
 
-export function onFound(progress: SearchProgress) {
-  const pane = Object.values(state().panes).find((other) => other.found?.id === progress.id);
+/** 하위 폴더에 든 파일까지 한꺼번에 보거나, 이 폴더만 보는 것으로 돌아간다. */
+export function showFlat(paneId: string, flat: boolean) {
+  const pane = state().panes[paneId];
+  if (!pane || folderOf(pane) === null || isFlat(pane) === flat) return;
+  stopSearch(pane);
+  scrolls.set(paneId, 0);
+  const now = { ...pane.visits[pane.at]!, flat: flat || undefined };
+  change(paneId, { visits: pane.visits.with(pane.at, now), query: '', found: null, ...UNPICKED, preview: false, motion: 'fade' });
+}
+
+/** `text`가 이름에 든 것을 찾는다. 비어 있으면 파일을 모두 모은다. 같은 것을 다시 모을 때는 다 모을 때까지 보던 것을 그대로 둔다. */
+function gather(paneId: string, text: string) {
+  const pane = state().panes[paneId]!;
+  stopSearch(pane);
+  const old = pane.found?.text === text ? pane.found : null;
+  const found: Found = {
+    id: nextId(), text, entries: [], scanned: 0, done: false, full: false, before: old?.before ?? old?.entries, since: performance.now(),
+  };
+  change(paneId, { found });
+  void host.search(found.id, folderOf(pane) ?? core().home, text, core().settings.showHidden)
+    .catch(() => onFound({ id: found.id, entries: [], scanned: 0, done: true, full: false }));
+}
+
+/** 찾은 것이나 한꺼번에 보는 것을 새로 모은다. */
+export function gatherAgain(paneId: string) {
+  const pane = state().panes[paneId];
+  if (pane && (pane.found || isFlat(pane))) gather(paneId, pane.found?.text ?? '');
+}
+
+const waiting = new Set<string>();
+
+/** 한꺼번에 보고 있는 폴더의 안이 바뀌었다. 오래 걸리는 곳일수록 뜸하게, 화면에 나와 있을 때 다시 모은다. */
+export function onInsideChanged(dirs: string[]) {
+  for (const pane of Object.values(state().panes)) {
+    const { id, found } = pane;
+    const root = folderOf(pane);
+    if (!found || found.text || root === null || waiting.has(id) || !dirs.some((dir) => samePath(dir, root))) continue;
+    waiting.add(id);
+    setTimeout(() => {
+      waiting.delete(id);
+      const now = state().panes[id]?.found;
+      if (now && !now.text) change(id, { found: { ...now, stale: true } });
+    }, 200 + 5 * (found.took ?? 0));
+  }
+}
+
+export function onFound({ id: from, entries: more, ...progress }: SearchProgress) {
+  const pane = Object.values(state().panes).find((other) => other.found?.id === from);
   if (!pane?.found) return;
+  const { before, since } = pane.found;
+  const entries = pane.found.entries.concat(more);
   change(pane.id, {
-    found: { ...pane.found, entries: pane.found.entries.concat(progress.entries), scanned: progress.scanned, done: progress.done },
+    found: progress.done
+      ? { ...pane.found, ...progress, entries: before ? reconcile(before, entries) : entries, before: undefined, took: performance.now() - since }
+      : { ...pane.found, ...progress, entries },
   });
 }
 
@@ -762,11 +861,11 @@ function stopSearch(pane: Pane | undefined) {
   if (pane?.found && !pane.found.done) void host.cancel(pane.found.id);
 }
 
-/** 찾은 결과에서 옮기거나 지운 것을 뺀다. */
+/** 찾은 결과에서 지운 것을 뺀다. */
 export function dropFound(gone: string[]) {
   const keys = new Set(gone.map(pathKey));
-  for (const pane of Object.values(state().panes)) {
-    const kept = pane.found?.entries.filter((entry) => !keys.has(pathKey(entry.path)));
-    if (pane.found && kept!.length !== pane.found.entries.length) change(pane.id, { found: { ...pane.found, entries: kept! } });
+  const left = (entries: Entry[]) => entries.filter((entry) => !keys.has(pathKey(entry.path)));
+  for (const { id, found } of Object.values(state().panes)) {
+    if (found && keys.size) change(id, { found: { ...found, entries: left(found.entries), before: found.before && left(found.before) } });
   }
 }

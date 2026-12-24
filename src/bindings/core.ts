@@ -318,7 +318,11 @@ export type RecentItem = { path: string, name: string, folder: string, time: num
  */
 export type Resolved = { "kind": "folder", path: string, } | { "kind": "file", path: string, folder: string, } | { "kind": "website", url: string, } | { "kind": "address", address: string, } | { "kind": "missing", path: string, };
 
-export type SearchProgress = { id: number, entries: Array<Entry>, scanned: number, done: boolean, };
+export type SearchProgress = { id: number, entries: Array<Entry>, scanned: number, done: boolean, 
+/**
+ * 너무 많아서 여기까지만 모았는지
+ */
+full: boolean, };
 
 export type Settings = { showHidden: boolean, showProtected: boolean, showExtensions: boolean, showCheckboxes: boolean, singleClick: boolean, compact: boolean, 
 /**

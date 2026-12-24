@@ -690,3 +690,263 @@ test('사진 폴더는 처음부터 축소판으로 보이고, 바꾸면 바꾼 
   await app.restart();
   await mode(app.page).toHaveAttribute('data-mode', 'details');
 });
+
+test('하위 폴더에 든 파일까지 한꺼번에 보고, 바뀌면 따라간다', async ({ app }) => {
+  app.files({
+    '일/개요.txt': 'a', '일/시안/첫째.png': png(20, 20), '일/시안/원본/둘째.png': png(20, 20), '일/회의/10월.txt': 'bb', '일/빈 곳/': '',
+    '일/.숨김/몰래.txt': '', '밖/': '',
+  });
+  await app.start();
+  const { page } = app;
+  const status = page.locator('.status');
+  const where = (name: string) => app.row(name).locator('.cell').first();
+  await app.go(app.path('일'));
+  await page.keyboard.press('Control+Shift+9');
+  await expect(app.row('시안')).toBeVisible();
+  await page.keyboard.press('Control+Shift+H');
+  await expect.poll(() => app.names()).toEqual(['10월.txt', '개요.txt', '둘째.png', '첫째.png']);
+  // 트리로 보던 폴더도 한 줄로 늘어놓는다.
+  await mode(page).toHaveAttribute('data-mode', 'details');
+  await expect(status).toContainText('하위 폴더까지 파일 4개');
+  await expect(where('둘째.png')).toHaveText(/^시안.원본$/);
+  await expect(where('개요.txt')).toHaveText('일');
+
+  // 찾는 말은 모아 둔 것에서 거르고, 지우면 다시 모두 나온다.
+  await page.keyboard.press('Control+f');
+  await page.keyboard.type('째');
+  await expect.poll(() => app.names()).toEqual(['둘째.png', '첫째.png']);
+  await expect(status).toContainText('4개 중 2개');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await app.names()).length).toBe(4);
+
+  // 다른 프로그램이 안쪽 깊은 곳을 바꾸어도 따라간다.
+  app.files({ '일/회의/지난달/9월.txt': 'ccc' });
+  await expect(app.row('9월.txt')).toBeVisible();
+  await app.row('9월.txt').click();
+  await page.keyboard.press('F2');
+  await page.keyboard.type('팔월');
+  await page.keyboard.press('Enter');
+  await expect(app.row('팔월.txt')).toBeVisible();
+  await expect(app.row('9월.txt')).toHaveCount(0);
+  await page.keyboard.press('Delete');
+  await expect(app.row('팔월.txt')).toHaveCount(0);
+  await expect(status).toContainText('파일 4개');
+
+  // 다른 폴더로 가면 풀리고, 뒤로 돌아오면 그대로다. 다시 켜도 그대로다.
+  await app.row('둘째.png').click({ button: 'right' });
+  await app.menu('들어 있는 폴더 열기').click();
+  await expect.poll(() => app.names()).toEqual(['둘째.png']);
+  await expect(status).toContainText('항목 1개');
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect.poll(async () => (await app.names()).length).toBe(4);
+  await app.restart();
+  await expect.poll(async () => (await app.names()).length).toBe(4);
+
+  // 새 폴더를 만들면 그것이 보이는 목록으로 돌아간다.
+  await app.page.keyboard.press('Control+Shift+N');
+  await expect(app.page.locator('.rename input, input.rename').first()).toBeFocused();
+  await app.page.keyboard.press('Enter');
+  await expect(app.row('새 폴더')).toBeVisible();
+  await expect(app.row('둘째.png')).toHaveCount(0);
+
+  // 트리를 고르면 풀린다. 보기 설정에서도 켜고 끈다.
+  await app.page.keyboard.press('Alt+v');
+  const toggle = app.page.getByRole('checkbox', { name: '하위 폴더까지 한꺼번에 보기' });
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await expect(app.row('둘째.png')).toBeVisible();
+  await app.page.locator('.view-sheet .kinds').getByText('트리').click();
+  await expect(toggle).not.toBeChecked();
+  await expect(app.row('시안')).toBeVisible();
+  await expect(app.row('둘째.png')).toHaveCount(0);
+  await app.page.keyboard.press('Escape');
+
+  await app.go(app.path('밖'));
+  await app.page.keyboard.press('Control+Shift+H');
+  await expect(app.page.locator('.empty')).toContainText('하위 폴더에도 파일이 없습니다');
+  await app.page.locator('.empty').getByRole('button', { name: '이 폴더만 보기' }).click();
+  await expect(app.page.locator('.empty')).toContainText('비어 있는 폴더입니다');
+});
+
+test('트리 안쪽으로 굴려 내려가도 펼친 폴더의 줄이 위에 붙어 있다', async ({ app }) => {
+  const many = (dir: string, n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${dir}/${String(i + 1).padStart(2, '0')}.txt`, '']));
+  app.files({ ...many('일/가/나', 60), '일/가/마지막.txt': '', ...many('일', 40) });
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('일'));
+  await page.keyboard.press('Control+Shift+9');
+  for (const name of ['가', '나']) {
+    await twist(app, name).click();
+    await app.settled();
+  }
+  const scroll = (to: number) => page.locator('.pane .scroller').evaluate((element, to) => void (element.scrollTop = to), to);
+  const scrolled = () => page.locator('.pane .scroller').evaluate((element) => Math.round(element.scrollTop));
+  const top = async (name: string) => Math.round((await app.row(name).boundingBox())!.y);
+  const line = Math.round(await page.locator('.columns').evaluate((element) => element.getBoundingClientRect().bottom));
+  const { height } = (await app.row('가').boundingBox())!;
+  expect(await top('가')).toBe(line);
+
+  await scroll(900);
+  await expect.poll(() => top('가')).toBe(line);
+  await expect.poll(() => top('나')).toBe(line + height);
+  // 안쪽 폴더가 끝나면 그 줄은 바깥 폴더의 줄 밑으로 들어가고, 바깥 폴더도 끝나면 위로 나간다.
+  await scroll(60 * height + 10);
+  await expect.poll(() => top('나')).toBe(line + height - 10);
+  expect(await top('가')).toBe(line);
+  await scroll(70 * height);
+  await expect(app.row('가')).not.toBeInViewport();
+
+  // 붙어 있는 줄을 누르면 그 폴더가 시작하는 곳으로 돌아간다. 누른 줄은 그 자리에 있다.
+  await scroll(900);
+  await expect.poll(() => top('나')).toBe(line + height);
+  await app.row('나').click();
+  await expect.poll(scrolled).toBe(0);
+  expect(await top('나')).toBe(line + height);
+  expect(await app.selected()).toEqual(['나']);
+
+  // 가운데에서 접어도 접은 줄은 그 자리에 있고, 다음 것이 바로 아래로 온다.
+  await scroll(900);
+  await expect.poll(() => top('나')).toBe(line + height);
+  await twist(app, '나').click();
+  await app.settled();
+  await expect(app.row('02.txt')).toHaveCount(1);
+  expect(await top('나')).toBe(line + height);
+  expect(await top('마지막.txt')).toBe(line + 2 * height);
+
+  // 키보드로 올라갈 때는 붙어 있는 줄에 가리지 않는다.
+  await twist(app, '나').click();
+  await app.settled();
+  await scroll(900);
+  const under = app.page.locator('.pane .row').filter({ hasText: '40.txt' }).first();
+  await under.click();
+  for (let i = 0; i < 25; i++) await page.keyboard.press('ArrowUp');
+  expect(await app.selected()).toEqual(['15.txt']);
+  await expect.poll(async () => (await page.locator('.pane .row[aria-selected="true"]').boundingBox())!.y).toBeGreaterThanOrEqual(line + 2 * height - 1);
+
+  // ←로 폴더에 나오면 그 폴더가 시작하는 곳으로 돌아가고, 한 번 더 누르면 접힌다. 그동안 그 줄은 제자리에 있다.
+  await page.keyboard.press('ArrowLeft');
+  expect(await app.selected()).toEqual(['나']);
+  await expect.poll(scrolled).toBe(0);
+  expect(await top('나')).toBe(line + height);
+  await scroll(900);
+  await expect.poll(() => top('나')).toBe(line + height);
+  await page.keyboard.press('ArrowLeft');
+  await app.settled();
+  expect(await top('나')).toBe(line + height);
+  expect(await top('마지막.txt')).toBe(line + 2 * height);
+});
+
+test('트리 안쪽을 보다가 모두 접으면 보던 폴더가 그 자리에 남는다', async ({ app }) => {
+  const many = (dir: string, n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${dir}/${dir} ${String(i + 1).padStart(2, '0')}.txt`, '']));
+  app.files({ ...many('가', 30), ...many('나', 30), ...many('다', 30), ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`밖 ${i + 10}.txt`, ''])) });
+  await app.start();
+  const { page } = app;
+  await app.go(app.home);
+  await page.keyboard.press('Control+Shift+9');
+  // 아래쪽부터 펼쳐야 다음 것이 화면 밖으로 밀려나지 않는다.
+  for (const name of ['다', '나', '가']) {
+    await twist(app, name).click();
+    await app.settled();
+  }
+  const line = Math.round(await page.locator('.columns').evaluate((element) => element.getBoundingClientRect().bottom));
+  const { height } = (await app.row('가').boundingBox())!;
+  const top = async (name: string) => Math.round((await app.row(name).boundingBox())!.y);
+  // ‘나’의 열 번째쯤을 보고 있다.
+  await page.locator('.pane .scroller').evaluate((element, to) => void (element.scrollTop = to), 42 * height);
+  await expect.poll(() => top('나')).toBe(line);
+  await page.getByRole('button', { name: '모두 접기' }).click();
+  await expect(app.row('나 10.txt')).toHaveCount(0);
+  await expect.poll(() => top('나')).toBe(line);
+  expect(await top('다')).toBe(line + height);
+});
+
+test('보기를 바꾸거나 파일이 늘어도 보던 것은 그 자리에 있다', async ({ app }) => {
+  const name = (i: number) => `자료 ${String(i).padStart(3, '0')}.txt`;
+  app.files(Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`많음/${name(i)}`, ''])));
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('많음'));
+  await page.keyboard.press('Control+Shift+6');
+  const list = page.locator('.pane .scroller').last();
+  const scroll = (to: number) => list.evaluate((element, to) => void (element.scrollTop = to), to);
+  /** 화면에서 이 항목의 가운데가 있는 높이 */
+  const middle = async (i: number) => {
+    await app.settled();
+    const box = await app.row(name(i)).boundingBox();
+    return box ? Math.round(box.y + box.height / 2) : null;
+  };
+  await scroll(4000);
+  await app.row(name(130)).click();
+  await app.settled();
+  const at = (await middle(130))!;
+
+  // 키보드로 바꾸면 고른 것이 그대로 있고, 되돌아오면 처음 그 자리다.
+  for (const key of ['2', '7', '5', '1', '6']) {
+    await page.keyboard.press(`Control+Shift+${key}`);
+    expect(Math.abs((await middle(130))! - at)).toBeLessThan(180);
+    await expect(app.row(name(130))).toBeInViewport({ ratio: 0.9 });
+  }
+  expect(await middle(130)).toBe(at);
+
+  // 목록을 통째로 새로 그리는 단으로 갔다 와도 같다.
+  for (const [button, kind] of [['단으로 보기', 'columns'], ['아이콘으로 보기', 'extraLarge'], ['단으로 보기', 'columns'], ['목록으로 보기', 'details']] as const) {
+    await page.locator('.toolbar').getByRole('button', { name: button, exact: true }).click();
+    await mode(page).toHaveAttribute('data-mode', kind);
+    await expect(app.row(name(130))).toBeInViewport({ ratio: 0.9 });
+    expect(Math.abs((await middle(130))! - at)).toBeLessThan(180);
+  }
+
+  // 휠로 바꾸면 고른 것이 아니라 가리키던 것이 남는다.
+  const box = (await app.row(name(135)).boundingBox())!;
+  await page.mouse.move(box.x + 80, box.y + box.height / 2);
+  await page.keyboard.down('Control');
+  for (let i = 0; i < 4; i++) {
+    await page.mouse.wheel(0, -100);
+    await expect(app.row(name(135))).toBeInViewport({ ratio: 0.9 });
+  }
+  await page.keyboard.up('Control');
+  await page.keyboard.press('Control+Shift+6');
+
+  // 보고 있는 자리보다 위에 파일이 생기거나 지워져도 보던 줄은 밀리지 않는다.
+  await scroll(4000);
+  const before = (await middle(130))!;
+  app.files({ '많음/가.txt': '', '많음/나.txt': '', '많음/다.txt': '' });
+  await expect(page.locator('.status')).toContainText('항목 303개');
+  expect(await middle(130)).toBe(before);
+  // 맨 위를 보고 있으면 새로 생긴 것이 나온다.
+  await scroll(0);
+  app.files({ '많음/0.txt': '' });
+  await expect(app.row('0.txt')).toBeInViewport();
+});
+
+test('거르고 나서 고른 것은 원래 있던 자리에 보인다', async ({ app }) => {
+  const name = (i: number) => `자료 ${String(i).padStart(3, '0')}.txt`;
+  app.files(Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`많음/${name(i)}`, ''])));
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('많음'));
+  const list = page.locator('.pane .scroller');
+  const scrolled = () => list.evaluate((element) => Math.round(element.scrollTop));
+  await list.evaluate((element) => void (element.scrollTop = 3000));
+  await expect.poll(scrolled).toBe(3000);
+
+  // 거르면 처음부터 보이고, 아무것도 고르지 않고 지우면 보던 자리로 돌아간다.
+  await page.keyboard.press('Control+f');
+  await page.keyboard.type('1');
+  await expect.poll(scrolled).toBe(0);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.status')).toContainText('항목 300개');
+  await expect.poll(scrolled).toBe(3000);
+
+  // 골라 두고 지우면 고른 것이 앞뒤의 파일과 함께 보인다. 한 번 더 누르면 풀린다.
+  await page.keyboard.press('Control+f');
+  await page.keyboard.type('250');
+  await app.row(name(250)).click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.status')).toContainText('항목 300개');
+  expect(await app.selected()).toEqual([name(250)]);
+  for (const i of [249, 250, 251]) await expect(app.row(name(i))).toBeInViewport();
+  await page.keyboard.press('Escape');
+  expect(await app.selected()).toEqual([]);
+});

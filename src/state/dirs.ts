@@ -32,8 +32,8 @@ const reading = new Map<string, Reading>();
 const recency = new Set<string>();
 /** 지금 화면에 있는 폴더. 이것들은 기억에서 지우지 않는다. */
 let shown = new Set<string>();
-/** 그 가운데 안의 폴더를 펼쳐 보고 있는 것 */
-let trees = '';
+/** 그 가운데 안의 폴더를 펼쳐 보거나 하위 폴더까지 한꺼번에 보고 있는 것 */
+let deep = '';
 
 const empty = (path: string): Dir => ({ path, entries: [], ready: false, listed: false, error: null });
 
@@ -59,10 +59,10 @@ function forget(keys: string[]) {
 const SAME: (keyof Entry)[] = ['path', 'size', 'modified', 'created', 'isDir', 'hidden', 'system', 'readOnly', 'isLink'];
 
 /** 바뀌지 않은 항목은 예전 것을 그대로 쓴다. 그 줄은 다시 그리지 않는다. */
-function reconcile(before: Entry[], after: Entry[]): Entry[] {
-  const known = new Map(before.map((entry) => [entry.name, entry]));
+export function reconcile(before: Entry[], after: Entry[]): Entry[] {
+  const known = new Map(before.map((entry) => [entry.path, entry]));
   const merged = after.map((entry) => {
-    const old = known.get(entry.name);
+    const old = known.get(entry.path);
     return old && SAME.every((field) => old[field] === entry[field]) ? old : entry;
   });
   return merged.length === before.length && merged.every((entry, i) => entry === before[i]) ? before : merged;
@@ -133,13 +133,13 @@ export function onListingPart({ id, entries }: ListingPart) {
 }
 
 /**
- * 이 창에서 보는 폴더가 달라졌다. 안 보게 된 폴더를 아직 읽는 중이면 그만둔다.
- * `unfolded`는 그 가운데 안의 폴더를 펼쳐 보고 있는 것이다. 이제 막 보기 시작한 폴더를 돌려준다.
+ * 이 창에서 보는 폴더가 달라졌다. 안 보게 된 폴더를 아직 읽는 중이면 그만둔다. 그 가운데 `trees`는 안의 폴더를 펼쳐 보고 있는 것이고,
+ * `whole`은 하위 폴더까지 한꺼번에 보고 있는 것이다. 이제 막 보기 시작한 폴더를 돌려준다.
  */
-export function setShown(paths: string[], unfolded: string[]): string[] {
+export function setShown(paths: string[], trees: string[], whole: string[]): string[] {
   const next = new Map(paths.map((path) => [pathKey(path), path]));
-  const roots = unfolded.map(pathKey).sort().join('|');
-  if (roots === trees && next.size === shown.size && [...next.keys()].every((key) => shown.has(key))) return [];
+  const roots = [trees, whole].map((list) => list.map(pathKey).sort().join('|')).join('||');
+  if (roots === deep && next.size === shown.size && [...next.keys()].every((key) => shown.has(key))) return [];
   const fresh = [...next].filter(([key]) => !shown.has(key)).map(([, path]) => path);
   for (const [key, run] of reading) {
     if (shown.has(key) && !next.has(key)) {
@@ -149,9 +149,9 @@ export function setShown(paths: string[], unfolded: string[]): string[] {
     }
   }
   shown = new Set(next.keys());
-  trees = roots;
+  deep = roots;
   const local = (path: string) => serverOf(path) === null;
-  void host.watch([...next.values()].filter(local), unfolded.filter(local));
+  void host.watch([...next.values()].filter(local), trees.filter(local), whole.filter(local));
   return fresh;
 }
 

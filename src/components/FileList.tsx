@@ -1,4 +1,4 @@
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronRight, ChevronsDownUp, ChevronsUpDown, ListChecks } from 'lucide-react';
 import {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
@@ -7,6 +7,8 @@ import {
 import * as act from '../actions';
 import type { Entry, FolderView, SortKey } from '../bindings/core';
 import { wasDrag, watchDrag } from '../drag';
+import type { Sight } from '../lib/anchor';
+import { glide } from '../lib/glide';
 import { jamo, startsWith } from '../lib/hangul';
 import { kindOf } from '../lib/kinds';
 import { boxOf, EDGE, inArea, makeLayout, stepFrom, stripOf, stripSize, type Box, type Layout, type Strip } from '../lib/layout';
@@ -14,7 +16,7 @@ import { MOVE, usePassing, useSoftChange } from '../lib/motion';
 import { outermost, pathKey } from '../lib/paths';
 import { count } from '../lib/format';
 import { shutGroups, type Group } from '../lib/sort';
-import type { Unfolded } from '../lib/unfold';
+import { above, type Unfolded } from '../lib/unfold';
 import { useCore } from '../state/core';
 import { grow, useScale } from '../state/scale';
 import { registerList, type ShownList } from '../state/shown';
@@ -25,6 +27,7 @@ import { closeMenu, openMenu, useUi, type At } from '../state/ui';
 import { ColumnHeader } from './ColumnHeader';
 import { useDocked } from './Dock';
 import { FileRow, type ListColumn } from './FileRow';
+import { takeLeft, useAnchor, type Pointed } from './useAnchor';
 import { useCurtain } from './useCurtain';
 import { useSize } from './useSize';
 
@@ -109,7 +112,7 @@ export function FileList(props: FileListProps) {
   const [marquee, setMarquee] = useState<Box | null>(null);
 
   // 이름을 쳐서 거르는 동안에는 접어 둔 묶음에 있는 것도 보여 준다.
-  const filtering = current && !pane.found && pane.query.trim() !== '';
+  const filtering = current && !pane.found?.text && pane.query.trim() !== '';
   const shut = useMemo(() => shutIn(pane, dir), [pane.shut, dir]);
   const groups = useMemo(() => (filtering ? props.groups : shutGroups(props.groups, shut)), [props.groups, shut, filtering]);
   const entries = useMemo(() => (groups.length === 1 ? groups[0]!.entries : groups.flatMap((group) => group.entries)), [groups]);
@@ -119,6 +122,8 @@ export function FileList(props: FileListProps) {
   const header = (view.mode === 'details' || view.mode === 'tree') && props.onSort !== undefined;
   const bar = grow(28, 20, scale);
   const top = bar + (header ? grow(20, 20, scale) : 8);
+  /** 스크롤해도 가려지지 않는 곳이 시작하는 높이 */
+  const roof = header ? top : bar;
   const layout = useMemo(
     () => makeLayout(view.mode, groups, { width, height: height - bar - 20, scale, compact }),
     [view.mode, groups, width, height, bar, scale, compact],
@@ -130,8 +135,9 @@ export function FileList(props: FileListProps) {
   // 나란히 보면 열이 줄어들므로 그때도 부드럽게 바꾼다.
   useSoftChange(rows, `${view.mode}|${view.sort}|${view.descending}|${view.group}|${header}`);
   const shape = `${view.mode}|${view.sort}|${view.descending}|${view.group}|${pane.query}|${width}`;
-  const covered = useCurtain(rows, scroller, header ? top : bar, { layout, entries, shape, open: [props.open, ...shut].join('|') });
-  const settling = useSettling(entries, shape, ready, covered);
+  const jumped = useRef(0);
+  const open = [props.open, ...shut].join('|');
+  const covered = useCurtain(rows, scroller, roof, { layout, entries, shape, open }, jumped);
 
   const keyOf = useCallback(
     (index: number) => {
@@ -141,6 +147,36 @@ export function FileList(props: FileListProps) {
     },
     [layout, entries],
   );
+  // 트리에서 펼친 폴더의 안을 보는 동안, 그 폴더의 줄은 위에 붙어 있다. 목록을 다 가리지 않게 바깥의 몇 단계만 붙인다.
+  const most = tree ? Math.max(Math.min(4, Math.floor((height - top) / layout.row / 4)), 0) : 0;
+  const depthOf = (index: number) => tree?.nodes.get(entries[index]?.path ?? '')?.depth ?? 0;
+  const pinOf = (strip: Strip) => {
+    const depth = depthOf(strip.from);
+    return strip.count && depth < most ? { depth, under: tree?.blocks.get(entries[strip.from]!.path) ?? 0 } : NO_PIN;
+  };
+  const startOf = (strip: number) => (layout.sideways ? EDGE : top) + (layout.starts[strip] ?? 0);
+  /** 그 줄이 위에 붙어 있는 줄들의 바로 아래에 오는 스크롤 */
+  const roofOf = (index: number) => (layout.sideways ? EDGE : top) + Math.min(depthOf(index), most) * layout.row;
+  const homeOf = (index: number) => startOf(stripOf(layout, index)) - roofOf(index);
+  /** 제자리는 위로 지나갔고 줄만 위에 붙어 있는지. 안에 든 것까지 다 지나갔으면 줄도 함께 나갔다. */
+  const isPinned = (index: number, scrolled = scroller.current!.scrollTop) => {
+    const { under } = pinOf(layout.strips[stripOf(layout, index)]!);
+    const past = scrolled - homeOf(index);
+    return under > 0 && past > 1 && past < (under + 1) * layout.row;
+  };
+
+  const total = layout.starts.at(-1)!;
+  const below = docked ? 72 : 8;
+  const farthest = Math.max(layout.sideways ? total + EDGE * 2 - width : top + total + below - height, 0);
+  const placed = useRef(false);
+  const pointed = useRef<Pointed | null>(null);
+  const sight: Sight = {
+    layout, entries, indexOf, cursor: cursorHere, order: `${view.sort}|${view.descending}|${view.group}`, query: pane.query.trim(), open,
+    lead: layout.sideways ? EDGE : top, end: layout.sideways ? width - EDGE : height - below, most: farthest, roofOf, isPinned,
+  };
+  const target = useAnchor(scroller, sight, placed, pointed, { owner: current ? pane.id : null, dir, follows: !current });
+  const settling = useSettling(entries, shape, ready, covered || target !== null);
+
   const [start] = useState(() => (current ? scrollOf(pane.id) : 0));
   const virtual = useVirtualizer({
     count: width ? layout.strips.length : 0,
@@ -149,25 +185,29 @@ export function FileList(props: FileListProps) {
     getItemKey: keyOf,
     horizontal: layout.sideways,
     overscan: layout.sideways ? 1 : 10,
+    rangeExtractor: (range) => {
+      const shown = defaultRangeExtractor(range);
+      const first = layout.strips[shown[0] ?? 0];
+      return tree && first?.count ? [...above(tree.nodes, entries[first.from]!.path).map((path) => stripOf(layout, indexOf.get(path)!)), ...shown] : shown;
+    },
     scrollMargin: layout.sideways ? EDGE : top,
     scrollPaddingStart: layout.sideways ? EDGE : top,
     scrollPaddingEnd: layout.sideways ? EDGE : docked ? 72 : 8,
   });
-  const startOf = (strip: number) => virtual.measurementsCache[strip]?.start ?? 0;
-  const total = virtual.getTotalSize();
-  const below = docked ? 72 : 8;
-  // 목록이 짧아지면 브라우저가 스크롤을 당긴다. 당겨질 자리의 줄을 미리 그려 두지 않으면 잠깐 빈다.
-  if (!layout.sideways) virtual.scrollOffset = Math.min(virtual.scrollOffset ?? 0, Math.max(top + total + below - height, 0));
+  // 스크롤을 옮기거나 목록이 짧아져 당겨질 때, 옮겨 간 자리의 줄을 미리 그려 두지 않으면 잠깐 빈다.
+  virtual.scrollOffset = Math.min(target ?? virtual.scrollOffset ?? 0, farthest);
 
   // ── 처음 자리 ────────────────────────────────────────────────
 
-  const placed = useRef(false);
   useLayoutEffect(() => {
     if (placed.current || !width || !entries.length) return;
     const element = scroller.current!;
     const cursor = cursorHere === null ? undefined : indexOf.get(cursorHere);
     const side = layout.sideways ? 'scrollLeft' : 'scrollTop';
-    if (start) element[side] = start;
+    // 다른 모양으로 보다가 왔으면 스크롤이 아니라 보던 것을 찾아간다.
+    const seen = current ? takeLeft(pane.id, dir, sight) : null;
+    if (seen !== null) element[side] = seen;
+    else if (start) element[side] = start;
     else if (cursor !== undefined) virtual.scrollToIndex(stripOf(layout, cursor), { align: 'center' });
     // 다 읽기 전이면 돌아갈 자리가 아직 없을 수 있다.
     placed.current = ready || element[side] >= start;
@@ -210,7 +250,18 @@ export function FileList(props: FileListProps) {
       const strip = stripOf(layout, index);
       // 묶음의 첫 줄이면 제목까지 보이게 한다.
       const first = strip === 1 && !layout.strips[0]!.count;
-      virtual.scrollToIndex(first ? 0 : strip, { align: 'auto' });
+      // 위에 붙어 있는 폴더의 줄은 이미 보이므로 서두르지 않는다.
+      if (isPinned(index)) glide(scroller.current!, homeOf(index));
+      else if (depthOf(index) && scroller.current!.scrollTop > homeOf(index)) scroller.current!.scrollTop = homeOf(index);
+      else virtual.scrollToIndex(first ? 0 : strip, { align: 'auto' });
+    },
+    comeBack: (paths) => {
+      const pinned = paths.map((path) => indexOf.get(path)).filter((index) => index !== undefined && isPinned(index)) as number[];
+      if (!pinned.length) return;
+      // 안쪽 폴더와 함께 접으면 가장 바깥 폴더의 자리로 간다.
+      const home = homeOf(Math.min(...pinned));
+      jumped.current = home - scroller.current!.scrollTop;
+      scroller.current!.scrollTop = home;
     },
     focus: () => typed.current?.focus({ preventScroll: true }),
     nodes: tree?.nodes,
@@ -218,10 +269,8 @@ export function FileList(props: FileListProps) {
       const element = scroller.current!;
       const box = boxOf(layout, index, startOf, width);
       const at = element.getBoundingClientRect();
-      return {
-        x: at.left + box.x - element.scrollLeft + 40,
-        y: at.top + box.y + (layout.sideways ? top : 0) - element.scrollTop + layout.row - 8,
-      };
+      const y = isPinned(index) ? roof + depthOf(index) * layout.row : box.y + (layout.sideways ? top : 0) - element.scrollTop;
+      return { x: at.left + box.x - element.scrollLeft + 40, y: at.top + y + layout.row - 8 };
     },
   };
   const latest = useRef(list);
@@ -241,6 +290,7 @@ export function FileList(props: FileListProps) {
       step: (...args) => latest.current.step(...args),
       page: (...args) => latest.current.page(...args),
       reveal: (index) => latest.current.reveal(index),
+      comeBack: (paths) => latest.current.comeBack!(paths),
       focus: () => latest.current.focus(),
       pointOf: (index) => latest.current.pointOf(index),
     });
@@ -394,8 +444,12 @@ export function FileList(props: FileListProps) {
     const index = rowAt(event);
     const entry = entries[index];
     if (event.detail === 1) firstPressed.current = pressed.current;
-    if (!entry || wasDrag() || (event.target as Element).closest('[data-check], [data-twist], input')) return;
+    if (wasDrag() || (event.target as Element).closest('[data-check], [data-twist], input')) return;
     const held = event.ctrlKey || event.shiftKey;
+    // 위에 붙어 있는 줄을 누르면 그 폴더가 시작하는 곳으로 돌아간다. 누른 줄은 움직이지 않는다.
+    const on = pressed.current === null ? undefined : indexOf.get(pressed.current);
+    if (on !== undefined && !held && isPinned(on)) glide(scroller.current!, homeOf(on));
+    if (!entry) return;
     if (again.current) {
       const alone = now().selected.size === 1;
       pick(index, event);
@@ -462,6 +516,7 @@ export function FileList(props: FileListProps) {
       const to = inside(x, y);
       if (!started && Math.hypot(to.x - from.x, to.y - from.y) < 4) return;
       started = true;
+      pressed.current = null;
       const area = { x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), width: Math.abs(to.x - from.x), height: Math.abs(to.y - from.y) };
       setMarquee(area);
       const current = latest.current.entries;
@@ -526,6 +581,13 @@ export function FileList(props: FileListProps) {
         data-drop-dir={dir ?? undefined}
         onScroll={({ currentTarget: at }) => current && rememberScroll(pane.id, layout.sideways ? at.scrollLeft : at.scrollTop)}
         onMouseDown={(event) => (event.target as Element).closest('input') || event.preventDefault()}
+        onWheel={(event) => {
+          const { ctrlKey, clientX: x, clientY: y } = event;
+          if (!ctrlKey) pointed.current = null;
+          else if (pointed.current?.x !== x || pointed.current.y !== y) {
+            pointed.current = { path: entries[rowAt(event)]?.path ?? null, x, y, fresh: true };
+          }
+        }}
         onPointerDown={down}
         onClick={click}
         onDoubleClick={doubleClick}
@@ -541,7 +603,7 @@ export function FileList(props: FileListProps) {
           {virtual.getVirtualItems().map((item) => (
             <StripView
               key={item.key} {...{ layout, entries, pane, cut, renaming, step }} nodes={tree?.nodes} index={item.index} columns={shownColumns}
-              checkbox={checkboxes} start={item.start - (layout.sideways ? 0 : top)}
+              checkbox={checkboxes} start={item.start - (layout.sideways ? 0 : top)} pin={pinOf(layout.strips[item.index]!)} roof={roof - bar}
             />
           ))}
         </div>
@@ -564,10 +626,20 @@ function GroupTitle({ label, size, shut }: Strip) {
   );
 }
 
+/** 위에 붙어 있을 폴더의 깊이와, 붙어 있는 동안 지나갈 줄의 수 */
+interface Pin {
+  depth: number;
+  under: number;
+}
+const NO_PIN: Pin = { depth: 0, under: 0 };
+
 interface StripProps {
   layout: Layout;
   index: number;
   start: number;
+  pin: Pin;
+  /** 열 제목의 높이. 스크롤하는 곳의 안쪽 여백에 위쪽 막대가 들어 있어 그 아래부터 잰다. */
+  roof: number;
   entries: Entry[];
   nodes: Unfolded['nodes'] | undefined;
   step: FileListProps['step'];
@@ -578,13 +650,10 @@ interface StripProps {
   checkbox: boolean;
 }
 
-function StripView({ layout, index, start, entries, nodes, step, pane, columns, cut, renaming, checkbox }: StripProps) {
+function StripView({ layout, index, start, pin, roof, entries, nodes, step, pane, columns, cut, renaming, checkbox }: StripProps) {
   const strip = layout.strips[index]!;
-  const style: CSSProperties = layout.sideways
-    ? { transform: `translateX(${start}px)`, width: layout.width }
-    : { transform: `translateY(${start}px)`, gridTemplateColumns: `repeat(${layout.cols}, minmax(0, 1fr))` };
-  return (
-    <div className="strip" style={style} data-strip={index}>
+  const inside = (
+    <>
       {strip.label !== null && <GroupTitle {...strip} />}
       {entries.slice(strip.from, strip.from + strip.count).map((entry, i) => (
         <FileRow
@@ -603,6 +672,21 @@ function StripView({ layout, index, start, entries, nodes, step, pane, columns, 
           passed={step?.through === entry.path}
         />
       ))}
-    </div>
+    </>
   );
+  if (layout.mode === 'tree') {
+    const size = stripSize(layout, index);
+    return (
+      <div className="hold" style={{ top: start, height: size + pin.under * layout.row }} data-strip={index}>
+        {pin.under
+          // 안쪽 폴더의 줄은 제 차례가 끝나면 바깥 폴더의 줄 밑으로 들어간다.
+          ? <div className="strip" style={{ top: roof + pin.depth * layout.row, zIndex: 4 - pin.depth }} data-pin="">{inside}</div>
+          : <div className="strip">{inside}</div>}
+      </div>
+    );
+  }
+  const style: CSSProperties = layout.sideways
+    ? { transform: `translateX(${start}px)`, width: layout.width }
+    : { transform: `translateY(${start}px)`, gridTemplateColumns: `repeat(${layout.cols}, minmax(0, 1fr))` };
+  return <div className="strip" style={style} data-strip={index}>{inside}</div>;
 }

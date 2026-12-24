@@ -15,11 +15,22 @@
 @starting-style { .list[data-settle] .strip { opacity: 0; } }
 .list[data-mode="list"] .strip { inset: 0 auto auto 0; }
 
+/* 트리의 줄이 놓이는 자리. 펼친 폴더의 자리는 안에 든 줄까지 덮어서, 그 안을 보는 동안 폴더의 줄이 위에 붙어 있다. */
+.hold { position: absolute; inset: 0 16px auto; pointer-events: none; }
+.hold > .strip { position: sticky; inset: auto; pointer-events: auto; }
+.list[data-settle] .hold { transition: top var(--t-move) var(--ease), opacity var(--t-hover) 120ms; }
+@starting-style { .list[data-settle] .hold { opacity: 0; } }
+.list[data-settle] .hold > .strip { transition: none; }
+.strip[data-pin] { background: var(--bg-surface); container-type: scroll-state; }
+@container scroll-state(stuck: top) {
+  .strip[data-pin] > .row::before { content: ""; position: absolute; inset: auto 0 0; height: 1px; background: var(--border); }
+}
+
 /* ── 열 제목 ─────────────────────────────────────────────── */
 
 .columns {
   position: sticky;
-  z-index: 3;
+  z-index: 5;
   top: 0;
   display: grid;
   grid-template-columns: var(--cols);
@@ -128,6 +139,7 @@
 .curtain { position: absolute; z-index: 2; left: 0; right: 0; overflow: clip; pointer-events: none; }
 :host(.curtain) > .list { background: var(--bg-surface); }
 :host(.curtain) .twist-note[data-note="reading"] { display: none; }
+:host(.curtain) .hold > .strip { position: static; }
 
 /* ── 단 ──────────────────────────────────────────────────── */
 

@@ -52,11 +52,7 @@ function firstChange(a: Lines, b: Lines): number {
   return at;
 }
 
-const heightOf = (layout: Layout, to = layout.strips.length) => {
-  let sum = 0;
-  for (let i = 0; i < to; i++) sum += stripSize(layout, i);
-  return sum;
-};
+const heightOf = ({ starts }: Layout, to = starts.length - 1) => starts[to]!;
 
 /** 화면에 있는 줄 가운데 `from`번째부터 `to`번째 앞까지를 베낀 것 */
 const copy = (rows: HTMLElement, from: number, to = Infinity) =>
@@ -64,11 +60,31 @@ const copy = (rows: HTMLElement, from: number, to = Infinity) =>
     .filter((line) => line instanceof HTMLElement && Number(line.dataset.strip) >= from && Number(line.dataset.strip) < to)
     .map((line) => line.cloneNode(true));
 
+/** 맨 위에 보이던 것부터 보아, 남아 있는 첫 줄이 얼마나 움직였는지 */
+function driftOf(before: Lines, after: Lines, top: number): number {
+  const nameOf = ({ layout, entries }: Lines, at: number) => {
+    const strip = layout.strips[at]!;
+    return strip.count ? entries[strip.from]!.path : `= ${strip.label}`;
+  };
+  const places = new Map(after.layout.strips.map((_, at) => [nameOf(after, at), after.layout.starts[at]!]));
+  const { starts, strips } = before.layout;
+  for (let at = 0; at < strips.length; at++) {
+    const now = starts[at + 1]! > top ? places.get(nameOf(before, at)) : undefined;
+    if (now !== undefined) return now - starts[at]!;
+  }
+  return heightOf(after.layout) - heightOf(before.layout);
+}
+
 /** 펼친 폴더 안의 것이 적어도 이만큼은 보이게 한다. */
 const PEEK = 8;
 
-/** `roof`는 위쪽 막대와 열 제목에 가린 높이. 덮어서 움직이면 참을 돌려준다. 그때는 줄마다 따로 미끄러지지 않아야 한다. */
-export function useCurtain(rows: RefObject<HTMLElement | null>, scroller: RefObject<HTMLElement | null>, roof: number, now: Lines): boolean {
+/**
+ * `roof`는 위쪽 막대와 열 제목에 가린 높이. `jumped`에는 펼치거나 접기 직전에 스크롤을 옮긴 만큼을 적어 둔다.
+ * 덮어서 움직이면 참을 돌려준다. 그때는 줄마다 따로 미끄러지지 않아야 한다.
+ */
+export function useCurtain(
+  rows: RefObject<HTMLElement | null>, scroller: RefObject<HTMLElement | null>, roof: number, now: Lines, jumped: RefObject<number>,
+): boolean {
   const last = useRef(now);
   const next = useRef<Before | null>(null);
   const running = useRef<Running | null>(null);
@@ -94,6 +110,8 @@ export function useCurtain(rows: RefObject<HTMLElement | null>, scroller: RefObj
   useLayoutEffect(() => {
     const made = next.current;
     next.current = null;
+    const jump = jumped.current;
+    jumped.current = 0;
     if (!made) return;
     const [view, list] = [scroller.current!, rows.current!];
     const { from, copies, opening } = made;
@@ -113,7 +131,8 @@ export function useCurtain(rows: RefObject<HTMLElement | null>, scroller: RefObj
     const room = adds ? Math.min(seen.bottom + peek, heightOf(layout)) - start : seen.bottom - start + pulled;
     // 보고 있는 자리보다 아래에서 바뀌었으면 보이는 것은 그대로다. 위에서 바뀌었으면 보던 줄이 밀리지 않게 스크롤을 옮긴다.
     if (room <= 0 || start > seen.bottom + peek) return;
-    if (start <= seen.top) return void (view.scrollTop += grown);
+    const was = made.scrolled + roof - list.offsetTop;
+    if (start <= was) return void (view.scrollTop = made.scrolled + driftOf(made.lines, last.current, was));
 
     // 앞의 것이 덜 끝났으면 거기서 이어 간다.
     const first = running.current;
@@ -121,17 +140,17 @@ export function useCurtain(rows: RefObject<HTMLElement | null>, scroller: RefObj
     first?.stop();
     const { host, root } = shade('curtain');
     Object.assign(host.style, { top: `${start}px`, height: `${room}px` });
-    const layer = (lines: Node[]) => {
+    const layer = (lines: Node[], shift = 0) => {
       const box = Object.assign(document.createElement('div'), { className: 'list' });
       box.dataset.mode = layout.mode;
       const inside = Object.assign(document.createElement('div'), { className: 'rows' });
-      inside.style.top = `${-start}px`;
+      inside.style.top = `${shift - start}px`;
       inside.append(...lines);
       box.append(inside);
       root.append(box);
       return box;
     };
-    if (!adds) layer(copies);
+    if (!adds) layer(copies, jump);
     const cover = layer(adds ? copies : copy(list, from));
     list.append(host);
 

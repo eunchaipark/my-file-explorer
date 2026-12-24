@@ -11,20 +11,22 @@ import { core, useCore } from './state/core';
 import { onDirsChanged, onListingPart, onMoved } from './state/dirs';
 import { onMeasured, refreshHome, refreshTrash } from './state/places';
 import { applyTextScale } from './state/scale';
-import { activePane, dropFound, followMoved, forgetOrders, isBesides, isListed, onFound, pickCount, receiveTab, type SavedTab } from './state/tabs';
+import {
+  activePane, dropFound, followMoved, forgetOrders, gatherAgain, isBesides, isListed, onFound, onInsideChanged, pickCount, receiveTab, type SavedTab,
+} from './state/tabs';
 import { notify, openDialog, useUi } from './state/ui';
 
 const handled = new Set<number>();
 const failed = new Set<number>();
-/** 일마다, 시작할 때까지 사용자가 고른 횟수 */
-const begun = new Map<number, number>();
+/** 일마다, 시작할 때까지 사용자가 고른 횟수와 그때 골라 둔 것 */
+const begun = new Map<number, { picks: number; chosen: string[] }>();
 
 /** 이 창에서 시작한 일이 끝났다. 새로 생긴 항목을 골라 주고 알린 다음 목록에서 치운다. */
 function finishJobs(jobs: Job[]) {
   for (const seen of [handled, begun]) for (const id of seen.keys()) if (!jobs.some((job) => job.id === id)) seen.delete(id);
   for (const job of jobs) {
     if (job.window !== core().window) continue;
-    if (!begun.has(job.id)) begun.set(job.id, pickCount());
+    if (!begun.has(job.id)) begun.set(job.id, { picks: pickCount(), chosen: activePane().found ? [...activePane().selected] : [] });
     const over = job.phase === 'done' || job.phase === 'cancelled';
     if (!over) {
       failed.delete(job.id);
@@ -42,7 +44,7 @@ function finishJobs(jobs: Job[]) {
       notify(finished(job), canUndo && job.phase === 'done' ? { label: '실행 취소', run: undo } : undefined);
     }
     selectResults(job);
-    if (job.kind === 'trash' || job.kind === 'delete' || job.kind === 'move') dropGone();
+    if (job.kind === 'trash' || job.kind === 'delete' || job.kind === 'move') void dropGone(begun.get(job.id)!.chosen);
     void host.dismissJob(job.id);
   }
 }
@@ -51,16 +53,14 @@ function finishJobs(jobs: Job[]) {
 function selectResults(job: Job) {
   const dir = parentOf(job.results[0] ?? '');
   if (dir === null || job.kind === 'trash' || !(isListed(activePane(), dir) || isBesides(activePane(), dir))) return;
-  selectWhenListed(dir, job.results.filter((path) => parentOf(path) === dir), begun.get(job.id)!);
+  selectWhenListed(dir, job.results.filter((path) => parentOf(path) === dir), begun.get(job.id)!.picks);
 }
 
-/** 찾은 결과는 폴더를 다시 읽어도 바뀌지 않으므로 없어진 것을 직접 뺀다. */
-function dropGone() {
-  const pane = activePane();
-  if (!pane.found) return;
-  const paths = pane.found.entries.map((entry) => entry.path);
-  void Promise.all(paths.map((path) => host.entry(path).then(() => null, (error) => (toAppError(error).code === 'notFound' ? path : null))))
-    .then((gone) => dropFound(gone.filter((path) => path !== null)));
+/** 찾은 결과는 폴더를 다시 읽어도 바뀌지 않으므로 없어진 것을 직접 뺀다. 많이 지웠으면 새로 찾는 편이 빠르다. */
+async function dropGone(chosen: string[]) {
+  if (chosen.length > 200) return gatherAgain(activePane().id);
+  const gone = await Promise.all(chosen.map((path) => host.entry(path).then(() => null, (error) => (toAppError(error).code === 'notFound' ? path : null))));
+  dropFound(gone.filter((path) => path !== null));
 }
 
 function handle(event: CoreEvent) {
@@ -71,7 +71,8 @@ function handle(event: CoreEvent) {
     case 'history':
       return useCore.setState({ history: event.data });
     case 'dirs':
-      return onDirsChanged(event.data);
+      onDirsChanged(event.data);
+      return onInsideChanged(event.data);
     case 'moved':
       onMoved(event.data);
       return followMoved(event.data);

@@ -37,10 +37,19 @@ enum Change {
 
 /// 창 하나가 보고 있는 폴더
 #[derive(Default)]
-struct Wanted {
-    dirs: Vec<PathBuf>,
+pub struct Wanted {
+    pub dirs: Vec<PathBuf>,
     /// `dirs` 가운데 안의 폴더를 펼쳐 보고 있는 것
-    trees: Vec<PathBuf>,
+    pub trees: Vec<PathBuf>,
+    /// `dirs` 가운데 하위 폴더의 파일까지 한꺼번에 보고 있는 것. 안쪽 어디가 바뀌어도 이 폴더가 바뀌었다고 알린다
+    pub whole: Vec<PathBuf>,
+}
+
+/// 바뀌면 알릴 폴더
+#[derive(Default)]
+struct Told {
+    dirs: Active,
+    whole: Active,
 }
 
 pub struct DirWatcher(Mutex<State>);
@@ -53,8 +62,7 @@ struct State {
     /// 잠시 놓아준 폴더. 그 안을 감시하면 Windows에서 폴더를 옮길 수 없다
     released: Vec<PathBuf>,
     paused: Active,
-    /// 바뀌면 알릴 폴더
-    active: Arc<Mutex<Active>>,
+    told: Arc<Mutex<Told>>,
     /// 감시하면 Windows가 ‘사용 중’으로 보고 USB를 꺼내 주지 않는다. 그런 폴더는 가끔 들여다보기만 한다
     glanced: Arc<Mutex<Glanced>>,
     is_ejectable: fn(&Path) -> bool,
@@ -70,9 +78,9 @@ impl DirWatcher {
     }
 
     fn with(is_ejectable: fn(&Path) -> bool, on_change: impl Fn(Vec<PathBuf>) + Send + 'static) -> Self {
-        let active = Arc::new(Mutex::new(Active::new()));
+        let told = Arc::new(Mutex::new(Told::default()));
         let (tx, rx) = mpsc::channel::<Change>();
-        let all = active.clone();
+        let all = told.clone();
         thread::spawn(move || {
             while let Ok(first) = rx.recv() {
                 let started = Instant::now();
@@ -81,7 +89,7 @@ impl DirWatcher {
                     match change {
                         Change::Dir(dir) => drop(dirty.insert(paths::key(&dir), dir)),
                         Change::Any => {
-                            dirty.extend(all.lock().clone());
+                            dirty.extend(all.lock().dirs.clone());
                             until = started + FLOODED;
                         }
                     }
@@ -98,19 +106,18 @@ impl DirWatcher {
         let (wake, woken) = mpsc::channel();
         let (looking, changed) = (glanced.clone(), tx.clone());
         thread::spawn(move || keep_glancing(&looking, &woken, &changed));
-        let watcher = notify::recommended_watcher(handler(active.clone(), tx)).ok();
+        let watcher = notify::recommended_watcher(handler(told.clone(), tx)).ok();
         let (handles, wanted, released, paused) = (Handles::new(), HashMap::new(), Vec::new(), Active::new());
-        Self(Mutex::new(State { watcher, handles, wanted, released, paused, active, glanced, is_ejectable, wake }))
+        Self(Mutex::new(State { watcher, handles, wanted, released, paused, told, glanced, is_ejectable, wake }))
     }
 
-    /// 창 하나가 지금 보고 있는 폴더를 알려 준다. 빈 목록이면 감시를 그만둔다.
-    /// `trees`는 `dirs` 가운데 안의 폴더를 펼쳐 보고 있는 것이다.
-    pub fn set(&self, window: &str, dirs: Vec<PathBuf>, trees: Vec<PathBuf>) {
+    /// 창 하나가 지금 보고 있는 폴더를 알려 준다. 비어 있으면 감시를 그만둔다.
+    pub fn set(&self, window: &str, wanted: Wanted) {
         let mut state = self.0.lock();
-        if dirs.is_empty() {
+        if wanted.dirs.is_empty() {
             state.wanted.remove(window);
         } else {
-            state.wanted.insert(window.to_string(), Wanted { dirs, trees });
+            state.wanted.insert(window.to_string(), wanted);
         }
         state.sync();
     }
@@ -163,7 +170,8 @@ impl State {
             .filter(open)
             .map(keyed)
             .partition(|(_, dir)| (self.is_ejectable)(dir));
-        let mut trees: Active = self.wanted.values().flat_map(|now| &now.trees).map(keyed).collect();
+        let mut trees: Active =
+            self.wanted.values().flat_map(|now| now.trees.iter().chain(&now.whole)).map(keyed).collect();
         trees.retain(|key, _| wanted.contains_key(key));
         {
             let mut before = self.glanced.lock();
@@ -199,10 +207,11 @@ impl State {
                 break;
             }
         }
-        *self.active.lock() = wanted
-            .into_iter()
-            .filter(|(key, dir)| self.handles.contains_key(key) || covered(&self.handles, dir))
-            .collect();
+        let mut dirs = wanted;
+        dirs.retain(|key, dir| self.handles.contains_key(key) || covered(&self.handles, dir));
+        let mut whole: Active = self.wanted.values().flat_map(|now| &now.whole).map(keyed).collect();
+        whole.retain(|key, _| dirs.contains_key(key));
+        *self.told.lock() = Told { dirs, whole };
     }
 }
 
@@ -248,7 +257,7 @@ fn glance(dir: &Path) -> u64 {
     })
 }
 
-fn handler(active: Arc<Mutex<Active>>, tx: Sender<Change>) -> impl FnMut(notify::Result<notify::Event>) {
+fn handler(told: Arc<Mutex<Told>>, tx: Sender<Change>) -> impl FnMut(notify::Result<notify::Event>) {
     move |event| {
         let Ok(event) = event else { return };
         if event.need_rescan() {
@@ -258,12 +267,14 @@ fn handler(active: Arc<Mutex<Active>>, tx: Sender<Change>) -> impl FnMut(notify:
         if matches!(event.kind, EventKind::Access(_)) {
             return;
         }
-        let active = active.lock();
+        let told = told.lock();
         for path in &event.paths {
-            for dir in [path.parent(), Some(path.as_path())].into_iter().flatten() {
-                if let Some(dir) = active.get(&paths::key(dir)) {
-                    let _ = tx.send(Change::Dir(dir.clone()));
-                }
+            let near = [path.parent(), Some(path.as_path())]
+                .into_iter()
+                .flatten()
+                .filter_map(|dir| told.dirs.get(&paths::key(dir)));
+            for dir in near.chain(told.whole.values().filter(|root| paths::is_inside(path, root))) {
+                let _ = tx.send(Change::Dir(dir.clone()));
             }
         }
     }
@@ -274,6 +285,10 @@ mod tests {
     use super::*;
     use std::fs;
 
+    fn only(dirs: &[&Path]) -> Wanted {
+        Wanted { dirs: dirs.iter().map(|dir| dir.to_path_buf()).collect(), ..Wanted::default() }
+    }
+
     fn wait(rx: &mpsc::Receiver<Vec<PathBuf>>) -> Option<Vec<PathBuf>> {
         rx.recv_timeout(Duration::from_secs(3)).ok()
     }
@@ -283,7 +298,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (tx, rx) = mpsc::channel();
         let watcher = DirWatcher::new(move |dirs| tx.send(dirs).unwrap());
-        watcher.set("main", vec![tmp.path().to_path_buf()], vec![]);
+        watcher.set("main", only(&[tmp.path()]));
         for n in 0..20 {
             fs::write(tmp.path().join(format!("{n}.txt")), b"x").unwrap();
         }
@@ -299,13 +314,13 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (tx, rx) = mpsc::channel();
         let watcher = DirWatcher::new(move |dirs| tx.send(dirs).unwrap());
-        watcher.set("a", vec![tmp.path().to_path_buf()], vec![]);
-        watcher.set("b", vec![tmp.path().to_path_buf()], vec![]);
-        watcher.set("a", vec![], vec![]);
+        watcher.set("a", only(&[tmp.path()]));
+        watcher.set("b", only(&[tmp.path()]));
+        watcher.set("a", Wanted::default());
         fs::write(tmp.path().join("1"), b"").unwrap();
         assert!(wait(&rx).is_some());
         while rx.recv_timeout(Duration::from_millis(300)).is_ok() {}
-        watcher.set("b", vec![], vec![]);
+        watcher.set("b", Wanted::default());
         fs::write(tmp.path().join("2"), b"").unwrap();
         assert!(rx.recv_timeout(Duration::from_millis(400)).is_err());
     }
@@ -317,8 +332,8 @@ mod tests {
         fs::create_dir_all(&inner).unwrap();
         let (tx, rx) = mpsc::channel();
         let watcher = DirWatcher::with(|_| true, move |dirs| tx.send(dirs).unwrap());
-        watcher.set("main", vec![inner.clone()], vec![]);
-        assert!(watcher.0.lock().active.lock().is_empty());
+        watcher.set("main", only(&[&inner]));
+        assert!(watcher.0.lock().told.lock().dirs.is_empty());
         // 바뀐 것이 없으면 알리지 않는다.
         assert!(rx.recv_timeout(GLANCE * 4).is_err());
         fs::write(inner.join("a.txt"), "1").unwrap();
@@ -338,7 +353,7 @@ mod tests {
         fs::create_dir(&inner).unwrap();
         let (tx, rx) = mpsc::channel();
         let watcher = DirWatcher::new(move |dirs| tx.send(dirs).unwrap());
-        watcher.set("main", vec![inner.clone()], vec![]);
+        watcher.set("main", only(&[&inner]));
         {
             let _released = watcher.release(tmp.path());
             fs::write(inner.join("1"), b"").unwrap();
@@ -360,9 +375,9 @@ mod tests {
         let watcher = DirWatcher::new(move |dirs| tx.send(dirs).unwrap());
         let handles = || watcher.0.lock().handles.values().cloned().collect::<Vec<_>>();
         // 사이드바에서 펼친 것처럼 따로 보던 폴더도 트리 안에 들면 함께 본다.
-        watcher.set("main", vec![root.clone(), dir("가")], vec![]);
+        watcher.set("main", only(&[&root, &dir("가")]));
         assert_eq!(handles().len(), 2);
-        watcher.set("main", vec![root.clone(), dir("가"), dir("가/나")], vec![root.clone()]);
+        watcher.set("main", Wanted { trees: vec![root.clone()], ..only(&[&root, &dir("가"), &dir("가/나")]) });
         assert_eq!(handles(), [(root.clone(), RecursiveMode::Recursive)]);
 
         fs::write(dir("가/나/1.txt"), b"").unwrap();
@@ -374,8 +389,14 @@ mod tests {
         while let Ok(dirs) = rx.recv_timeout(Duration::from_millis(400)) {
             assert!(!dirs.contains(&dir("가/나/다")) && !dirs.contains(&dir("접힘")), "{dirs:?}");
         }
+        // 하위 폴더까지 한꺼번에 보면 안쪽 어디가 바뀌어도 그 폴더가 바뀌었다고 알린다.
+        watcher.set("main", Wanted { whole: vec![root.clone()], ..only(&[&root]) });
+        assert_eq!(handles(), [(root.clone(), RecursiveMode::Recursive)]);
+        while rx.recv_timeout(Duration::from_millis(300)).is_ok() {}
+        fs::write(dir("가/나/다/4.txt"), b"").unwrap();
+        assert_eq!(wait(&rx).unwrap(), std::slice::from_ref(&root));
         // 모두 접으면 다시 그 폴더만 본다.
-        watcher.set("main", vec![root.clone()], vec![]);
+        watcher.set("main", only(&[&root]));
         assert_eq!(handles(), [(root, RecursiveMode::NonRecursive)]);
     }
 
@@ -384,9 +405,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (tx, rx) = mpsc::channel();
         let watcher = DirWatcher::new(move |dirs| tx.send(dirs).unwrap());
-        watcher.set("main", vec![tmp.path().to_path_buf()], vec![]);
-        let (active, (changed, changes)) = (watcher.0.lock().active.clone(), mpsc::channel());
-        let mut handle = handler(active, changed);
+        watcher.set("main", only(&[tmp.path()]));
+        let (told, (changed, changes)) = (watcher.0.lock().told.clone(), mpsc::channel());
+        let mut handle = handler(told, changed);
         handle(Ok(notify::Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan)));
         assert!(matches!(changes.try_recv(), Ok(Change::Any)));
         assert!(rx.try_recv().is_err());

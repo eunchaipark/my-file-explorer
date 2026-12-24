@@ -11,13 +11,13 @@ import { samePath } from '../lib/paths';
 import { directionOf, FAMILIES, familyOf, SHAPES, SORT_KEYS } from '../lib/views';
 import { changeSettings, habitOf, placeName, useCore, viewFrom } from '../state/core';
 import { returnFocus } from '../state/shown';
-import { changeFamily, changeMode, changeOrder, folderOf, resetView, sortBy, unfolded, viewShown, type Pane } from '../state/tabs';
+import { changeFamily, changeMode, changeOrder, folderOf, isFlat, resetView, showFlat, sortBy, unfolded, viewShown, type Pane } from '../state/tabs';
 import { report, useUi } from '../state/ui';
 import { Button, CheckRow, Segmented } from './parts';
 
-/** 찾은 것은 여러 폴더에 흩어져 있어 트리나 단으로 볼 수 없다. */
+/** 찾은 것은 여러 폴더에 흩어져 있어 트리나 단으로 볼 수 없다. 한꺼번에 보던 중이면 그것을 풀고 바꾼다. */
 const familiesFor = (pane: Pane) =>
-  FAMILIES.map((family) => ({ ...family, disabled: pane.found !== null && (family.value === 'tree' || family.value === 'columns') }));
+  FAMILIES.map((family) => ({ ...family, disabled: Boolean(pane.found?.text) && (family.value === 'tree' || family.value === 'columns') }));
 
 /** 네 갈래를 바로 오가는 버튼 */
 export function ViewToggle({ pane }: { pane: Pane }) {
@@ -71,6 +71,10 @@ function Sheet({ pane }: { pane: Pane }) {
         options={familiesFor(pane).map(({ value, text, icon, disabled }) => ({ value, label: text, text, icon, disabled }))}
       />
       <Shape pane={pane} view={view} />
+      <CheckRow
+        label="하위 폴더까지 한꺼번에 보기" hint="안에 든 파일을 한 목록에 모읍니다. 다른 폴더로 가면 풀립니다"
+        checked={isFlat(pane)} onChange={(on) => showFlat(pane.id, on)}
+      />
       <Choices
         label="정렬" value={view.sort} options={SORT_KEYS} onChange={(sort) => view.sort === sort || sortBy(pane.id, sort)}
         side={(

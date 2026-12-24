@@ -1,15 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Entry } from '../bindings/core';
-import { boxOf, inArea, makeLayout, stepFrom, stripOf, stripSize, type Layout } from './layout';
+import { boxOf, inArea, makeLayout, stepFrom, stripOf, type Layout } from './layout';
 import { oneGroup, shutGroups } from './sort';
 
 const group = (label: string, count: number) => oneGroup(Array.from({ length: count }, () => ({}) as Entry), label);
 const room = { width: 700, height: 320, scale: 1, compact: false };
-const starts = (layout: Layout) => (at: number) => {
-  let sum = 0;
-  for (let i = 0; i < at; i++) sum += stripSize(layout, i);
-  return sum;
-};
+const starts = (layout: Layout) => (at: number) => layout.starts[at]!;
 
 describe('목록의 자리', () => {
   it('자세히 보기는 한 줄에 하나다', () => {

@@ -221,6 +221,11 @@ export function sample(change: Partial<Boot> = {}, answers: Answers = {}): Core 
       if (!found) throw problem('notFound', path);
       return found;
     },
+    search_in: ({ id, root, text }: { id: number; root: string; text: string }) => {
+      const inside = Object.entries(FILES).filter(([dir]) => dir === key(root) || dir.startsWith(`${key(root)}\\`)).flatMap(([, entries]) => entries);
+      const entries = inside.filter((entry) => (text ? entry.name.includes(text) : !entry.isDir));
+      listeners.forEach((listener) => listener('core', { type: 'search', data: { id, entries, scanned: inside.length, done: true, full: false } }));
+    },
     resolve: ({ text }: { text: string }) => (FILES[key(text)] ? { kind: 'folder', path: text } : { kind: 'missing', path: text }),
     read_address: ({ text }: { text: string }): Address | null => {
       const shared = /^\\\\([^\\]+)(?:\\([^\\]+))?/.exec(text);

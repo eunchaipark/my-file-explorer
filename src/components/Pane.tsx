@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import * as act from '../actions';
 import type { AppError, Connection, Entry, FolderView, SortKey } from '../bindings/core';
@@ -17,7 +17,8 @@ import { askLogin, isBroken, mayChange, needsLogin } from '../state/connections'
 import { changeView, connectionOf, placeName, useCore } from '../state/core';
 import { retryDir, useDirs, type Dir } from '../state/dirs';
 import {
-  cancelSearch, folderOf, focusPane, go, goUp, HOME, pathOf, placeOf, searchDeep, setQuery, sortBy, step, unfolded, useTabs, viewShown,
+  cancelSearch, folderOf, focusPane, gatherAgain, go, goUp, HOME, isFlat, pathOf, placeOf, searchDeep, setQuery, showFlat, sortBy, step,
+  unfolded, useTabs, viewShown,
   type Pane,
 } from '../state/tabs';
 import { openDialog, openMenu, report, useUi } from '../state/ui';
@@ -49,7 +50,7 @@ export function PaneView({ id, split, covered }: { id: string; split: boolean; c
   if (!pane) return null;
   const place = placeOf(pane);
   // 옮길 때마다 새로 그려서 스크롤이 섞이지 않게 하고, 들어오는 움직임을 보여 준다.
-  const key = `${pane.turn}${pane.found ? 'found' : ''}`;
+  const key = `${pane.turn}${isFlat(pane) ? 'flat' : pane.found ? 'found' : ''}`;
   return (
     <section className="pane" data-area="list" data-pane={id} data-motion={pane.motion ?? undefined} inert={covered} onPointerDownCapture={() => focusPane(id)}>
       <Toolbar pane={pane} split={split} />
@@ -77,18 +78,26 @@ const insideOf = (dir: Dir | undefined): Inside => ({
   state: dir?.error && !dir.listed ? 'failed' : dir?.ready ? 'ready' : 'reading',
 });
 
-/** 폴더 안이나, 하위 폴더까지 찾은 결과 */
+/** 폴더 안이나, 하위 폴더까지 찾거나 모은 것 */
 function Folder({ pane, split }: { pane: Pane; split: boolean }) {
   const { found, query } = pane;
   const path = folderOf(pane);
   const root = path ?? useCore.getState().home;
   const dir = useDirs((state) => (path === null ? undefined : state[pathKey(path)]));
   const view = useCore((state) => viewShown(state, pane));
-  const ready = found ? found.done : (dir?.ready ?? false);
+  const flat = isFlat(pane);
+  const scattered = flat || found !== null;
+  const ready = scattered ? found !== null && (found.done || found.before !== undefined) : (dir?.ready ?? false);
+
+  // 한꺼번에 볼 파일은 화면에 나온 다음에 모은다. 안 보는 동안 바뀌었으면 그때 다시 모은다.
+  const wanting = flat && (found === null || (found.done && found.stale === true)) && dir?.listed === true;
+  useEffect(() => {
+    if (wanting) gatherAgain(pane.id);
+  }, [wanting, pane.id]);
 
   const arrange = useArrange(view);
-  const sorted = arrange(found?.entries ?? dir?.entries ?? NONE);
-  const wanted = found ? '' : query.trim();
+  const sorted = arrange((scattered ? (found?.before ?? found?.entries) : dir?.entries) ?? NONE);
+  const wanted = found?.text ? '' : query.trim();
   const matched = useMemo(() => (wanted ? sorted.filter((entry) => matches(entry.name, wanted)) : sorted), [sorted, wanted]);
 
   const isTree = view.mode === 'tree';
@@ -109,7 +118,7 @@ function Folder({ pane, split }: { pane: Pane; split: boolean }) {
     // 나란히 본 칸에는 너비를 바꿀 열 제목이 없으므로 날짜를 좁혀 이름에 자리를 준다.
     const list = view.columns.flatMap(({ key, width, visible: on }): ListColumn[] =>
       on && key !== 'name' ? [{ key, width: split ? Math.min(width, 118) : width, label: label(key), ...TEXT[key] }] : []);
-    if (!found) return list;
+    if (!scattered) return list;
     const where: ListColumn = {
       key: 'where', label: '위치', width: 200,
       text: (entry) => {
@@ -120,25 +129,25 @@ function Folder({ pane, split }: { pane: Pane; split: boolean }) {
       tip: (entry) => parentOf(entry.path) ?? '',
     };
     return [where, ...list.filter((column) => column.key !== 'kind')];
-  }, [view.columns, found !== null, root, split]);
+  }, [view.columns, scattered, root, split]);
 
   const resize = (key: SortKey, width: number) =>
     changeView(root, { columns: view.columns.map((column) => (column.key === key ? { ...column, width } : column)) });
   const showEmpty = shown.length === 0 && ready;
 
   const lost = useLost(path, dir);
-  const problem = !found && !lost ? dir?.error : null;
+  const problem = (flat || !found) && !lost ? dir?.error : null;
 
   return (
     <>
       <div className="pane-body">
         {problem ? <Problem pane={pane} path={path!} error={problem} />
           : !ready && shown.length === 0 ? (
-            <Waiting text={found ? '찾는 중' : '여는 중'} onCancel={() => (found ? cancelSearch(pane.id) : turnBack(pane))} />
+            <Waiting text={found?.text ? '찾는 중' : flat ? '모으는 중' : '여는 중'} onCancel={() => (found ? cancelSearch(pane.id) : turnBack(pane))} />
           )
           : (
             <FileList
-              pane={pane} groups={groups} view={view} tree={tree} open={folds} columns={columns} ready={ready} dir={found ? null : path}
+              pane={pane} groups={groups} view={view} tree={tree} open={folds} columns={columns} ready={ready} dir={scattered ? null : path}
               onSort={split ? undefined : (key) => sortBy(pane.id, key)}
               onResize={resize}
               onOpen={(entries) => void act.openEntries(pane.id, entries)}
@@ -273,15 +282,17 @@ function Closed({ pane, path, error }: { pane: Pane; path: string; error: AppErr
 }
 
 export function Nothing({ pane, path }: { pane: Pane; path: string | null }) {
-  const searching = pane.found !== null || pane.query.trim() !== '';
+  const searching = Boolean(pane.found?.text) || pane.query.trim() !== '';
+  const flat = isFlat(pane);
   const locked = useCore((state) => path !== null && connectionOf(state, path)?.readOnly === true);
   return (
     <div className="empty" style={{ pointerEvents: 'none' }}>
-      <p>{searching ? '일치하는 항목이 없습니다' : '비어 있는 폴더입니다'}</p>
+      <p>{searching ? '일치하는 항목이 없습니다' : flat ? '하위 폴더에도 파일이 없습니다' : '비어 있는 폴더입니다'}</p>
       <div style={{ pointerEvents: 'auto' }}>
-        {searching && !pane.found && <Button onClick={() => searchDeep(pane.id)}>하위 폴더 찾기</Button>}
+        {searching && !pane.found && !flat && <Button onClick={() => searchDeep(pane.id)}>하위 폴더 찾기</Button>}
         {searching && <Button onClick={() => setQuery(pane.id, '')}>검색 지우기</Button>}
-        {!searching && path !== null && !locked && <Button onClick={() => void act.newFolder(path)}>새 폴더</Button>}
+        {!searching && flat && <Button onClick={() => showFlat(pane.id, false)}>이 폴더만 보기</Button>}
+        {!searching && !flat && path !== null && !locked && <Button onClick={() => void act.newFolder(path)}>새 폴더</Button>}
       </div>
     </div>
   );
@@ -302,13 +313,17 @@ export function Status({ pane, shown, total, searching, unknown }: StatusProps) 
   const chosen = useMemo(() => (pane.selected.size ? shown.filter((entry) => pane.selected.has(entry.path)) : []), [shown, pane.selected]);
   const bytes = chosen.reduce((sum, entry) => sum + (entry.isDir ? 0 : entry.size), 0);
   const { found } = pane;
+  const flat = isFlat(pane);
   const path = folderOf(pane);
   const locked = useCore((state) => path !== null && connectionOf(state, path)?.readOnly === true);
+  const many = shown.length === total ? `${count(total)}개` : `${count(total)}개 중 ${count(shown.length)}개`;
+  const working = found !== null && !found.done && !found.before;
   return (
     <footer className="status" role="status">
-      <span className="cut" hidden={unknown}>
-        {found ? (found.done ? `${count(shown.length)}개 찾음` : `${count(shown.length)}개 찾음 · ${count(found.scanned)}개 확인 중`)
-          : shown.length === total ? `항목 ${count(total)}개` : `항목 ${count(total)}개 중 ${count(shown.length)}개`}
+      <span className="cut" hidden={unknown && !working}>
+        {found?.text ? `${count(shown.length)}개 찾음` : flat ? `하위 폴더까지 파일 ${many}` : `항목 ${many}`}
+        {working && ` · ${count(found.scanned)}개 확인 중`}
+        {found?.full && ' · 너무 많아 여기까지만 모았습니다'}
         {searching && ' · 찾는 중'}
       </span>
       {chosen.length > 0 && (
@@ -319,7 +334,8 @@ export function Status({ pane, shown, total, searching, unknown }: StatusProps) 
       {locked && (
         <button type="button" className="status-lock" data-tip="눌러서 수정 허용" onClick={() => void mayChange([path!]).catch(report)}>보기 전용</button>
       )}
-      {found && !found.done && <button type="button" className="status-button" onClick={() => cancelSearch(pane.id)}>그만 찾기</button>}
+      {flat ? <button type="button" className="status-button" onClick={() => showFlat(pane.id, false)}>이 폴더만 보기</button>
+        : working && <button type="button" className="status-button" onClick={() => cancelSearch(pane.id)}>그만 찾기</button>}
     </footer>
   );
 }

@@ -15,7 +15,7 @@ import { textScale } from './state/scale';
 import { shownList } from './state/shown';
 import {
   activePane, fold, folder, folderOf, go, goUp, isBesides, isListed, lineOf, openTab, parentPlace, pathOf, pickCount, samePlace, selectFor,
-  setSelection, step, tabFor, unfold, unfolded, useTabs,
+  setQuery, setSelection, showFlat, step, tabFor, unfold, unfolded, useTabs,
   type Opening, type Pane, type Place,
 } from './state/tabs';
 import { confirm, notify, openDialog, report, useUi } from './state/ui';
@@ -157,15 +157,21 @@ export async function unfoldAll(paneId: string, paths: string[]) {
 /** 트리의 화살표. `deep`이면 안쪽까지 모두 펼치거나 접는다. */
 export function toggleFold(paneId: string, path: string, deep = false) {
   const open = unfolded(paneById(paneId)!).includes(path);
-  if (open) fold(paneId, [path], deep);
+  if (open) shut(paneId, [path], deep);
   else void (deep ? unfoldAll(paneId, [path]) : unfold(paneId, [path]));
+}
+
+/** 펼친 폴더를 접는다. 그 안을 보고 있었으면 접은 폴더와 그다음 것이 보인다. */
+export function shut(paneId: string, paths: string[], deep = false) {
+  shownList(paneId)?.comeBack?.(paths);
+  fold(paneId, paths, deep);
 }
 
 /** 하나라도 펼쳤으면 모두 접고, 아니면 모두 펼친다. */
 export function toggleAll(paneId: string) {
   const pane = paneById(paneId)!;
   const root = folderOf(pane)!;
-  if (unfolded(pane).length) return fold(paneId, pane.open.filter((path) => isInside(path, root)), true);
+  if (unfolded(pane).length) return shut(paneId, pane.open.filter((path) => isInside(path, root)), true);
   void unfoldAll(paneId, (useDirs.getState()[pathKey(root)]?.entries ?? []).filter(opensUp).map((entry) => entry.path));
 }
 
@@ -401,8 +407,11 @@ async function make(dir: string, create: () => Promise<string>) {
   const since = pickCount();
   try {
     const path = await create();
-    // 트리에서 접혀 있는 폴더 안에 만들었으면 펼쳐서 보여 준다.
     const pane = activePane();
+    // 새로 만든 것은 찾은 결과나 한꺼번에 모은 목록에 나오지 않으므로, 폴더의 목록으로 돌아간다.
+    if (pane.found?.text) setQuery(pane.id, '');
+    showFlat(pane.id, false);
+    // 트리에서 접혀 있는 폴더 안에 만들었으면 펼쳐서 보여 준다.
     if (shownList(pane.id)?.nodes?.get(dir)?.open === false) await unfold(pane.id, [dir]);
     selectWhenListed(dir, [path], since, () => void startRename(activePane().id, path));
   } catch (error) {

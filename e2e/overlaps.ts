@@ -13,7 +13,7 @@ export function findProblems(): string[] {
   });
   const real = (box: Box) => box.right - box.left > 0.5 && box.bottom - box.top > 0.5;
   /** 위에 떠서 뒤를 가리는 것이 정상인 부분 */
-  const LAYERS = '.menu, .dialog, .dock, .tip, .drag-label, .suggest, .toolbar, .columns, .panel-slot, .split-zone, .rename-note, .scrim, .preview, .sheet-head, .sheet-number, .seek, .miniature > svg';
+  const LAYERS = '.menu, .dialog, .dock, .tip, .drag-label, .suggest, .toolbar, .columns, .panel-slot, .split-zone, .rename-note, .scrim, .preview, .sheet-head, .sheet-number, .seek';
   const layerOf = (element: Element) => element.closest(LAYERS);
   /** 옆으로도 스크롤하는 것이 정상인 곳 */
   const SIDEWAYS = '.tabs, .steps, [data-mode="list"] .scroller, .preview :is(.sheet, .cm-scroller, .picture, .paper-room, .doc-table, pre)';
@@ -29,6 +29,13 @@ export function findProblems(): string[] {
       right: right - edge(style.borderRightWidth, style.paddingRight), bottom: bottom - edge(style.borderBottomWidth, style.paddingBottom),
     };
   };
+
+  /** 트리에서 스크롤하는 동안 위에 붙어 있는 폴더의 줄. 바탕이 있어서, 밑으로 지나가는 줄을 가린다. */
+  const pins = [...document.querySelectorAll('.strip[data-pin]')].filter((strip) => {
+    const clear = /, 0\)$|transparent/.test(getComputedStyle(strip).backgroundColor);
+    return !clear && strip.getBoundingClientRect().top > strip.parentElement!.getBoundingClientRect().top + 0.5;
+  });
+  const heightOf = (strip: Element) => Number(getComputedStyle(strip).zIndex) || 0;
 
   /** 조상이 잘라 낸 다음에 실제로 보이는 부분. 가로로 말없이 잘렸으면 알린다. */
   const visible = (element: Element, box: Box, report: boolean): Box | null => {
@@ -51,6 +58,12 @@ export function findProblems(): string[] {
         report = false;
       }
       shown = cut(shown, inner);
+      if (!real(shown)) return null;
+    }
+    const strip = element.closest('.strip');
+    for (const pin of pins) {
+      if (!strip || pin === strip || pin.closest('.list') !== strip.closest('.list') || heightOf(pin) <= heightOf(strip)) continue;
+      shown.top = Math.max(shown.top, pin.getBoundingClientRect().bottom);
       if (!real(shown)) return null;
     }
     return shown;
@@ -124,8 +137,9 @@ export function findProblems(): string[] {
       if (a.layer !== b.layer || a.element === b.element || a.element.contains(b.element) || b.element.contains(a.element)) continue;
       const both = cut(a.box, b.box);
       if (both.right - both.left <= 1 || both.bottom - both.top <= 1) continue;
-      // 펼치기 화살표는 마우스를 올렸을 때만 아이콘 자리에 나온다.
-      if (a.element.closest('.side-icon') && a.element.closest('.side-icon') === b.element.closest('.side-icon')) continue;
+      // 펼치기 화살표는 마우스를 올렸을 때만 아이콘 자리에 나온다. 축소판은 종류 아이콘이 있던 자리에 나오고, 그 귀퉁이에 작은 아이콘이 붙는다.
+      const shared = a.element.closest('.side-icon, .pic');
+      if (shared && shared === b.element.closest('.side-icon, .pic')) continue;
       problems.push(`겹침: ${nameOf(a.element)} ↔ ${nameOf(b.element)} · ${Math.round(both.right - both.left)}×${Math.round(both.bottom - both.top)}px`);
     }
   }

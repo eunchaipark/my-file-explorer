@@ -1,4 +1,4 @@
-/** 단축키. 원래 탐색기와 같고 Alt+1~9와 Ctrl+Shift+T만 더했다. 한글 입력 중에도 되도록 글자 대신 자리로 알아본다. */
+/** 단축키. 원래 탐색기와 같고 Alt+1~9, Alt+V, Ctrl+Shift+T, Ctrl+Shift+H만 더했다. 한글 입력 중에도 되도록 글자 대신 자리로 알아본다. */
 
 import * as act from './actions';
 import type { ViewMode } from './bindings/core';
@@ -48,6 +48,7 @@ const ANYWHERE: Record<string, Run> = {
     const path = tabs.pathOf(pane());
     if (path) expandTo(path);
   },
+  'Ctrl+Shift+KeyH': () => isPreviewing() || tabs.showFlat(pane().id, !tabs.isFlat(pane())),
   F5: () => refresh(tabs.placeOf(pane())),
   F6: (event) => nextArea(event.shiftKey ? -1 : 1),
   'Shift+F6': () => nextArea(-1),
@@ -97,8 +98,9 @@ const IN_LIST: Record<string, Run> = {
   Backspace: () => back(),
   Escape: () => {
     if (useUi.getState().panelOver) useUi.setState({ panelOver: false });
+    // 찾은 것을 골라 둔 채 누르면, 고른 것이 원래 있던 자리에 보인다.
+    else if (pane().query || pane().found?.text) tabs.setQuery(pane().id, '');
     else if (pane().selected.size) tabs.setSelection(pane().id, [], pane().cursor);
-    else if (pane().query || pane().found) tabs.setQuery(pane().id, '');
     else if (core().clipboard.cut) act.copyFiles(core().clipboard.paths, false);
   },
   'Shift+F10': () => menu(),
@@ -226,7 +228,7 @@ function turnFold(event: KeyboardEvent): boolean {
   }
   const wide = folders.filter((path) => nodes.get(path)?.open);
   const parent = nodes.get(now.cursor)?.parent ?? null;
-  if (wide.length) tabs.fold(now.id, wide, deep);
+  if (wide.length) act.shut(now.id, wide, deep);
   else if (byArrow && parent !== null) move(entries.findIndex((entry) => entry.path === parent));
   return true;
 }

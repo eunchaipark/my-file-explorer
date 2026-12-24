@@ -134,6 +134,14 @@ export const SCENES: Record<string, Scene> = {
       await expect(page.locator('[data-group-all]').nth(2)).toHaveCSS('opacity', '1');
     },
   },
+  '하위 폴더까지 한꺼번에': {
+    boot: open(HOME),
+    act: async (page) => {
+      await page.keyboard.press('Control+Shift+H');
+      await expect(page.locator('.status')).toContainText('하위 폴더까지');
+      await expect(page.locator('.pane .row').first()).toBeVisible();
+    },
+  },
   '축소판': { boot: { ...open(PICTURES), folderViews: {} } },
   '큰 축소판': { boot: { ...open(PICTURES), folderViews: { [PICTURES.toLowerCase()]: { mode: 'extraLarge' } } } },
   '타일 축소판': { boot: { ...open(PICTURES), folderViews: { [PICTURES.toLowerCase()]: { mode: 'tiles' } } } },

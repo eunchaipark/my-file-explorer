@@ -84,12 +84,13 @@ export const host = {
   listDir: (id: number, path: string, visit: boolean, quiet: boolean) =>
     quiet ? invoke<Entry[]>('list_dir', { id, path, visit, quiet }) : ask<Entry[]>('list_dir', { id, path, visit, quiet }, true),
   cancel: (id: number) => invoke<void>('cancel', { id }),
-  /** `trees`는 `dirs` 가운데 안의 폴더를 펼쳐 보고 있는 것이다. */
-  watch: (dirs: string[], trees: string[]) => invoke<void>('watch', { dirs, trees }),
+  /** `dirs` 가운데 `trees`는 안의 폴더를 펼쳐 보고 있는 것이고, `whole`은 하위 폴더의 파일까지 한꺼번에 보고 있는 것이다. */
+  watch: (dirs: string[], trees: string[], whole: string[]) => invoke<void>('watch', { dirs, trees, whole }),
   entry: (path: string) => invoke<Entry>('entry', { path }),
   resolve: (text: string, base: string | null) => ask<Resolved>('resolve', { text, base }),
   complete: (text: string) => invoke<string[]>('complete', { text }),
   folderSize: (id: number, path: string) => ask<void>('folder_size', { id, path }),
+  /** `text`가 비어 있으면 하위 폴더에 든 파일을 모두 모은다. */
   search: (id: number, root: string, text: string, includeHidden: boolean) =>
     ask<void>('search_in', { id, root, text, includeHidden }),
 

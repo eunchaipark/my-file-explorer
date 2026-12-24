@@ -14,6 +14,8 @@ export interface ShownList {
   /** 한 화면에 들어가는 만큼 */
   page(index: number, direction: 1 | -1): number;
   reveal(index: number): void;
+  /** 펼친 폴더를 접기 직전에 부른다. 그 줄이 위에 붙어 있으면 그 폴더가 시작하는 곳으로 먼저 돌아간다. */
+  comeBack?(paths: string[]): void;
   focus(): void;
   /** 메뉴를 키보드로 열 때 쓰는 자리 */
   pointOf(index: number): { x: number; y: number };

@@ -157,7 +157,7 @@ async function fileMenu(pane: Pane, entry: Entry, at: At) {
       label: '대상이 있는 폴더 열기', icon: FolderOpen, run: () => void act.openShortcutFolder(pane.id, entry.path),
     },
     core().onWindows && program?.others,
-    pane.found && { label: '들어 있는 폴더 열기', icon: FolderOpen, run: () => act.revealIn(pane.id, entry.path) },
+    tabs.isScattered(pane) && { label: '들어 있는 폴더 열기', icon: FolderOpen, run: () => act.revealIn(pane.id, entry.path) },
     '-',
     download(paths), ...cutAndCopy(paths), move, copyPath(paths), renameItem(pane, paths),
     '-',
@@ -183,7 +183,7 @@ async function folderMenu(pane: Pane, entry: Entry, at: At) {
     node && { label: '안쪽까지 모두 펼치기', icon: ChevronsUpDown, keys: 'Ctrl+→', run: () => void act.unfoldAll(pane.id, paths) },
     node && (await newItems(entry.path)),
     node && '-',
-    pane.found && { label: '들어 있는 폴더 열기', icon: FolderOpen, run: () => act.revealIn(pane.id, entry.path) },
+    tabs.isScattered(pane) && { label: '들어 있는 폴더 열기', icon: FolderOpen, run: () => act.revealIn(pane.id, entry.path) },
     '-',
     favoriteItem(entry.path), terminal(entry.path),
     { label: '크기 계산', icon: Calculator, run: () => act.measureFolder(entry.path) },
@@ -251,6 +251,7 @@ const viewItems = (pane: Pane, path: string, view: FolderView): MenuItem => ({
       label, checked: view.mode === mode, keys: `Ctrl+Shift+${(i + 1) % 10}`, run: () => tabs.changeMode(pane.id, mode),
     })),
     '-',
+    { label: '하위 폴더까지 한꺼번에 보기', checked: tabs.isFlat(pane), keys: 'Ctrl+Shift+H', run: () => tabs.showFlat(pane.id, !tabs.isFlat(pane)) },
     { label: '간단히 보기', checked: core().settings.compact, run: () => changeSettings({ compact: !core().settings.compact }) },
     (view.mode === 'details' || view.mode === 'tree') && {
       label: '열 추가',
@@ -318,7 +319,7 @@ const undoItem = (): MenuItem => {
 };
 
 async function blankMenu(pane: Pane, dir: string, at: At) {
-  const view = tabs.paneView(core(), pane);
+  const view = tabs.viewShown(core(), pane);
   return menu(
     await newItems(dir),
     '-',
@@ -450,6 +451,7 @@ export function openPreviewMenu(at: At, target?: Element) {
 export function refresh(place: Place) {
   useViewer.setState(({ reloads }) => ({ reloads: reloads + 1 }));
   for (const path of tabs.alongside(tabs.activePane())) void readDir(path);
+  tabs.gatherAgain(tabs.activePane().id);
   if ('path' in place) void readDir(place.path, false, false);
   else if (place.kind === 'home') refreshHome(true);
   else refreshTrash(true);

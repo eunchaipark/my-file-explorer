@@ -8,7 +8,7 @@ use explorer_core::{
     ops::Engine,
     paths, platform,
     store::{now_ms, Store},
-    watch::DirWatcher,
+    watch::{DirWatcher, Wanted},
 };
 use parking_lot::Mutex;
 use std::{
@@ -111,7 +111,7 @@ impl App {
     pub fn forget(&self, window: &str) {
         self.tasks.lock().iter().filter(|(key, _)| key.0 == window).for_each(|(_, c)| c.store(true, Ordering::Relaxed));
         self.tables.lock().retain(|key, _| key.0 != window);
-        self.engine.watcher().set(window, Vec::new(), Vec::new());
+        self.engine.watcher().set(window, Wanted::default());
     }
 }
 

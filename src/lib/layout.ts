@@ -19,7 +19,11 @@ export interface Layout {
   /** ‘목록’ 보기는 아래로 채운 다음 옆으로 넘어간다. */
   sideways: boolean;
   strips: Strip[];
+  /** 묶음마다 시작하는 자리. 마지막은 전체 길이다. */
+  starts: number[];
   cols: number;
+  /** 한 묶음에 들어가는 만큼 */
+  per: number;
   row: number;
   /** 옆으로 넘어가는 보기에서 한 칸의 너비 */
   width: number;
@@ -78,11 +82,11 @@ export function makeLayout(mode: ViewMode, groups: Group[], room: Room): Layout 
 
   const sideways = mode === 'list';
   const grouped = groups.some((group) => group.label);
+  // 가로로 넘어가는 보기에서는 창 높이에 들어가는 만큼이 한 칸이다.
+  const per = sideways ? Math.max(1, Math.floor((room.height - (grouped ? head : 0)) / row)) : cols;
   const strips: Strip[] = [];
   let from = 0;
   for (const group of groups) {
-    // 가로로 넘어가는 보기에서는 창 높이에 들어가는 만큼이 한 칸이다.
-    const per = sideways ? Math.max(1, Math.floor((room.height - (grouped ? head : 0)) / row)) : cols;
     const { label, size: many } = group;
     const shut = group.entries.length === 0;
     if (grouped && (!sideways || shut)) strips.push({ label, size: many, shut, from, count: 0 });
@@ -93,8 +97,14 @@ export function makeLayout(mode: ViewMode, groups: Group[], room: Room): Layout 
     }
     from += group.entries.length;
   }
-  return { mode, sideways, strips, cols, row: height, width: Math.min(size(60, 200), Math.max(1, inner)), head, edge };
+  const layout: Layout = { mode, sideways, strips, starts: [0], cols, per, row: height, width: Math.min(size(60, 200), Math.max(1, inner)), head, edge };
+  strips.forEach((_, at) => layout.starts.push(layout.starts[at]! + stripSize(layout, at)));
+  return layout;
 }
+
+/** 든 것이 같으면 모두 같은 자리에 놓이는지 */
+export const sameShape = (a: Layout, b: Layout) =>
+  a.mode === b.mode && a.per === b.per && a.row === b.row && a.head === b.head && (!a.sideways || a.width === b.width);
 
 /** 움직이는 방향으로 차지하는 길이 */
 export const stripSize = (layout: Layout, index: number) =>

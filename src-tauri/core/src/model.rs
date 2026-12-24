@@ -746,6 +746,8 @@ pub struct SearchProgress {
     pub entries: Vec<Entry>,
     pub scanned: u64,
     pub done: bool,
+    /// 너무 많아서 여기까지만 모았는지
+    pub full: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
