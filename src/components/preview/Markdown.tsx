@@ -9,6 +9,7 @@ import { host, nextId } from '../../lib/host';
 import { clearFound, paintFound, TextMap } from '../../lib/highlight';
 import { picturesBeside, render } from '../../lib/markdown';
 import { menu } from '../../lib/menu';
+import { still } from '../../lib/motion';
 import { parentOf, resolveRelative } from '../../lib/paths';
 import { nextZoom } from '../../lib/preview';
 import { fold, forms, occurrences } from '../../lib/search';
@@ -121,7 +122,7 @@ function Rendered({ entry, on, onReady, onTrouble }: ViewerProps) {
         slug = decodeURIComponent(slug);
       } catch { /* 적힌 그대로 찾는다. */ }
       [...page.current!.querySelectorAll<HTMLElement>('[data-slug]')].find((title) => title.dataset.slug === slug.toLowerCase())
-        ?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+        ?.scrollIntoView({ behavior: still() ? 'instant' : 'smooth' });
       return true;
     }
     const web = /^https?:/i.test(href);

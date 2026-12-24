@@ -4,7 +4,8 @@ import { connectTo } from '../actions';
 import type { Connection, Disk, Favorite, Location, SidebarSectionId } from '../bindings/core';
 import { useDrag, watchDrag } from '../drag';
 import { count, diskSize } from '../lib/format';
-import { diskIcon, kindOf, locationIcon } from '../lib/kinds';
+import type { Icon } from '../lib/icons';
+import { diskIcon, folderKind, kindOf, locationIcon } from '../lib/kinds';
 import { useSlide } from '../lib/motion';
 import { pathKey, samePath, serverOf } from '../lib/paths';
 import { compareNames } from '../lib/sort';
@@ -15,7 +16,7 @@ import { activePane, folder, folderOf, go, HOME, openTab, placeOf, samePlace, TR
 import { connectionKey, diskKey, isInTree, nodeKey, setExpanded, useTree } from '../state/tree';
 import { openDialog, type At } from '../state/ui';
 import { Fold } from './Fold';
-import { Button, IconButton, useLate } from './parts';
+import { Button, IconButton, levelOf, LEVELS, useLate } from './parts';
 import { UpdateCard } from './Update';
 
 /**
@@ -36,7 +37,7 @@ function useCurrent() {
 }
 
 interface ItemProps {
-  icon: LucideIcon;
+  icon: Icon;
   name: string;
   place: Place;
   current: boolean;
@@ -155,7 +156,7 @@ function Branch({ parent, path, depth }: { parent: string; path: string; depth: 
         return (
           <div key={entry.path} role="group">
             <Item
-              icon={kindOf(entry).icon} name={name} place={folder(entry.path)} depth={depth} tree={key} current={here}
+              icon={folderKind(entry.path, entry.isLink).line} name={name} place={folder(entry.path)} depth={depth} tree={key} current={here}
               onMenu={(at) => openTreeMenu(entry.path, at)}
             />
             <Branch parent={key} path={entry.path} depth={depth + 1} />
@@ -210,7 +211,7 @@ function Favorites() {
         <div key={favorite.id}>
           {at === index && <div className="side-line" />}
           <Item
-            icon={kindOf({ name: favorite.path, path: favorite.path, isDir: favorite.isDir }).icon}
+            icon={favorite.isDir ? folderKind(favorite.path).line : kindOf({ name: favorite.path, isDir: false }).icon}
             name={favorite.name} place={folder(favorite.path)} favorite={favorite}
             current={samePlace(place, folder(favorite.path))} tree={`favorite:${favorite.id}`}
             drop={{ 'data-drop-favorite': String(index) }}
@@ -256,6 +257,13 @@ function Connections() {
   );
 }
 
+/** 남은 용량. 모자라면 색이 바뀌고, 가리키면 얼마나 썼는지 나온다. */
+function Free({ disk }: { disk: Disk }) {
+  const level = levelOf(disk);
+  const used = `사용 ${diskSize(disk.total - disk.free)} · 전체 ${diskSize(disk.total)}`;
+  return <small data-level={level} data-tip={level ? `${LEVELS[level]} · ${used}` : used} data-tip-short="">{diskSize(disk.free)}</small>;
+}
+
 /** 디스크, 휴대폰과 클라우드, 네트워크, Linux, 휴지통 */
 function Places() {
   const disks = useCore((state) => state.disks);
@@ -275,7 +283,7 @@ function Places() {
   };
   const disk = (disk: Disk) => item(disk.path, disk.name, diskIcon(disk), (at) => openDiskMenu(disk, at), {
     dim: !disk.ready,
-    side: disk.ready ? <small>{diskSize(disk.free)}</small> : disk.kind === 'network' && <small>끊김</small>,
+    side: disk.ready ? <Free disk={disk} /> : disk.kind === 'network' && <small>끊김</small>,
   });
   const location = (location: Location) =>
     item(location.path, location.name, locationIcon(location), (at) => openTreeMenu(location.path, at));

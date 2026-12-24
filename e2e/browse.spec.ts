@@ -165,6 +165,98 @@ test('사이드바에서 폴더를 펼쳐 내려간다', async ({ app }) => {
   await expect(app.side('새로 생김')).toBeVisible();
 });
 
+test('오른쪽 패널은 고른 것이 있을 때만 나오고, 저장 공간은 버튼을 누를 때만 보인다', async ({ app }) => {
+  app.files({ 'A/가.txt': '가', 'A/나.txt': '나', 'A/다.txt': '다' });
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('A'));
+  const open = page.locator('.shell[data-panel]');
+  const title = page.locator('.panel h2');
+  const shown = page.locator('.panel h3');
+  const button = page.getByRole('button', { name: '오른쪽 패널', exact: true });
+  await expect(open).toHaveCount(0);
+  await app.row('가.txt').click();
+  await expect(open).toHaveCount(1);
+  await expect(shown).toHaveText('가.txt');
+  // 여러 개를 고르는 동안에는 자리를 지킨다.
+  await app.row('나.txt').click({ modifiers: ['Control'] });
+  await expect(shown).toHaveText('나.txt');
+  await page.keyboard.press('Escape');
+  await expect(open).toHaveCount(0);
+
+  await button.click();
+  await expect(open).toHaveCount(1);
+  await expect(title).toHaveText('저장 공간');
+  await app.row('다.txt').click();
+  await expect(shown).toHaveText('다.txt');
+  await page.keyboard.press('Escape');
+  await expect(open).toHaveCount(0);
+
+  // 고른 채로 접으면 다음에 고를 때도 나오지 않는다. 다시 켜도 그렇다.
+  await app.row('가.txt').click();
+  await expect(open).toHaveCount(1);
+  await button.click();
+  await expect(open).toHaveCount(0);
+  await app.restart();
+  const again = app.page;
+  await app.row('나.txt').click();
+  await again.waitForTimeout(700);
+  await expect(again.locator('.shell[data-panel]')).toHaveCount(0);
+  await again.getByRole('button', { name: '오른쪽 패널', exact: true }).click();
+  await expect(again.locator('.shell[data-panel] .panel h3')).toHaveText('나.txt');
+});
+
+test('두 번 누르는 사이에 패널이 나와 자리가 바뀌어도 처음 누른 것을 연다', async ({ app }) => {
+  app.files(Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`A/${String(i).padStart(2, '0')}/속.txt`, ''])));
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('A'));
+  await page.getByRole('button', { name: '아이콘으로 보기' }).click();
+  await app.settled();
+  // 넓은 창의 오른쪽 끝에 있어서, 패널이 나오면 다음 줄로 밀려나는 것
+  const [index, x, y] = await page.locator('.row').evaluateAll((rows) => {
+    const top = rows[0]!.getBoundingClientRect().top;
+    const line = rows.filter((row) => row.getBoundingClientRect().top === top);
+    const box = line.at(-1)!.getBoundingClientRect();
+    return [line.length - 1, box.x + box.width / 2, box.y + 40] as const;
+  });
+  await page.mouse.click(x, y);
+  await expect(page.locator('.shell[data-panel]')).toHaveCount(1);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await expect(page.locator('.tab')).toHaveText(String(index).padStart(2, '0'));
+});
+
+test('Windows의 애니메이션 설정이 꺼져 있어도 움직이고, 앱의 설정에서 끌 수 있다', async ({ app }) => {
+  app.files({ 'A/가.txt': '가', 'B/': '' });
+  await app.start();
+  const { page } = app;
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await app.go(app.path('A'));
+  const menu = page.locator('.menu');
+  await app.row('가.txt').click({ button: 'right' });
+  await expect(menu).toHaveCSS('animation-duration', '0.26s');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.stage')).toHaveCount(1);
+
+  await page.getByRole('button', { name: '더보기' }).first().click();
+  await app.menu('설정').click();
+  await page.getByRole('checkbox', { name: '부드럽게 움직이기' }).click();
+  await expect(page.locator('html[data-still]')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await app.restart();
+  const again = app.page;
+  await app.row('가.txt').click({ button: 'right' });
+  await expect(again.locator('.menu')).toHaveCSS('animation-duration', '0s');
+  await again.keyboard.press('Escape');
+  await expect(again.locator('.menu')).toHaveCount(0);
+  await app.go(app.path('B'));
+  await again.locator('.side-section > button').first().click();
+  await expect(app.side('다운로드')).toHaveCount(0);
+  expect(await again.evaluate(() => document.getAnimations().filter((animation) => Number(animation.effect!.getComputedTiming().duration) > 0).length)).toBe(0);
+  await expect(again.locator('.stage')).toHaveCount(0);
+});
+
 test('폴더 크기는 누를 때만 계산한다', async ({ app }) => {
   app.files({ 'A/사진/1.bin': 3 << 20, 'A/사진/속/2.bin': 2 << 20 });
   await app.start();

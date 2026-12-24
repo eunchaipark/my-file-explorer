@@ -8,11 +8,12 @@ import { computerOf, isInside, isLinux, nameOf, parentOf, pathKey, samePath } fr
 import { askLogin, mayChange, needsLogin } from './state/connections';
 import { changeSettings, connectionOf, core, diskOf, isFavorite, isRemote } from './state/core';
 import { readDir, useDirs } from './state/dirs';
+import { chosenOne, isBeside, usePanel } from './state/panel';
 import { startMeasuring } from './state/places';
 import { textScale } from './state/scale';
 import { shownList } from './state/shown';
 import {
-  activePane, folder, folderOf, go, openTab, pathOf, pickCount, selectFor, tabFor, useTabs, type Pane, type Place,
+  activePane, folder, folderOf, go, openTab, pathOf, pickCount, selectFor, setSelection, tabFor, useTabs, type Pane, type Place,
 } from './state/tabs';
 import { confirm, notify, openDialog, report, useUi } from './state/ui';
 
@@ -374,23 +375,39 @@ export const openTerminal = (dir: string) => void host.openTerminal(dir).catch(r
 
 // ── 폴더 크기 ─────────────────────────────────────────────────
 
-/** 크기를 센다. 결과는 오른쪽 패널에 나오므로 접혀 있으면 잠깐 연다. */
+/** 크기를 센다. 결과는 오른쪽 패널에 나오므로 접혀 있으면 연다. */
 export function measureFolder(path: string) {
   startMeasuring(path);
-  if (!core().settings.rightPanel || isNarrow()) useUi.setState({ panelOver: true });
+  openPanel();
 }
 
 // ── 오른쪽 패널 ───────────────────────────────────────────────
 
-export const isPanelOpen = () => (isNarrow() ? useUi.getState().panelOver : core().settings.rightPanel);
+export const isPanelOpen = () => (isNarrow() ? useUi.getState().panelOver : isBeside());
 
-/** 창이 좁을 때는 목록 위에 잠깐 띄운다. */
+/** 이번만 연다. 창이 좁을 때는 목록 위에 띄운다. */
+function openPanel() {
+  if (isNarrow()) useUi.setState({ panelOver: true });
+  else if (core().settings.rightPanel && chosenOne() !== null) usePanel.setState({ out: true });
+  else usePanel.setState({ held: true });
+}
+
+/** 고른 것이 있을 때 접거나 펴면 앞으로도 그대로 한다. 고른 것이 없을 때는 이번만 열어 저장 공간을 보여 준다. */
 function showPanel(on: boolean) {
-  if (isNarrow()) useUi.setState({ panelOver: on });
-  else void changeSettings({ rightPanel: on });
+  if (isNarrow()) return useUi.setState({ panelOver: on });
+  if (chosenOne() === null) return usePanel.setState({ held: on });
+  usePanel.setState({ held: false, out: on });
+  if (core().settings.rightPanel !== on) void changeSettings({ rightPanel: on });
 }
 
 export const togglePanel = () => showPanel(!isPanelOpen());
+
+/** 고른 것 대신 저장 공간을 보여 준다. */
+export function showDisks() {
+  const pane = activePane();
+  setSelection(pane.id, [], pane.cursor);
+  openPanel();
+}
 
 /** 패널에 보이는 것 하나를 켜고 끈다. 접혀 있으면 그것을 켜서 열고, 둘 다 끄면 접는다. */
 export function togglePart(part: 'panelPreview' | 'panelInfo') {

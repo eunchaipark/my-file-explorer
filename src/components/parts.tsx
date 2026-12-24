@@ -152,6 +152,7 @@ export function Segmented<T extends string>({ value, options, onChange, label, c
 }
 
 export type Level = 'low' | 'full' | undefined;
+export const LEVELS = { low: '여유 적음', full: '공간 부족' };
 
 /** 사용률 80%부터 ‘여유 적음’, 90%부터 ‘공간 부족’ */
 export function levelOf(disk: Pick<Disk, 'total' | 'free'>): Level {
@@ -174,7 +175,7 @@ export function useLate(on: boolean): boolean {
 }
 
 export function LevelText({ level }: { level: Level }) {
-  return level ? <span className="level" data-level={level}>{level === 'full' ? '공간 부족' : '여유 적음'}</span> : null;
+  return level ? <span className="level" data-level={level}>{LEVELS[level]}</span> : null;
 }
 
 export function Bar({ value, level, label }: { value: number; level?: Level; label: string }) {

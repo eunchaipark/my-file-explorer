@@ -1,5 +1,7 @@
 /** 위아래로 미끄러져 가기. 가는 중에 또 넘기면 지금 자리가 아니라 가려던 곳에서부터 센다. */
 
+import { still } from './motion';
+
 /** 가고 있는 곳. 다 갔거나 사용자가 휠과 마우스로 직접 움직이면 지운다. */
 const going = new WeakMap<HTMLElement, number>();
 const watched = new WeakSet<HTMLElement>();
@@ -20,7 +22,7 @@ export function glide(scroller: HTMLElement, to: number) {
   const top = inside(to, scrollHeight - clientHeight);
   const far = Math.abs(top - scrollTop);
   // 멀리 있는 곳까지 지나가는 모습을 다 보여 줄 필요는 없다.
-  const smooth = far >= 1 && far <= clientHeight * 4 && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const smooth = far >= 1 && far <= clientHeight * 4 && !still();
   if (smooth) going.set(scroller, top);
   else stopGlide(scroller);
   scroller.scrollTo({ top, behavior: smooth ? 'smooth' : 'instant' });

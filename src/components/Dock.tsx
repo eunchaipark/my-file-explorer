@@ -7,7 +7,7 @@ import { host } from '../lib/host';
 import { doing } from '../lib/messages';
 import { sinkAway } from '../lib/motion';
 import { openMoveMenu } from '../menus';
-import { changeSettings, connectionOf, isRemote, useCore } from '../state/core';
+import { connectionOf, isRemote, useCore } from '../state/core';
 import { activePane, placeOf, previewed, setSelection, useTabs, type Pane } from '../state/tabs';
 import { openDialog, report, useUi } from '../state/ui';
 import { create } from 'zustand';
@@ -84,7 +84,7 @@ function JobLine({ job, more }: { job: Job; more: number }) {
           <Button kind="plain" onClick={() => useUi.setState({ jobsOpen: more > 0 })}>{more > 0 ? `외 ${more}건` : '접기'}</Button>
         )}
         {job.phase === 'diskFull' && (
-          <Button kind="plain" onClick={() => (act.isNarrow() ? useUi.setState({ panelOver: true }) : changeSettings({ rightPanel: true }))}>저장 공간 보기</Button>
+          <Button kind="plain" onClick={act.showDisks}>저장 공간 보기</Button>
         )}
         {isOver(job) ? (
           <>

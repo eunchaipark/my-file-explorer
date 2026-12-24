@@ -144,6 +144,25 @@ test('탭과 즐겨찾기를 창 밖에 놓으면 새 창으로 넘긴다', asyn
   await expect.poll(async () => (await calls(page, 'drop_tab')).at(-1)).toMatchObject({ tab: { panes: [{ visits: [{ place: { path: `${HOME}\\Downloads` } }] }] } });
 });
 
+test('탭을 여는 동안 앞의 탭은 제자리에 있다', async ({ page }) => {
+  await open(page, at(SITE));
+  const seen = page.evaluate(() => new Promise<number[]>((done) => {
+    const places = new Set<number>();
+    const start = performance.now();
+    const look = () => {
+      places.add(Math.round(document.querySelector('.tab')!.getBoundingClientRect().left));
+      if (performance.now() - start < 900) requestAnimationFrame(look);
+      else done([...places]);
+    };
+    look();
+  }));
+  await page.keyboard.press('Control+t');
+  await page.waitForTimeout(80);
+  await page.keyboard.press('Control+t');
+  await expect(page.locator('.tab')).toHaveCount(3);
+  expect(await seen).toHaveLength(1);
+});
+
 test('다른 창에서 끌고 온 탭을 끼워 넣는다', async ({ page }) => {
   const { core } = await open(page, at(SITE));
   await page.keyboard.press('Control+t');
@@ -194,6 +213,7 @@ test('키보드만으로 영역을 오가고 메뉴를 연다', async ({ page })
   });
   await row(page, '일정.xlsx').click();
   expect(await area()).toBe('pane-body');
+  await expect(page.locator('.shell[data-panel]')).toHaveCount(1);
   const seen: unknown[] = [];
   for (let i = 0; i < 4; i++) {
     await page.keyboard.press('F6');
@@ -482,29 +502,14 @@ test('완전 삭제는 몇 개인지 알리고 확인한 뒤에 한다', async (
   await expect.poll(async () => (await calls(page, 'delete')).length).toBe(1);
 });
 
-test('사라지는 모습은 잠깐만 남고, 움직임을 꺼 두면 아예 만들지 않는다', async ({ page }) => {
+test('사라지는 모습은 잠깐만 남고, 누를 수도 읽을 수도 없다', async ({ page }) => {
   await open(page, at(SITE));
-  const moving = () => page.evaluate(() => document.getAnimations().filter((animation) => Number(animation.effect!.getComputedTiming().duration) > 0).length);
   await row(page, '일정.xlsx').click({ button: 'right' });
   await expect(page.locator('.menu')).toBeVisible();
   await settled(page);
   await page.keyboard.press('Escape');
-  // 메뉴는 곧바로 없어지고, 보이는 것은 누를 수도 읽을 수도 없는 그림자다.
+  // 메뉴는 곧바로 없어지고, 보이는 것은 그림자뿐이다.
   await expect(page.locator('.menu')).toHaveCount(0);
   await expect(page.locator('.stage')).toHaveAttribute('inert', '');
   await expect(page.locator('.stage')).toHaveCSS('pointer-events', 'none');
-
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.reload();
-  await page.waitForSelector('.shell');
-  await row(page, '일정.xlsx').click({ button: 'right' });
-  await expect(page.locator('.menu')).toBeVisible();
-  expect(await moving()).toBe(0);
-  await page.keyboard.press('Escape');
-  await expect(page.locator('.menu')).toHaveCount(0);
-  await side(page, '다운로드').click();
-  await page.locator('.side-section > button').first().click();
-  await expect(side(page, '다운로드')).toHaveCount(0);
-  expect(await moving()).toBe(0);
-  await expect(page.locator('.stage')).toHaveCount(0);
 });

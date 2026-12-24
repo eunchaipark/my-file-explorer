@@ -8,14 +8,16 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 /** styles/tokens.css의 값과 같다. */
-const EASE = 'cubic-bezier(0.2, 0, 0, 1)';
-export const MOVE = 200;
-export const PANEL = 280;
-const LEAVE = 120;
+const EASE = 'cubic-bezier(0.3, 0.2, 0.2, 1)';
+export const MOVE = 260;
+export const PANEL = 340;
+const LEAVE = 180;
+/** 앞뒤의 목록이 겹쳐 보이는 시간 */
+const PASS = 120;
 
-const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** 설정에서 ‘부드럽게 움직이기’를 껐는지 */
+export const still = () => document.documentElement.hasAttribute('data-still');
 
-/** Windows에서 애니메이션을 꺼 두었으면 움직이지 않는다. */
 export function play(element: Element | null | undefined, frames: Keyframe[], duration = MOVE): Animation | null {
   return !element || still() ? null : element.animate(frames, { duration, easing: EASE });
 }
@@ -39,12 +41,15 @@ function theStage(): ShadowRoot {
   return stage;
 }
 
-/** 지금 보이는 그대로의 그림자. 적던 글자와 스크롤한 자리도 옮긴다. */
-function copyOf(element: HTMLElement): { copy: HTMLElement; settle: () => void } {
+/** 지금 보이는 그대로의 그림자. 적던 글자와 스크롤한 자리도 옮긴다. 커지는 중이었으면 `scale`만큼 줄여야 같은 크기다. */
+function copyOf(element: HTMLElement): { copy: HTMLElement; scale: number; settle: () => void } {
   const copy = element.cloneNode(true) as HTMLElement;
-  const { left, top, width, height } = element.getBoundingClientRect();
+  const seen = element.getBoundingClientRect();
+  const scale = Math.abs(seen.width - element.offsetWidth) < 1 ? 1 : seen.width / element.offsetWidth;
+  const [width, height] = [seen.width / scale, seen.height / scale];
   Object.assign(copy.style, {
-    position: 'fixed', inset: 'auto', left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px`,
+    position: 'fixed', inset: 'auto', width: `${width}px`, height: `${height}px`,
+    left: `${seen.left + (seen.width - width) / 2}px`, top: `${seen.top + (seen.height - height) / 2}px`,
     minWidth: '0', maxWidth: 'none', minHeight: '0', maxHeight: 'none', margin: '0', transform: 'none',
   });
   const from = [element, ...element.querySelectorAll<HTMLElement>('*')];
@@ -57,36 +62,83 @@ function copyOf(element: HTMLElement): { copy: HTMLElement; settle: () => void }
   });
   const settle = () => from.forEach((one, i) => one.scrollTop && (to[i]!.scrollTop = one.scrollTop));
   hidden.forEach((one) => one.remove());
-  return { copy, settle };
+  return { copy, scale, settle };
 }
 
+/** 사라지는 모양. 내려앉기, 제자리에서 흐려지기, 나온 버튼 쪽으로 말려 들어가기, 오른쪽부터 좁아지기 */
+type Way = 'sink' | 'fade' | 'roll' | 'squeeze';
+
+/** 그림자까지 다 보이게 깎지 않은 것. styles/base.css의 `unroll`과 맞춘다. */
+const WHOLE = 'inset(-48px)';
+
+const away = (way: Way, up: boolean): Keyframe => {
+  switch (way) {
+    case 'sink': return { transform: 'translateY(12px) scale(0.97)' };
+    case 'fade': return {};
+    case 'roll': return up ? { transform: 'translateY(8px)', clipPath: 'inset(50% -48px -48px -48px)' }
+      : { transform: 'translateY(-8px)', clipPath: 'inset(-48px -48px 50% -48px)' };
+    case 'squeeze': return { clipPath: 'inset(0 100% 0 0)' };
+  }
+};
+
 /** 돌려주는 것을 부르면 사라지는 모습을 바로 치운다. */
-function leave(element: HTMLElement, sinks: boolean): () => void {
+function leave(element: HTMLElement, way: Way): () => void {
   const nothing = () => {};
   if (still() || !element.isConnected || document.visibilityState !== 'visible') return nothing;
-  const { opacity, visibility } = getComputedStyle(element);
+  const { opacity, visibility, clipPath } = getComputedStyle(element);
   if (visibility === 'hidden' || opacity === '0') return nothing;
-  const { copy, settle } = copyOf(element);
+  const { copy, scale, settle } = copyOf(element);
   theStage().append(copy);
   settle();
-  const away = sinks ? { opacity: 0, transform: 'translateY(4px) scale(0.98)' } : { opacity: 0 };
-  const gone = copy.animate([{ opacity, transform: 'none' }, away], { duration: LEAVE, easing: 'ease-out', fill: 'forwards' });
+  const now = { opacity, transform: `scale(${scale})`, clipPath: clipPath !== 'none' ? clipPath : way === 'squeeze' ? 'inset(0)' : WHOLE };
+  const gone = copy.animate([now, { ...now, opacity: 0, ...away(way, element.dataset.side === 'top') }], {
+    // 좁아지는 자리에는 옆의 것이 밀려 들어오므로 빠르기를 맞춘다.
+    ...(way === 'squeeze' ? { duration: MOVE, easing: EASE } : { duration: LEAVE, easing: 'ease-out' }), fill: 'forwards',
+  });
   gone.onfinish = gone.oncancel = () => copy.remove();
   return () => copy.remove();
 }
 
-/** `ref`에 넣어 두면, 화면에서 빠질 때 살짝 내려앉으며 사라진다. */
-export const sinkAway = (element: HTMLElement | null) => (element ? () => void leave(element, true) : undefined);
-/** 자리는 그대로 두고 흐려지기만 한다. */
-export const fadeAway = (element: HTMLElement | null) => (element ? () => void leave(element, false) : undefined);
+/** `ref`에 넣어 두면, 화면에서 빠질 때 그 모양으로 사라진다. */
+const leaving = (way: Way) => (element: HTMLElement | null) => (element ? () => void leave(element, way) : undefined);
+export const sinkAway = leaving('sink');
+export const fadeAway = leaving('fade');
+export const rollAway = leaving('roll');
+export const squeezeAway = leaving('squeeze');
 
-/** 위의 둘과 같다. `ref`를 여러 곳에서 함께 쓰는 부품에는 이것을 쓴다. 이 부품이 빠질 때 사라진다. */
-export function useLeave<T extends HTMLElement>(sinks = true): RefObject<T | null> {
+/** 위의 것과 같다. `ref`를 여러 곳에서 함께 쓰는 부품에는 이것을 쓴다. 이 부품이 빠질 때 사라진다. */
+export function useLeave<T extends HTMLElement>(way: Way = 'sink'): RefObject<T | null> {
   const element = useRef<T>(null);
   useLayoutEffect(() => () => {
-    if (element.current) leave(element.current, sinks);
-  }, [sinks]);
+    if (element.current) leave(element.current, way);
+  }, [way]);
   return element;
+}
+
+/**
+ * 보던 목록이 흐려지며 물러난다. 새 목록을 읽는 사이에 빈 화면이 번쩍이지 않는다.
+ * 어차피 지울 것이라 베끼지 않고 그대로 옮겨 쓴다. React는 맨 바깥 것만 떼어 내므로 안의 것이 없어도 된다.
+ */
+function passAway(view: HTMLElement, content: HTMLElement) {
+  if (still() || !view.isConnected || document.visibilityState !== 'visible') return;
+  const [frame, box] = [view.getBoundingClientRect(), content.getBoundingClientRect()];
+  const inside = content.cloneNode(false) as HTMLElement;
+  inside.append(...content.childNodes);
+  Object.assign(inside.style, { position: 'absolute', left: `${box.left - frame.left}px`, top: `${box.top - frame.top}px`, width: `${box.width}px` });
+  const { mode } = view.parentElement!.dataset;
+  const passing = Object.assign(document.createElement('div'), { className: 'list passing' });
+  if (mode) passing.dataset.mode = mode;
+  Object.assign(passing.style, { left: `${frame.left}px`, top: `${frame.top}px`, width: `${view.clientWidth}px`, height: `${view.clientHeight}px` });
+  passing.append(inside);
+  theStage().append(passing);
+  passing.animate([{ opacity: 1 }, { opacity: 0 }], { duration: PASS, easing: 'ease-out', fill: 'forwards' }).onfinish = () => passing.remove();
+}
+
+/** `view` 안에 스크롤되어 있던 `content`가 빠질 때 물러나게 한다. 탭을 바꾼 것처럼 `stays`가 거짓이면 바로 없어진다. */
+export function usePassing(view: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, stays: () => boolean) {
+  useLayoutEffect(() => () => {
+    if (view.current && content.current && stays()) passAway(view.current, content.current);
+  }, []);
 }
 
 /** 방금 자리를 비운 것들. 이름이 같은 것이 바로 이어서 오면 거둔다. */
@@ -103,7 +155,7 @@ export function useRelay<T extends HTMLElement>(name: string): RefObject<T | nul
       now.style.animation = 'none';
     }
     return () => {
-      const clear = leave(now, true);
+      const clear = leave(now, 'sink');
       passing.set(name, clear);
       queueMicrotask(() => passing.get(name) === clear && passing.delete(name));
     };
@@ -111,30 +163,61 @@ export function useRelay<T extends HTMLElement>(name: string): RefObject<T | nul
   return element;
 }
 
+// ── 펼치고 접기 ───────────────────────────────────────────────
+
+/** 높이를 `now`에서 끝까지 바꾼다. 화면 밖까지 이어지는 긴 것은 보이는 데까지만 움직여야 빠르기가 고르다. */
+export function roll(element: HTMLElement, open: boolean, now: number): Animation | null {
+  const { top, height } = element.getBoundingClientRect();
+  const room = Math.max(window.innerHeight - top, 0);
+  const from = Math.min(now, room);
+  const to = open ? Math.min(height, Math.max(room, from)) : 0;
+  const [seen, faded] = [{ opacity: 1 }, { opacity: 0 }];
+  return play(element, [
+    { height: `${from}px`, ...(open ? { opacity: height ? from / height : 0 } : seen) },
+    { height: `${to}px`, ...(open ? seen : faded) },
+  ], 200 + Math.min(Math.abs(to - from) * 0.4, PANEL - 200));
+}
+
 // ── 자리 옮기기 ───────────────────────────────────────────────
 
 /**
  * 차례가 바뀌거나 사이에 무엇이 들어오면, 남은 것들이 새 자리까지 미끄러져 간다.
  * `order`가 달라질 때만 잰다. 새로 들어온 것은 그 자리에서 나타난다.
+ * 스크롤처럼 다 바뀐 너비로 맞춰야 하는 것은 `settle`에서 한다. 움직이기 시작하면 너비가 아직 옛것이다.
  */
-export function useSlide(container: RefObject<HTMLElement | null>, items: string, order: string) {
+export function useSlide(container: RefObject<HTMLElement | null>, items: string, order: string, settle?: () => void) {
   const last = useRef(order);
-  const before = useRef<Map<Element, DOMRect> | null>(null);
-  const all = () => [...(container.current?.querySelectorAll(items) ?? [])];
+  const running = useRef<(Animation | null)[]>([]);
+  const before = useRef<{ at: Map<Element, DOMRect>; width: number } | null>(null);
+  const all = () => [...(container.current?.querySelectorAll<HTMLElement>(items) ?? [])];
+  const widthOf = () => container.current?.getBoundingClientRect().width ?? 0;
   if (last.current !== order) {
     last.current = order;
-    before.current = new Map(all().map((element) => [element, element.getBoundingClientRect()]));
+    before.current = { at: new Map(all().map((element) => [element, element.getBoundingClientRect()])), width: widthOf() };
   }
   useLayoutEffect(() => {
     const old = before.current;
     before.current = null;
     if (!old) return;
+    // 앞의 움직임이 아직 끝나지 않았으면 거두어야 다 놓인 자리를 잴 수 있다.
+    for (const animation of running.current) animation?.cancel();
+    running.current = [];
+    const slide = (element: Element | null, frames: Keyframe[]) => void running.current.push(play(element, frames));
+    settle?.();
     // 재는 것을 모두 마친 다음에 움직여야 화면을 여러 번 다시 계산하지 않는다.
-    const moves = all().map((element) => ({ element, from: old.get(element), to: element.getBoundingClientRect() }));
+    const width = widthOf();
+    const moves = all().map((element) => ({ element, from: old.at.get(element), to: element.getBoundingClientRect() }));
     for (const { element, from, to } of moves) {
       const [x, y] = from ? [from.left - to.left, from.top - to.top] : [0, 0];
-      if (!from) play(element, [{ opacity: 0 }, { opacity: 1 }]);
-      else if (Math.abs(x) > 0.5 || Math.abs(y) > 0.5) play(element, [{ transform: `translate(${x}px, ${y}px)` }, { transform: 'none' }]);
+      if (!from) slide(element, [{ opacity: 0 }, { opacity: 1 }]);
+      else if (Math.abs(x) > 0.5 || Math.abs(y) > 0.5) slide(element, [{ transform: `translate(${x}px, ${y}px)` }, { transform: 'none' }]);
+    }
+    if (!old.width || Math.abs(width - old.width) < 1) return;
+    // 줄이 길어지거나 짧아지면 끝도 함께 움직여, 옆에 붙은 것이 따라온다. 그동안 안의 것은 다 바뀐 다음의 너비로 둔다.
+    slide(container.current, [{ width: `${old.width}px` }, { width: `${width}px` }]);
+    for (const { element, to } of moves) {
+      const kept = { width: `${to.width}px`, flexShrink: 0 };
+      slide(element, [kept, kept]);
     }
   }, [order]);
 }

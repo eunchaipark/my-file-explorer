@@ -10,15 +10,15 @@
   flex-direction: column;
   width: calc(100vw - var(--w-side) - 8px);
   background: var(--bg-surface);
-  transition: opacity var(--t-panel) var(--ease), transform var(--t-panel) var(--ease);
+  transition: opacity var(--t-panel) var(--ease-out), transform var(--t-panel) var(--ease-out);
 }
 .preview:focus-visible { outline: none; }
 /* 덮인 목록도 패널이 다시 펴진 다음의 너비 그대로 두어, 보이지 않는 줄을 여러 번 다시 놓지 않는다. */
 @container app (width >= 108rem) {
   .shell[data-keeps-panel] > .main:has(> .preview) > .pane { flex: none; width: calc(100vw - var(--w-side) - var(--w-panel)); }
 }
-.preview[data-closing] { opacity: 0; transform: translateY(4px) scale(0.98); }
-@starting-style { .preview[data-rises] { opacity: 0; transform: translateY(4px) scale(0.98); } }
+.preview[data-closing] { opacity: 0; transform: translateY(24px) scale(0.97); }
+@starting-style { .preview[data-rises] { opacity: 0; transform: translateY(24px) scale(0.97); } }
 
 .preview > .toolbar { position: relative; flex: none; background: var(--bg-surface); backdrop-filter: none; }
 .preview .crumbs { gap: 0; }
@@ -47,8 +47,8 @@
 .stage-view { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .take { position: absolute; inset: 0; display: flex; flex-direction: column; visibility: hidden; }
 .take[data-on] { visibility: visible; }
-.take[data-motion="forward"]:not([data-wait]) { animation: from-right var(--t-move) var(--ease); }
-.take[data-motion="back"]:not([data-wait]) { animation: from-left var(--t-move) var(--ease); }
+.take[data-motion="forward"]:not([data-wait]) { animation: from-right var(--t-move) var(--ease-out); }
+.take[data-motion="back"]:not([data-wait]) { animation: from-left var(--t-move) var(--ease-out); }
 .take > .empty { inset: 0; }
 .opening { position: absolute; inset: 0; padding: var(--s-24); pointer-events: none; }
 

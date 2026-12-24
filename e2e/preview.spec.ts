@@ -32,8 +32,10 @@ test('스페이스바로 크게 열고, 닫으면 보던 목록의 그 자리로
   await app.go(app.path('A'));
   await app.row('메모 001.txt').click();
   for (let i = 0; i < 3; i++) await page.keyboard.press('PageDown');
+  // 부드럽게 넘어가던 목록이 멈춘 다음에 본다.
+  let at = -1;
+  await expect.poll(async () => at === (at = await scroller(page, '.list .scroller'))).toBe(true);
   const [name] = await app.selected();
-  const at = await scroller(page, '.list .scroller');
   expect(at).toBeGreaterThan(500);
 
   for (const close of ['Space', 'Escape', 'Backspace', 'Alt+ArrowLeft']) {

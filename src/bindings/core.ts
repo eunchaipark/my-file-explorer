@@ -315,7 +315,11 @@ export type Resolved = { "kind": "folder", path: string, } | { "kind": "file", p
 
 export type SearchProgress = { id: number, entries: Array<Entry>, scanned: number, done: boolean, };
 
-export type Settings = { showHidden: boolean, showProtected: boolean, showExtensions: boolean, showCheckboxes: boolean, singleClick: boolean, compact: boolean, rightPanel: boolean, 
+export type Settings = { showHidden: boolean, showProtected: boolean, showExtensions: boolean, showCheckboxes: boolean, singleClick: boolean, compact: boolean, 
+/**
+ * 열고 닫고 넘길 때 부드럽게 움직일지. Windows의 애니메이션 설정과는 상관없다
+ */
+motion: boolean, rightPanel: boolean, 
 /**
  * 오른쪽 패널에 고른 파일의 내용을 보일지
  */

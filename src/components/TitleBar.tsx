@@ -1,9 +1,9 @@
 import { Columns2, Copy, House, Minus, Network, Pin, Plus, Square, SquarePlus, AppWindow, Trash2, X, type LucideIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useDrag, watchDrag } from '../drag';
 import { appWindow } from '../lib/host';
-import { diskIcon, kindOf, locationIcon } from '../lib/kinds';
-import { fadeAway, useMark, useSlide } from '../lib/motion';
+import { diskIcon, folderKind, locationIcon } from '../lib/kinds';
+import { fadeAway, squeezeAway, useMark, useSlide } from '../lib/motion';
 import { samePath } from '../lib/paths';
 import { openTabMenu } from '../menus';
 import { connectionOf, placeName, useCore, type CoreState } from '../state/core';
@@ -20,7 +20,7 @@ export function titleOf(state: CoreState, place: Place): { name: string; icon: L
   // 다른 컴퓨터의 폴더는 이름만으로 어디인지 알기 어려워 연결의 이름을 적는다.
   const connection = favorite ? undefined : connectionOf(state, place.path);
   if (connection) return { name: connection.name, icon: Network };
-  const icon = disk ? diskIcon(disk) : location ? locationIcon(location) : kindOf({ name: '', path: place.path, isDir: true }).icon;
+  const icon = disk ? diskIcon(disk) : location ? locationIcon(location) : folderKind(place.path).line;
   return { name: favorite?.name ?? placeName(state, place.path), icon };
 }
 
@@ -32,7 +32,7 @@ function TabView({ tab, active }: { tab: Tab; active: boolean }) {
   const Mark = tab.pinned ? Pin : tab.panes.length > 1 ? Columns2 : Icon;
   return (
     <div
-      className="tab" role="tab" aria-selected={active} data-pinned={tab.pinned || undefined} data-dragging={dragging || undefined}
+      ref={squeezeAway} className="tab" role="tab" aria-selected={active} data-pinned={tab.pinned || undefined} data-dragging={dragging || undefined}
       data-drop-tab={tab.id} data-tip={name} data-tip-short={tab.pinned ? '' : undefined}
       onPointerDown={(event) => {
         if (event.button !== 0 || (event.target as Element).closest('button')) return;
@@ -61,12 +61,13 @@ export function TitleBar() {
   const payload = useDrag((state) => state.payload);
   const stripAt = useDrag((state) => state.stripAt);
   const strip = useRef<HTMLDivElement>(null);
+  const reveal = () => {
+    strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  };
+  useLayoutEffect(reveal, [active]);
   // 고른 탭의 흰 바탕은 탭 사이를 미끄러져 다니고, 탭도 새 자리까지 미끄러진다.
   const mark = useMark(strip, '[aria-selected="true"]', [tabs, active, stripAt]);
-  useSlide(strip, '.tab', tabs.map((tab) => tab.id).join('|'));
-  useEffect(() => {
-    strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [active, tabs.length]);
+  useSlide(strip, '.tab', tabs.map((tab) => tab.id).join('|'), reveal);
 
   const folders = payload?.kind === 'files' && payload.allFolders;
   const gap = (index: number) => stripAt === index && <i key={`gap${index}`} className="tab-gap" />;

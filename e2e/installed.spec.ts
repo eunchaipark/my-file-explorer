@@ -46,6 +46,15 @@ function desktop(name: string): boolean {
     $image.Save('${join(SHOTS, `${name}.png`)}')`).status === 0;
 }
 
+/** Windows의 ‘애니메이션 효과’를 켜고 끈다. 원격으로 쓰거나 느린 컴퓨터에서는 꺼져 있기도 하다. */
+function effects(on: boolean) {
+  const SPI_SETCLIENTAREAANIMATION = 0x1043;
+  const done = powershell(`
+    $user = Add-Type -Namespace Win -Name User -PassThru -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint size, IntPtr value, uint update);'
+    if (-not $user::SystemParametersInfo(${SPI_SETCLIENTAREAANIMATION}, 0, [IntPtr]${on ? 1 : 0}, 3)) { throw '바꾸지 못했습니다' }`);
+  if (done.status !== 0) throw new Error(done.stderr);
+}
+
 class Installed extends App {
   private browser!: Browser;
 
@@ -206,6 +215,48 @@ if (previous) {
     await expect(app.row('밖에서 만든 것.txt')).toBeVisible();
     await app.restart();
     await expect(app.row('밖에서 만든 것.txt')).toBeVisible();
+  });
+
+  test('Windows의 애니메이션 효과를 꺼 두어도 메뉴와 스크롤이 부드럽게 움직인다', async ({ app }) => {
+    app.files(Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`많은 것/${i}.txt`, ''])));
+    if (WINDOWS) effects(false);
+    await app.start();
+    const { page } = app;
+    if (WINDOWS) expect(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), '정말로 꺼졌는지').toBe(true);
+    await app.go(app.path('많은 것'));
+    await expect(app.row('0.txt')).toBeVisible();
+    await app.row('0.txt').click({ button: 'right' });
+    await expect(page.locator('.menu')).toHaveCSS('animation-duration', '0.26s');
+    await page.keyboard.press('Escape');
+    await app.settled();
+
+    // 목록은 여러 장에 걸쳐 내려간다. WebView2는 휠을 돌릴 때도 같은 설정을 따른다.
+    const passed = (glide: boolean) => page.evaluate((glide) => new Promise<number[]>((done) => {
+      const scroller = document.querySelector('.scroller')!;
+      const tops: number[] = [];
+      const start = performance.now();
+      const look = () => {
+        if (tops.at(-1) !== Math.round(scroller.scrollTop)) tops.push(Math.round(scroller.scrollTop));
+        if (performance.now() - start < 2000) requestAnimationFrame(look);
+        else done(tops);
+      };
+      look();
+      if (glide) scroller.scrollBy({ top: 400, behavior: 'smooth' });
+    }), glide);
+    const tops = await passed(true);
+    expect(tops.at(-1)).toBe(400);
+    expect(tops.length, `지나간 자리: ${tops.join(' ')}`).toBeGreaterThan(5);
+    if (!WINDOWS) return;
+    // 진짜 휠은 바탕화면이 있어야 돌아가므로, 어떻게 움직였는지 적어만 둔다.
+    const wheel = passed(false);
+    const { stderr } = powershell(`
+      $user = Add-Type -Namespace Win -Name Mouse -PassThru -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, int data, IntPtr extra);'
+      Add-Type -AssemblyName System.Windows.Forms
+      $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+      [void]$user::SetCursorPos($screen.Width / 2, $screen.Height / 2)
+      $user::mouse_event(0x0800, 0, 0, -360, [IntPtr]::Zero)`);
+    console.log(`진짜 휠로 지나간 자리: ${(await wheel).join(' ')}${stderr}`);
+    effects(true);
   });
 
   test('파일을 열지 않고 내용을 본다', async ({ app, shoot }) => {

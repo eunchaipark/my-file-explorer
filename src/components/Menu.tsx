@@ -51,7 +51,7 @@ function Items({ items }: { items: MenuEntry[] }) {
 }
 
 function SubPopup({ items }: { items: MenuEntry[] }) {
-  const box = useLeave<HTMLDivElement>();
+  const box = useLeave<HTMLDivElement>('roll');
   return (
     <DropdownMenu.SubContent ref={box} className="menu" collisionPadding={8} sideOffset={4} alignOffset={-5}>
       <Items items={items} />
@@ -60,7 +60,7 @@ function SubPopup({ items }: { items: MenuEntry[] }) {
 }
 
 function Popup({ at: { width, height }, items }: OpenMenu) {
-  const box = useLeave<HTMLDivElement>();
+  const box = useLeave<HTMLDivElement>('roll');
   return (
     <DropdownMenu.Content
       ref={box}

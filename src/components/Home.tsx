@@ -1,20 +1,20 @@
 import { Star } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import * as act from '../actions';
-import type { Disk, Entry, FrequentFolder, RecentItem } from '../bindings/core';
+import type { Entry, FrequentFolder, RecentItem } from '../bindings/core';
 import { watchDrag } from '../drag';
-import { daysAgo, diskSize, fullDate, when, whenInGroup } from '../lib/format';
+import { daysAgo, fullDate, when, whenInGroup } from '../lib/format';
 import { matches } from '../lib/hangul';
-import { diskIcon, FOLDER, kindOf, type KindGroup } from '../lib/kinds';
-import { useSoftChange } from '../lib/motion';
+import { FOLDER, kindOf, type KindGroup } from '../lib/kinds';
+import { usePassing, useSoftChange } from '../lib/motion';
 import { nameOf } from '../lib/paths';
-import { openDiskMenu, openFrequentMenu, openRecentMenu } from '../menus';
+import { openFrequentMenu, openRecentMenu } from '../menus';
 import { useCore } from '../state/core';
 import { refreshHome, usePlaces } from '../state/places';
 import { registerList } from '../state/shown';
-import { folder, go, openTab, rememberScroll, scrollOf, searchDeep, setSelection, type Pane } from '../state/tabs';
+import { folder, go, isShown, openTab, rememberScroll, scrollOf, searchDeep, setSelection, type Pane } from '../state/tabs';
 import { openDialog, type At } from '../state/ui';
-import { Bar, Button, EntryName, FileIcon, IconButton, levelOf, LevelText, Name, Segmented } from './parts';
+import { Button, EntryName, FileIcon, IconButton, Segmented } from './parts';
 
 const at = (event: { clientX: number; clientY: number }): At => ({ x: event.clientX, y: event.clientY });
 
@@ -38,14 +38,15 @@ const dayGroup = (time: number) => {
 export function Home({ pane }: { pane: Pane }) {
   const frequent = usePlaces((state) => state.frequent);
   const recent = usePlaces((state) => state.recent);
-  const disks = useCore((state) => state.disks);
   const noFavorites = useCore((state) => state.favorites.length === 0);
   const [kind, setKind] = useState<KindGroup | 'all'>('all');
   const [all, setAll] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const typed = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const home = useRef<HTMLDivElement>(null);
   useSoftChange(list, kind);
+  usePassing(scroller, home, () => isShown(pane.id));
   useEffect(() => refreshHome(true), []);
 
   const query = pane.query.trim();
@@ -96,7 +97,7 @@ export function Home({ pane }: { pane: Pane }) {
         onContextMenu={(event) => event.preventDefault()}
       >
         {recent && frequent && (
-          <div className="home">
+          <div ref={home} className="home">
             {noFavorites && !query && (
               <div className="home-start">
                 <p>자주 가는 폴더를 등록하면 여기서 바로 열 수 있습니다</p>
@@ -108,12 +109,6 @@ export function Home({ pane }: { pane: Pane }) {
                 <h2>자주 가는 폴더</h2>
                 <div className="cards">{folders.map((item) => <FolderCard key={item.path} pane={pane} item={item} />)}</div>
               </>
-            )}
-            {!query && (
-              <div className="home-disks">
-                <h2>저장 공간</h2>
-                <div className="cards">{disks.filter((disk) => disk.ready).map((disk) => <DiskCard key={disk.path} pane={pane} disk={disk} />)}</div>
-              </div>
             )}
             <div className="home-head">
               <h2>최근 파일</h2>
@@ -198,31 +193,6 @@ function FolderCard({ pane, item }: { pane: Pane; item: FrequentFolder }) {
         </span>
       </button>
       {!item.favorite && <IconButton icon={Star} label="즐겨찾기 등록" onClick={() => void act.addFavorite(item.path)} />}
-    </div>
-  );
-}
-
-function DiskCard({ pane, disk }: { pane: Pane; disk: Disk }) {
-  const Icon = diskIcon(disk);
-  const level = levelOf(disk);
-  return (
-    <div className="folder-card" data-drop-dir={disk.path} data-drop-name={disk.name}>
-      <button
-        type="button"
-        onClick={() => go(pane.id, folder(disk.path))}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          openDiskMenu(disk, at(event));
-        }}
-      >
-        <Icon size={16} strokeWidth={1.5} />
-        <span className="lines home-disk">
-          <Name text={disk.name} isDir />
-          <Bar value={1 - disk.free / disk.total} level={level} label={`${disk.name} 사용량`} />
-          <small className="cut">{diskSize(disk.free)} 사용 가능 · 전체 {diskSize(disk.total)}</small>
-        </span>
-      </button>
-      <LevelText level={level} />
     </div>
   );
 }

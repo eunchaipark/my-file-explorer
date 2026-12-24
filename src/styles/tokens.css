@@ -17,6 +17,13 @@
   --scrim: rgba(0,0,0,0.24);
   --bg-track: rgba(0,0,0,0.07);
 
+  /* 파일 아이콘. 종류마다 다르고, 흰 표시가 3:1 넘게 보이는 색 */
+  --kind-hwp: #1B95D2; --kind-word: #2B55B8; --kind-sheet: #1F7F49; --kind-slides: #D4602A;
+  --kind-pdf: #CF3B3B; --kind-table: #2C8C80; --kind-image: #7A5AC8; --kind-video: #A1479F;
+  --kind-music: #D2457F; --kind-archive: #A97421; --kind-code: #4B5463; --kind-text: #868C96;
+  --kind-none: #ECEEF1; --kind-none-line: #A9AFB9; --kind-mark: #FFFFFF;
+  --kind-folder: #F6C65B; --kind-folder-back: #E2A93B; --kind-folder-mark: #7A4F0C;
+
   /* 글자. 1rem이 10px이고 Windows의 글자 크기를 따라 함께 커진다. */
   --font: "Pretendard Variable", "Pretendard", -apple-system, "SF Pro Text", "Inter", sans-serif;
   --f-11: 1.1rem; --f-12: 1.2rem; --f-13: 1.3rem; --f-14: 1.4rem;
@@ -35,9 +42,10 @@
   --shadow-md: 0 4px 16px rgba(0,0,0,0.06), 0 1px 3px rgba(0,0,0,0.04);
   --shadow-lg: 0 12px 32px rgba(0,0,0,0.08), 0 2px 6px rgba(0,0,0,0.04);
 
-  /* 움직임 */
-  --ease: cubic-bezier(0.2, 0, 0, 1);
-  --t-hover: 120ms; --t-move: 200ms; --t-panel: 280ms;
+  /* 움직임. 있던 것이 자리를 옮길 때는 --ease, 새로 나타날 때는 --ease-out */
+  --ease: cubic-bezier(0.3, 0.2, 0.2, 1);
+  --ease-out: cubic-bezier(0.25, 0.5, 0.2, 1);
+  --t-hover: 140ms; --t-move: 260ms; --t-panel: 340ms;
 
   /* 높이. 여백은 그대로 두고 글자 자리만 커진다. 괄호 안은 글자 크기 100%일 때 */
   --h-control: calc(12px + 2rem);  /* 32px. 버튼, 입력칸, 목록의 줄 */

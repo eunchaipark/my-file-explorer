@@ -169,26 +169,26 @@ input::-ms-reveal, input::-ms-clear { display: none; }
 .bar[data-level="full"] > i { background: var(--danger); }
 
 .level { flex: none; font-size: var(--f-12); }
-.level[data-level="low"] { color: var(--warning); }
-.level[data-level="full"] { color: var(--danger); }
+:is(.level, .side-item > small)[data-level="low"] { color: var(--warning); }
+:is(.level, .side-item > small)[data-level="full"] { color: var(--danger); }
 
 /* 놓을 수 있는 곳만 색이 바뀐다. */
 [data-over] { background: var(--accent-soft) !important; }
 
-/* 펼치고 접는 자리. 처음부터 펼쳐져 있으면 움직이지 않는다. */
-.fold { display: grid; grid-template: 1fr / minmax(0, 1fr); transition: grid-template-rows var(--t-move) var(--ease), opacity var(--t-move) var(--ease); }
-.fold > div { min-height: 0; overflow: clip; overflow-clip-margin: 4px; }
-.fold[data-closed] { grid-template-rows: 0fr; opacity: 0; }
-@starting-style { .fold[data-enter] { grid-template-rows: 0fr; opacity: 0; } }
+/* 펼치고 접는 자리. 높이는 lib/motion.ts의 `roll`이 바꾼다. */
+.fold { overflow: clip; overflow-clip-margin: 4px; }
+.fold > div { display: flow-root; }
 
 /* 사라지는 모습이 잠깐 머무는 곳. 무엇보다 위에 있고 누를 수 없다. */
 .stage { position: fixed; z-index: 90; inset: 0; pointer-events: none; }
 
-@keyframes from-right { from { opacity: 0; transform: translateX(4px); } }
-@keyframes from-left { from { opacity: 0; transform: translateX(-4px); } }
-@keyframes from-below { from { opacity: 0; transform: translateY(4px) scale(0.98); } }
+@keyframes from-right { from { opacity: 0; transform: translateX(28px); } }
+@keyframes from-left { from { opacity: 0; transform: translateX(-28px); } }
+@keyframes from-below { from { opacity: 0; transform: translateY(16px) scale(0.96); } }
+/* 메뉴가 버튼 쪽에서부터 펼쳐진다. 깎는 자리를 넉넉히 두어 그림자는 잘리지 않는다. */
+@keyframes unroll-down { from { opacity: 0; clip-path: inset(-48px -48px 70% -48px); transform: translateY(-10px); } to { clip-path: inset(-48px); } }
+@keyframes unroll-up { from { opacity: 0; clip-path: inset(70% -48px -48px -48px); transform: translateY(10px); } to { clip-path: inset(-48px); } }
 @keyframes appear { from { opacity: 0; } }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0s !important; transition-duration: 0s !important; }
-}
+/* 설정에서 ‘부드럽게 움직이기’를 껐을 때. Windows의 애니메이션 설정은 원격으로 접속하면 저절로 꺼지기도 해서 따르지 않는다. */
+:root[data-still] *, :root[data-still] *::before, :root[data-still] *::after { animation-duration: 0s !important; transition-duration: 0s !important; }

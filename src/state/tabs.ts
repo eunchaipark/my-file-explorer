@@ -104,6 +104,8 @@ export const samePlace = (a: Place, b: Place) =>
 export const activeTab = (tabs = state()): Tab => tabs.tabs.find((tab) => tab.id === tabs.active)!;
 export const activePane = (tabs = state()): Pane => tabs.panes[activeTab(tabs).focus]!;
 export const tabPane = (tab: Tab, tabs = state()): Pane => tabs.panes[tab.focus]!;
+/** 지금 보는 탭에 있는 칸인지 */
+export const isShown = (paneId: string, tabs = state()) => tabs.tabs.length > 0 && activeTab(tabs).panes.includes(paneId);
 
 /** 작업 영역을 덮고 있는 큰 미리보기의 파일. 미리 보는 중이 아니면 null */
 export function previewed(tabs = state()): string | null {

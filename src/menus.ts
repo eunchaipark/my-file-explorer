@@ -15,7 +15,7 @@ import { host } from './lib/host';
 import { toward } from './lib/format';
 import { isProgram, isShortcut, kindOf } from './lib/kinds';
 import { menu, type MenuEntry, type MenuItem } from './lib/menu';
-import { isLinux, nameOf, parentOf, samePath, serverOf, volumeOf } from './lib/paths';
+import { isLinux, parentOf, samePath, serverOf, volumeOf } from './lib/paths';
 import { hasPreview } from './lib/preview';
 import { changeSettings, changeView, connectionOf, core, isFavorite, isRemote, placeName } from './state/core';
 import { readDir } from './state/dirs';
@@ -117,11 +117,10 @@ const trashItem = (paths: string[]): MenuItem | false => !locked(paths) && {
 
 /** 이 파일을 열 수 있는 프로그램. 기본으로 여는 것이 맨 위다. */
 export function programChoices(path: string, found: Programs): MenuEntry[] {
-  const { icon } = kindOf({ name: nameOf(path), isDir: false });
   const pick = (program: string | null) => () => void host.openWith(path, program).catch(report);
   return menu(
-    found.default && { label: `${toward(found.default.name)} 열기`, icon, keys: '기본', run: pick(found.default.id) },
-    ...found.others.map((program): MenuItem => ({ label: `${toward(program.name)} 열기`, icon, run: pick(program.id) })),
+    found.default && { label: `${toward(found.default.name)} 열기`, icon: ExternalLink, keys: '기본', run: pick(found.default.id) },
+    ...found.others.map((program): MenuItem => ({ label: `${toward(program.name)} 열기`, icon: ExternalLink, run: pick(program.id) })),
     '-',
     { label: '다른 프로그램 고르기', icon: AppWindow, run: pick(null) },
     { label: '기본 프로그램 바꾸기', icon: ArrowLeftRight, run: () => void host.changeProgram(path).catch(report) },

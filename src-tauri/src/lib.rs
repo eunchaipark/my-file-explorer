@@ -77,6 +77,8 @@ pub fn configure<R: Runtime>(builder: Builder<R>, data_dir: Option<PathBuf>, fol
             };
             App::start(app.handle(), &dir)?;
             windows::restore(app.handle(), folder.as_deref())?;
+            #[cfg(windows)]
+            windows::clear_old_browser(app.handle());
             Ok(())
         })
 }

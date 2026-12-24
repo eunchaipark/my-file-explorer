@@ -5,6 +5,7 @@ import { count as grouped } from '../../lib/format';
 import { glide, heading, keepAt, stopGlide } from '../../lib/glide';
 import { clearFound, paintFound } from '../../lib/highlight';
 import { menu } from '../../lib/menu';
+import { still } from '../../lib/motion';
 import { patternOf, pieceAt, searchPage, type Heading, type Letters, type Paged, type PageSize } from '../../lib/paged';
 import { nextZoom } from '../../lib/preview';
 import { placeIn, useAsViewer, type Hits } from '../../state/preview';
@@ -26,7 +27,6 @@ const [LEAST, MOST] = [0.25, 5];
 /** 캔버스 하나가 가질 수 있는 픽셀 수. 이보다 크게 확대하면 조금 흐리게 그린다. */
 const PIXELS = 2 ** 24;
 
-const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const inside = (value: number, low: number, high: number) => Math.min(Math.max(value, low), Math.max(low, high));
 
 interface Place {

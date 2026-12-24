@@ -69,6 +69,7 @@ export function SettingsDialog() {
       </Fold>
       {toggle('showCheckboxes', '선택 확인란')}
       {toggle('compact', '간단히 보기', '목록의 줄 사이를 좁힙니다.')}
+      {toggle('motion', '부드럽게 움직이기', '끄면 메뉴와 창이 움직임 없이 바로 열리고 닫힙니다.')}
       {toggle('panelPreview', '오른쪽 패널에 파일 미리보기')}
       {toggle('panelInfo', '오른쪽 패널에 파일 정보')}
 

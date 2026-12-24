@@ -65,7 +65,7 @@ export function Tooltip() {
 }
 
 function Shown({ text, box, x }: Tip) {
-  const ref = useLeave<HTMLDivElement>(false);
+  const ref = useLeave<HTMLDivElement>('fade');
   useLayoutEffect(() => {
     const element = ref.current!;
     const { offsetWidth: width, offsetHeight: height } = element;

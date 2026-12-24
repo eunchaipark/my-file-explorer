@@ -5,13 +5,14 @@
  * 다른 프로그램에서 끌어 온 것은 Tauri가 알려 주며, 놓을 자리는 똑같이 정한다.
  */
 
-import type { LucideIcon } from 'lucide-react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { create } from 'zustand';
 import * as act from './actions';
 import type { Connection, Favorite, Modifiers } from './bindings/core';
 import { appWindow, host } from './lib/host';
+import type { Icon } from './lib/icons';
 import { FOLDER, kindOf } from './lib/kinds';
+import { still } from './lib/motion';
 import { nameOf } from './lib/paths';
 import { openDropMenu } from './menus';
 import { core, isRemote, placeName } from './state/core';
@@ -19,9 +20,9 @@ import * as tabs from './state/tabs';
 import { report } from './state/ui';
 
 export type Payload =
-  | { kind: 'files'; paths: string[]; allFolders: boolean; name: string; icon: LucideIcon; byRight: boolean }
-  | { kind: 'place'; place: tabs.Place; name: string; icon: LucideIcon; favorite?: Favorite; connection?: Connection }
-  | { kind: 'tab'; id: string; name: string; icon: LucideIcon };
+  | { kind: 'files'; paths: string[]; allFolders: boolean; name: string; icon: Icon; byRight: boolean }
+  | { kind: 'place'; place: tabs.Place; name: string; icon: Icon; favorite?: Favorite; connection?: Connection }
+  | { kind: 'tab'; id: string; name: string; icon: Icon };
 
 interface Drag {
   payload: Payload | null;
@@ -416,16 +417,15 @@ export function watchDrag(event: ReactPointerEvent, payload: () => Payload | nul
 }
 
 async function dropOutside(payload: Payload & { kind: 'tab' | 'place' }) {
-  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   try {
     await ghost.leave();
     if (payload.kind === 'place') {
-      await host.dropTab(tabs.tabFor(payload.place), false, still);
+      await host.dropTab(tabs.tabFor(payload.place), false, still());
       return;
     }
     const all = tabs.useTabs.getState().tabs;
     const tab = all.find((other) => other.id === payload.id);
-    if (tab && (await host.dropTab(tabs.saveTab(tab), all.length === 1, still)) === 'left') tabs.removeTab(tab.id, false);
+    if (tab && (await host.dropTab(tabs.saveTab(tab), all.length === 1, still())) === 'left') tabs.removeTab(tab.id, false);
   } catch (error) {
     report(error);
     void host.dragTabEnd().catch(() => {});

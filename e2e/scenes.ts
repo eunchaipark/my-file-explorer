@@ -2,7 +2,7 @@
 
 import { expect, type Page } from '@playwright/test';
 import type { AppError, Boot, Conflict, Job } from '../src/bindings/core';
-import { CONNECTIONS, HOME, LONG, LONGS, NEWER, NOW, PHOTOS, SITE } from './sample';
+import { CONNECTIONS, HOME, KINDS, LONG, LONGS, NEWER, NOW, PHOTOS, SITE } from './sample';
 import { problem, row } from './windows';
 
 const visit = (path: string | null, kind = 'folder') => ({ visits: [{ place: path === null ? { kind } : { kind, path }, scroll: 0, selected: [], cursor: null }], at: 0 });
@@ -68,6 +68,9 @@ const small = (ext: string): Scene => ({
 export const SCENES: Record<string, Scene> = {
   '홈': {},
   '폴더': { boot: open(SITE), act: (page) => page.locator('.row').nth(2).click() },
+  '모든 종류': { boot: open(KINDS), act: (page) => page.locator('.row').nth(3).click() },
+  '모든 종류의 큰 아이콘': { boot: open(KINDS), act: view(2) },
+  '저장 공간': { boot: open(SITE), act: (page) => page.getByRole('button', { name: '오른쪽 패널', exact: true }).click() },
   '긴 이름': { boot: open(`${HOME}\\Documents`), act: async (page) => {
     await page.locator('.row').nth(2).click();
     await page.locator('.row').nth(1).click({ modifiers: ['Shift'] });

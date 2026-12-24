@@ -9,13 +9,15 @@ import { wasDrag, watchDrag } from '../drag';
 import { jamo, startsWith } from '../lib/hangul';
 import { kindOf } from '../lib/kinds';
 import { boxOf, EDGE, inArea, makeLayout, stepFrom, stripOf, stripSize, type Box, type Layout } from '../lib/layout';
-import { useSoftChange } from '../lib/motion';
+import { MOVE, usePassing, useSoftChange } from '../lib/motion';
 import { pathKey } from '../lib/paths';
 import type { Group } from '../lib/sort';
 import { useCore } from '../state/core';
 import { grow, useScale } from '../state/scale';
 import { registerList, type ShownList } from '../state/shown';
-import { focusPane, folder, openTab, placeOf, rememberScroll, scrollOf, setSelection, useTabs, type Pane } from '../state/tabs';
+import {
+  focusPane, folder, isShown, openTab, placeOf, rememberScroll, scrollOf, setSelection, useTabs, type Pane,
+} from '../state/tabs';
 import { closeMenu, useUi, type At } from '../state/ui';
 import { ColumnHeader } from './ColumnHeader';
 import { useDocked } from './Dock';
@@ -62,7 +64,7 @@ function useSettling(entries: Entry[], shape: string, ready: boolean): boolean {
   if (last.current.entries !== entries) {
     const { shape: before, ready: settled, until } = last.current;
     const moves = settled && before === shape;
-    last.current = { entries, shape, ready, until: moves ? performance.now() + 240 : until };
+    last.current = { entries, shape, ready, until: moves ? performance.now() + MOVE + 40 : until };
   } else {
     last.current.shape = shape;
     last.current.ready = ready;
@@ -70,7 +72,7 @@ function useSettling(entries: Entry[], shape: string, ready: boolean): boolean {
   const on = last.current.until > performance.now();
   useEffect(() => {
     if (!on) return;
-    const timer = setTimeout(() => redraw((n) => n + 1), 260);
+    const timer = setTimeout(() => redraw((n) => n + 1), MOVE + 60);
     return () => clearTimeout(timer);
   });
   return on;
@@ -103,6 +105,7 @@ export function FileList(props: FileListProps) {
   );
   const shownColumns = useMemo(() => fitColumns(columns, width, scale), [columns, width, scale]);
   const rows = useRef<HTMLDivElement>(null);
+  usePassing(scroller, rows, () => isShown(pane.id));
   // 나란히 보면 열이 줄어들므로 그때도 부드럽게 바꾼다.
   useSoftChange(rows, `${view.mode}|${view.sort}|${view.descending}|${view.group}|${header}`);
   const settling = useSettling(entries, `${view.mode}|${view.sort}|${view.descending}|${view.group}|${pane.query}|${width}`, ready);
@@ -253,6 +256,9 @@ export function FileList(props: FileListProps) {
   const [byKeys, setByKeys] = useState(false);
   const slowClick = useRef(0);
   const again = useRef(false);
+  /** 방금 누른 것과, 두 번 누르기의 첫 번째에 누른 것 */
+  const pressed = useRef<string | null>(null);
+  const firstPressed = useRef<string | null>(null);
 
   const rowAt = (event: { target: EventTarget }) => {
     const row = (event.target as Element).closest('[data-i]');
@@ -273,6 +279,7 @@ export function FileList(props: FileListProps) {
 
     const index = rowAt(event);
     const entry = entries[index];
+    pressed.current = entry?.path ?? null;
     const { selected } = now();
     const held = event.ctrlKey || event.shiftKey;
     const isSelected = entry !== undefined && selected.has(entry.path);
@@ -318,6 +325,7 @@ export function FileList(props: FileListProps) {
   const click = (event: MouseEvent) => {
     const index = rowAt(event);
     const entry = entries[index];
+    if (event.detail === 1) firstPressed.current = pressed.current;
     if (!entry || wasDrag() || (event.target as Element).closest('[data-check], input')) return;
     const held = event.ctrlKey || event.shiftKey;
     if (again.current) {
@@ -331,11 +339,33 @@ export function FileList(props: FileListProps) {
     if (singleClick && !held && (event.target as Element).closest('[data-grip]')) onOpen([entry]);
   };
 
-  const doubleClick = (event: MouseEvent) => {
+  /** 두 번 누르는 사이에 목록이 바뀌어 다른 것이 그 자리에 왔어도 처음 누른 것을 연다. */
+  const openPressed = () => {
     clearTimeout(slowClick.current);
-    const entry = entries[rowAt(event)];
-    if (entry && !singleClick && event.button === 0 && !(event.target as Element).closest('[data-check], input')) onOpen([entry]);
+    const entry = entries.find((item) => item.path === firstPressed.current);
+    if (entry && !singleClick) onOpen([entry]);
   };
+  const doubleClick = (event: MouseEvent) => {
+    if (event.button === 0 && !(event.target as Element).closest('[data-check], input')) openPressed();
+  };
+  // 그 사이에 오른쪽 패널이 나오면 두 번째는 패널 위에 떨어진다. 그래도 목록을 두 번 누른 것이다.
+  const openLate = useRef(openPressed);
+  openLate.current = openPressed;
+  useEffect(() => {
+    const outside = (event: Event) => !scroller.current!.contains(event.target as Node);
+    const once = (event: globalThis.MouseEvent) => {
+      if (event.detail === 1 && outside(event)) firstPressed.current = null;
+    };
+    const twice = (event: globalThis.MouseEvent) => {
+      if (firstPressed.current !== null && outside(event)) openLate.current();
+    };
+    window.addEventListener('click', once, true);
+    window.addEventListener('dblclick', twice, true);
+    return () => {
+      window.removeEventListener('click', once, true);
+      window.removeEventListener('dblclick', twice, true);
+    };
+  }, []);
 
   const menu = (event: MouseEvent) => {
     event.preventDefault();

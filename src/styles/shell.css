@@ -1,7 +1,9 @@
+/* 창 밖에서 들어오려고 기다리는 것이 가로 스크롤을 만들지 않게 자른다. */
 .app {
   container: app / inline-size;
   position: relative;
   height: 100%;
+  overflow: clip;
 }
 .shell {
   display: grid;
@@ -138,7 +140,9 @@
   overflow: hidden;
   transition: width var(--t-panel) var(--ease);
 }
-.shell[data-panel] .panel-slot { width: var(--w-panel); }
+/* 나오는 동안에는 눌리지 않는다. 목록을 누르려던 것이 패널의 버튼에 떨어질 수 있다. */
+.shell[data-panel] .panel-slot { width: var(--w-panel); animation: out-of-reach var(--t-panel); }
+@keyframes out-of-reach { from, to { pointer-events: none; } }
 .panel {
   width: var(--w-panel);
   height: 100%;
@@ -165,7 +169,7 @@
     box-shadow: var(--shadow-lg);
     opacity: 0;
     visibility: hidden;
-    translate: 8px 0;
+    translate: 32px 0;
   }
   .shell[data-over-panel] .panel { opacity: 1; visibility: visible; translate: none; }
 }

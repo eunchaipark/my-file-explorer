@@ -3,7 +3,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import { openTyped, toggleFavorite, type TypedProblem } from '../actions';
 import { host, toAppError } from '../lib/host';
 import { explain } from '../lib/messages';
-import { sinkAway } from '../lib/motion';
+import { rollAway } from '../lib/motion';
 import { serverOf } from '../lib/paths';
 import { core, isFavorite, trail, useCore } from '../state/core';
 import { useScale } from '../state/scale';
@@ -203,7 +203,7 @@ function PathField({ pane, start }: { pane: Pane; start: string }) {
       />
       {(list.length > 0 || problem || late) && (
         <div
-          ref={sinkAway} className="suggest"
+          ref={rollAway} className="suggest"
           onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}
         >
           {problem ? (

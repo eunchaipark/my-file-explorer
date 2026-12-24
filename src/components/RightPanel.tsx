@@ -9,21 +9,23 @@ import { useSoftChange } from '../lib/motion';
 import { extOf, parentOf, samePath } from '../lib/paths';
 import { openConnectionMenu, openDiskMenu, openPanelMenu } from '../menus';
 import { connectionOf, placeName, shownName, useCore } from '../state/core';
+import { chosenOne, usePanel } from '../state/panel';
 import { programsOf, startMeasuring, stopMeasuring, useMeasured, useProgramNames } from '../state/places';
-import { activePane, activeTab, folder, go, pathOf, placeOf, previewed, useTabs } from '../state/tabs';
+import { activePane, activeTab, folder, go, pathOf, previewed, useTabs } from '../state/tabs';
 import { useUi, type At } from '../state/ui';
 import { Bar, Button, FileIcon, levelOf, LevelText } from './parts';
 import { SmallPreview } from './preview/SmallPreview';
 import { useEntry } from './useEntry';
 
-/** 하나를 고르면 그 정보, 아니면 디스크 용량 */
+/** 고른 것의 미리보기와 정보. 고른 것이 없는데 버튼을 눌러 열었으면 저장 공간 */
 export function RightPanel() {
-  const chosen = useTabs((state) => {
-    if (!state.tabs.length) return null;
-    const pane = activePane(state);
-    return !['trash', 'network'].includes(placeOf(pane).kind) && pane.selected.size === 1 ? [...pane.selected][0]! : null;
-  });
-  const entry = useEntry(chosen);
+  const found = useEntry(useTabs(chosenOne));
+  const asked = usePanel((state) => state.held);
+  const over = useUi((state) => state.panelOver);
+  // 고른 것을 풀어 접히는 동안에는 보던 것을 그대로 보여 준다.
+  const last = useRef<Entry | null>(null);
+  if (found) last.current = found;
+  const entry = found ?? (asked || over ? null : last.current);
   const panel = useRef<HTMLElement>(null);
   useSoftChange(panel, entry ? 'info' : 'disks');
   return (
@@ -36,7 +38,7 @@ export function RightPanel() {
   );
 }
 
-/** 패널이 화면에 나와 있는지. 접혀 있거나 크게 미리 보는 동안에는 작은 미리보기를 읽지 않는다. */
+/** 패널이 나와 있거나 곧 나올지. 접어 두었거나 크게 미리 보는 동안에는 작은 미리보기를 읽지 않는다. */
 function usePanelShown(): boolean {
   const [narrow, setNarrow] = useState(act.isNarrow);
   useEffect(() => {
@@ -46,8 +48,9 @@ function usePanelShown(): boolean {
   }, []);
   const over = useUi((state) => state.panelOver);
   const beside = useCore((state) => state.settings.rightPanel);
+  const held = usePanel((state) => state.held);
   const alone = useTabs((state) => state.tabs.length > 0 && activeTab(state).panes.length < 2 && previewed(state) === null);
-  return alone && (narrow ? over : beside);
+  return alone && (narrow ? over : beside || held);
 }
 
 function Disks() {

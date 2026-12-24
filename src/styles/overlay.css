@@ -11,9 +11,9 @@
   border-radius: var(--radius-md);
   background: var(--bg-surface);
   box-shadow: var(--shadow-lg);
-  transform-origin: var(--radix-dropdown-menu-content-transform-origin);
-  animation: from-below var(--t-move) var(--ease);
+  animation: unroll-down var(--t-move) var(--ease-out);
 }
+.menu[data-side="top"] { animation-name: unroll-up; }
 .menu-item {
   display: flex;
   align-items: center;
@@ -53,7 +53,7 @@
   border-radius: 20px;
   background: var(--bg-surface);
   box-shadow: var(--shadow-lg), 0 0 0 1px var(--border);
-  animation: from-below var(--t-move) var(--ease);
+  animation: from-below var(--t-move) var(--ease-out);
   pointer-events: auto;
 }
 .pill[data-tools] { gap: 4px; padding-left: 8px; }
@@ -89,7 +89,7 @@
   min-height: 32px;
   padding: 6px 12px;
   box-shadow: var(--shadow-lg);
-  animation: from-below var(--t-move) var(--ease);
+  animation: from-below var(--t-move) var(--ease-out);
   pointer-events: auto;
 }
 .toast > span { overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
@@ -131,7 +131,7 @@ body:has(.ghost) { background: none; }
 /* ── 입력 창 ─────────────────────────────────────────────── */
 
 /* 로그인처럼 하던 일을 이어 가려고 묻는 창(`data-top`)은 다른 입력 창 위에 뜬다. */
-.scrim { position: fixed; z-index: 40; inset: 0; background: var(--scrim); animation: appear var(--t-move) var(--ease); }
+.scrim { position: fixed; z-index: 40; inset: 0; background: var(--scrim); animation: appear var(--t-move) var(--ease-out); }
 .dialog {
   position: fixed;
   z-index: 50;
@@ -145,7 +145,7 @@ body:has(.ghost) { background: none; }
   border-radius: var(--radius-xl);
   background: var(--bg-surface);
   box-shadow: var(--shadow-lg);
-  animation: from-below var(--t-move) var(--ease);
+  animation: from-below var(--t-move) var(--ease-out);
 }
 /* 누를 것이 없는 창은 창 자체가 포커스를 받는다. */
 .dialog:focus-visible { outline: none; }

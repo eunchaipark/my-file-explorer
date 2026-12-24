@@ -297,6 +297,8 @@ pub struct Settings {
     pub show_checkboxes: bool,
     pub single_click: bool,
     pub compact: bool,
+    /// 열고 닫고 넘길 때 부드럽게 움직일지. Windows의 애니메이션 설정과는 상관없다
+    pub motion: bool,
     pub right_panel: bool,
     /// 오른쪽 패널에 고른 파일의 내용을 보일지
     pub panel_preview: bool,
@@ -321,6 +323,7 @@ impl Default for Settings {
             show_checkboxes: false,
             single_click: false,
             compact: false,
+            motion: true,
             right_panel: true,
             panel_preview: true,
             panel_info: true,

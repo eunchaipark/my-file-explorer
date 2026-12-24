@@ -1,8 +1,8 @@
-import type { LucideIcon } from 'lucide-react';
+import type { Icon } from './icons';
 
 export interface MenuItem {
   label: string;
-  icon?: LucideIcon;
+  icon?: Icon;
   /** 오른쪽에 적는 단축키 */
   keys?: string;
   /** 있으면 고를 수 있는 항목이고, 참이면 지금 골라진 것 */

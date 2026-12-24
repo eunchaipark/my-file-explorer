@@ -5,6 +5,10 @@
 .typed { position: absolute; top: 50%; left: 50%; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 
 .rows { position: relative; }
+/* 옆으로 넘기는 목록이 옆에서 들어오면 스크롤 막대가 잠깐 생긴다. */
+.list[data-mode="list"] .rows { animation-name: appear !important; }
+/* 물러나는 앞의 목록 */
+.passing { container: pane / inline-size; position: fixed; inset: auto; overflow: clip; }
 .strip { position: absolute; inset: 0 16px auto; display: grid; }
 .list[data-settle] .strip { transition: transform var(--t-move) var(--ease); }
 .list[data-mode="list"] .strip { inset: 0 auto auto 0; }

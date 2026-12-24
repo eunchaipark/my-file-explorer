@@ -35,6 +35,21 @@ const BACKGROUND: Color = Color(0xF7, 0xF7, 0xF8, 0xFF);
 /// 창 왼쪽 위에서 첫 탭을 잡았을 때의 자리
 const GRIP: LogicalPosition<f64> = LogicalPosition { x: 300.0, y: 20.0 };
 
+/// 화면을 그리는 WebView2에 넘기는 인자. 앞의 둘은 wry가 원래 넣는 것이라, 직접 정할 때는 함께 적어야 한다.
+///
+/// 마지막 것은 휠과 키로 넘길 때 목록이 이어서 움직이게 한다. 적지 않으면 Windows의 애니메이션 설정이 꺼져 있을 때
+/// 목록이 뚝뚝 끊겨 넘어간다.
+#[cfg(windows)]
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+    --autoplay-policy=no-user-gesture-required --enable-smooth-scrolling";
+/// WebView2가 쓰는 폴더. 인자가 다른 WebView2 둘은 한 폴더를 함께 쓰지 못한다. 업데이트한 직후에는 앞 버전의 것이 아직
+/// 끝나는 중일 수 있으므로, `BROWSER_ARGS`를 고치면 이 이름도 바꾼다. 그러지 않으면 창이 뜨지 않을 수 있다.
+#[cfg(windows)]
+const BROWSER_DATA: &str = "web";
+/// 앞 버전에서 쓰던 폴더
+#[cfg(windows)]
+const OLD_BROWSER_DATA: &str = "EBWebView";
+
 /// 끌고 있는 것을 따라다니는 작은 창
 pub const GHOST: &str = "ghost";
 const GHOST_SIZE: (f64, f64) = (240.0, 160.0);
@@ -98,6 +113,24 @@ fn labels<R: Runtime>(handle: &AppHandle<R>) -> Vec<String> {
 
 fn error(err: tauri::Error) -> AppError {
     AppError::other(err.to_string())
+}
+
+/// 이 앱의 창을 만들 준비. WebView2에 넘기는 인자는 모든 창이 같아야 한다.
+fn builder<'a, R: Runtime>(handle: &'a AppHandle<R>, label: &str) -> Result<WebviewWindowBuilder<'a, R, AppHandle<R>>> {
+    let builder = WebviewWindowBuilder::new(handle, label, WebviewUrl::default()).title(TITLE);
+    #[cfg(windows)]
+    let builder = builder
+        .additional_browser_args(BROWSER_ARGS)
+        .data_directory(handle.path().app_local_data_dir().map_err(error)?.join(BROWSER_DATA));
+    Ok(builder)
+}
+
+/// 앞 버전의 WebView2가 쓰던 폴더를 치운다. 임시로 받아 둔 화면뿐이라 잃는 것이 없다. 아직 쓰는 중이면 다음에 켤 때 치운다.
+#[cfg(windows)]
+pub fn clear_old_browser<R: Runtime>(handle: &AppHandle<R>) {
+    if let Ok(dir) = handle.path().app_local_data_dir() {
+        thread::spawn(move || std::fs::remove_dir_all(dir.join(OLD_BROWSER_DATA)));
+    }
 }
 
 // ── 열기 ──────────────────────────────────────────────────────
@@ -164,8 +197,7 @@ fn open<R: Runtime>(handle: &AppHandle<R>, saved: Saved) -> Result<()> {
     app.windows.order.lock().insert(0, label.clone());
     *app.windows.newest.lock() = label.clone();
 
-    let builder = WebviewWindowBuilder::new(handle, &label, WebviewUrl::default())
-        .title(TITLE)
+    let builder = builder(handle, &label)?
         .inner_size(SIZE.0, SIZE.1)
         .min_inner_size(MIN_SIZE.0, MIN_SIZE.1)
         .decorations(false)
@@ -456,8 +488,7 @@ pub fn drag<R: Runtime>(handle: &AppHandle<R>, source: &str, title: &str, outsid
 }
 
 fn ghost<R: Runtime>(handle: &AppHandle<R>, title: &str) -> Result<WebviewWindow<R>> {
-    let builder = WebviewWindowBuilder::new(handle, GHOST, WebviewUrl::default())
-        .title(TITLE)
+    let builder = builder(handle, GHOST)?
         // 화면이 준비되기 전에 보낸 이름은 놓치므로, 처음 이름은 화면에 넣어 둔다.
         .initialization_script(format!("window.dragged = {}", json!(title)))
         .inner_size(GHOST_SIZE.0, GHOST_SIZE.1)

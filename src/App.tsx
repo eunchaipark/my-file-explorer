@@ -12,17 +12,18 @@ import { Tooltip } from './components/Tooltip';
 import { useDrag } from './drag';
 import { fadeAway, PANEL, play } from './lib/motion';
 import { useCore } from './state/core';
+import { useBeside } from './state/panel';
 import { activeTab, placeOf, previewed, tabPane, useTabs } from './state/tabs';
 import { useUi } from './state/ui';
 
 export function App({ onReady }: { onReady: () => void }) {
   const tab = useTabs((state) => (state.tabs.length ? activeTab(state) : undefined));
-  const showPanel = useCore((state) => state.settings.rightPanel);
+  const beside = useBeside();
   const panelOver = useUi((state) => state.panelOver);
   const draggingTab = useDrag((state) => state.payload?.kind === 'tab' && !state.outside);
   const split = (tab?.panes.length ?? 0) > 1;
   const previewing = useTabs((state) => previewed(state) !== null);
-  // 나란히 보거나 크게 미리 보는 동안에는 오른쪽 패널을 접는다.
+  // 나란히 보거나 크게 미리 보는 동안에는 고른 것이 있어도 오른쪽 패널을 접는다.
   const alone = !split && !previewing;
 
   const title = useTabs((state) => (state.tabs.length ? titleOf(useCore.getState(), placeOf(tabPane(activeTab(state), state))).name : ''));
@@ -38,8 +39,8 @@ export function App({ onReady }: { onReady: () => void }) {
   return (
     <div className="app">
       <div
-        className="shell" data-panel={(showPanel && alone) || undefined} data-over-panel={(panelOver && alone) || undefined}
-        data-keeps-panel={(showPanel && !split) || undefined}
+        className="shell" data-panel={(beside && alone) || undefined} data-over-panel={(panelOver && alone) || undefined}
+        data-keeps-panel={(beside && !split) || undefined}
       >
         <TitleBar />
         <Sidebar />

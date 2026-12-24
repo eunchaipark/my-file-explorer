@@ -28,12 +28,19 @@ const dir = (parent: string, name: string, modified: number, more: Partial<Entry
 export const LONG = '2026년 4분기 고객 만족도 설문 조사 결과 정리본과 부서별 의견 모음 (최종 검토 완료, 대표님 확인본)';
 /** 이름이 긴 파일이 종류마다 하나씩 있는 폴더 */
 export const LONGS = `${HOME}\\Documents\\${LONG}`;
+/** 아이콘이 다른 것이 모두 하나씩 있는 폴더 */
+export const KINDS = 'D:\\종류별';
 /** 쪽이 많고 목차의 제목이 긴 문서 */
 const PDF = pdf(Array.from({ length: 128 }, (_, i) => `${i + 1}번째 쪽입니다\n제주에서 들를 곳과 비용`), { outline: [[LONG, 0], ['둘째 날', 40]] });
 
 const FILES: Record<string, Entry[]> = {
   'C:': [dir('C:', 'Program Files', day(20)), dir('C:', 'Users', day(40)), dir('C:', 'Windows', day(3))],
   'D:': [dir('D:', '영상 원본', day(2)), dir('D:', '백업', day(60))],
+  [KINDS]: [
+    dir(KINDS, '사진 원본', day(1)), dir(KINDS, '옮겨 둔 폴더', day(1), { isLink: true }),
+    ...['제안서.hwpx', '기획안.docx', '계약서.pdf', '정산.xlsx', '발표 자료.pptx', '설문 결과.csv', '회의 메모.txt', '소개 문구.md', '첫 화면.png', '로고.psd', '화면 기록.mov', '배경 음악.mp3',
+      '자료 모음.zip', '설치 화면.iso', '정리.bat', 'main.ts', '나눔고딕.ttf', '이름만 있는 것'].map((name, i) => file(KINDS, name, (i + 1) * 340 * KB, day(i, 11))),
+  ],
   'D:\\백업': [file('D:\\백업', '설치.exe', 3 * MB, day(4)), file('D:\\백업', '계산기.lnk', 1 * KB, day(5), { isLink: true })],
   'C:\\Users': [dir('C:\\Users', 'minji', day(1)), dir('C:\\Users', 'Public', day(400))],
   [HOME]: ['Desktop', 'Documents', 'Downloads', 'Music', 'Pictures', 'Projects', 'Videos'].map((name) => dir(HOME, name, day(1))),
@@ -114,7 +121,7 @@ const VIEW: FolderView = {
 
 const SETTINGS: Settings = {
   showHidden: false, showProtected: false, showExtensions: true, showCheckboxes: false, singleClick: false, compact: false,
-  rightPanel: true, panelPreview: true, panelInfo: true, checkUpdates: true, startFolder: null, restoreWindows: true, defaultView: VIEW,
+  motion: true, rightPanel: true, panelPreview: true, panelInfo: true, checkUpdates: true, startFolder: null, restoreWindows: true, defaultView: VIEW,
   sidebar: (['favorites', 'connections', 'places'] as const).map((id) => ({ id, collapsed: false, hidden: false })),
 };
 

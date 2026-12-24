@@ -30,11 +30,11 @@ test('목록이 커도 빠르게 열리고 걸러진다', async ({ app }) => {
     openRow: (name: string) => {
       const row = [...document.querySelectorAll('.row')].find((row) => row.textContent!.includes(name))!;
       const at = row.getBoundingClientRect();
-      const event = { bubbles: true, cancelable: true, clientX: at.x + 60, clientY: at.y + 10, button: 0, buttons: 1, pointerId: 1, detail: 2 };
+      const event = { bubbles: true, cancelable: true, clientX: at.x + 60, clientY: at.y + 10, button: 0, buttons: 1, pointerId: 1, detail: 1 };
       row.dispatchEvent(new PointerEvent('pointerdown', event));
       row.dispatchEvent(new PointerEvent('pointerup', { ...event, buttons: 0 }));
       row.dispatchEvent(new MouseEvent('click', event));
-      row.dispatchEvent(new MouseEvent('dblclick', event));
+      row.dispatchEvent(new MouseEvent('dblclick', { ...event, detail: 2 }));
     },
   }));
   const said = (text: string) => `document.querySelector('.status')?.textContent.includes(${JSON.stringify(text)})`;
@@ -79,9 +79,9 @@ test('목록이 커도 빠르게 열리고 걸러진다', async ({ app }) => {
   expect(times['스크롤 한 장(중간)']).toBeLessThan(35);
 });
 
-/** 시킨 다음 0.4초 동안 화면을 그린 간격. 한 번이라도 길게 멈추면 눈에 띈다. */
-const watchFrames = (page: Page, act: string) =>
-  page.evaluate(async (act) => {
+/** 시킨 다음 `time`밀리초 동안 화면을 그린 간격. 한 번이라도 길게 멈추면 눈에 띈다. */
+const watchFrames = (page: Page, act: string, time = 400) =>
+  page.evaluate(async ([act, time]) => {
     const run = new Function(act);
     const next = () => new Promise<number>((then) => requestAnimationFrame(then));
     await next();
@@ -89,13 +89,13 @@ const watchFrames = (page: Page, act: string) =>
     const start = before;
     const gaps: number[] = [];
     run();
-    while (before - start < 400) {
+    while (before - start < time) {
       const now = await next();
       gaps.push(now - before);
       before = now;
     }
     return { worst: Math.round(Math.max(...gaps)), slow: gaps.filter((gap) => gap > 40).length, frames: gaps.length };
-  }, act);
+  }, [act, time] as const);
 
 test('누르고 넘기는 동안 화면이 끊기지 않는다', async ({ app }) => {
   app.files({ ...Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`많은 것/자료 ${i}.${['xlsx', 'txt', 'png'][i % 3]}`, '내용'])), '많은 것/안/가.txt': '' });
@@ -110,20 +110,21 @@ test('누르고 넘기는 동안 화면이 끊기지 않는다', async ({ app })
     button: (name: string) => document.querySelector<HTMLElement>(`button[aria-label="${name}"]`)!.click(),
     menu: () => document.querySelectorAll('.row')[3]!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 420, clientY: 260 })),
   }));
-  const steps: [string, string][] = [
-    ['오른쪽 패널 접기', `button('오른쪽 패널')`], ['오른쪽 패널 펴기', `button('오른쪽 패널')`],
+  const steps: [string, string, number?][] = [
+    ['오른쪽 패널 펴기', `button('오른쪽 패널')`], ['오른쪽 패널 접기', `button('오른쪽 패널')`],
     ['메뉴 열기', 'menu()'], ['메뉴 닫기', `key('Escape')`],
     ['탭 바꾸기', `key('Digit2', { ctrlKey: true })`], ['탭 돌아오기', `key('Digit1', { ctrlKey: true })`],
     ['아이콘으로 보기', `button('아이콘으로 보기')`], ['목록으로 보기', `button('목록으로 보기')`],
     ['위로', `key('ArrowUp', { altKey: true })`], ['뒤로', `key('ArrowLeft', { altKey: true })`],
     ['구역 접기', `document.querySelector('.side-section > button').click()`], ['구역 펴기', `document.querySelector('.side-section > button').click()`],
     ['창 열기', `button('주소 연결')`], ['창 닫기', `key('Escape')`],
-    ['파일 고르기', `key('Home'); key('ArrowDown'); key('ArrowDown')`], ['미리보기 열기', `key(' ', { code: 'Space' })`],
+    // 고른 것을 보여 줄 패널은 조금 뒤에 나온다.
+    ['파일 고르기', `key('Home'); key('ArrowDown'); key('ArrowDown')`, 900], ['미리보기 열기', `key(' ', { code: 'Space' })`],
     ['다음 파일', `key('ArrowRight')`], ['미리보기 닫기', `key('Escape')`],
   ];
   const seen: Record<string, object> = {};
-  for (const [name, act] of steps) {
-    seen[name] = await watchFrames(page, act);
+  for (const [name, act, time] of steps) {
+    seen[name] = await watchFrames(page, act, time);
     await app.settled();
   }
   console.log(Object.entries(seen).map(([name, value]) => `${name}: ${JSON.stringify(value)}`).join('\n'));
