@@ -111,8 +111,13 @@ const test = start.extend<{ app: App; shoot: (name: string) => Promise<void> }>(
     // 앞의 시험에서 쓰던 기록을 지우고 처음부터 시작한다.
     if (WINDOWS) rmSync(DATA, { recursive: true, force: true });
     await use(app);
-    await (WINDOWS ? Installed.kill() : app.stop());
-    rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+    if (WINDOWS) {
+      // GitHub의 컴퓨터는 한 번 쓰고 버리므로 치우지 않는다. 공유했던 폴더는 앱이 끝난 뒤에도 한동안 지워지지 않는다.
+      await Installed.kill();
+    } else {
+      await app.stop();
+      rmSync(home, { recursive: true, force: true });
+    }
     expect(app.problems, '화면에서 난 오류').toEqual([]);
   },
   /** Windows에서는 창의 테두리까지 보이게 바탕화면째로 찍고, 안 되면 창의 안쪽만 찍는다. */

@@ -105,3 +105,4 @@ jobs:
         with:
           name: Windows에서 찍은 화면
           path: node_modules/.installed
+          include-hidden-files: true
