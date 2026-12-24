@@ -790,7 +790,7 @@ export function searchDeep(paneId: string) {
   if (!pane || !text || isFlat(pane) || ['trash', 'network'].includes(placeOf(pane).kind)) return;
   scrolls.set(paneId, 0);
   change(paneId, { ...UNPICKED, motion: 'fade' });
-  gather(paneId, text);
+  void gather(paneId, text);
 }
 
 /** 하위 폴더에 든 파일까지 한꺼번에 보거나, 이 폴더만 보는 것으로 돌아간다. */
@@ -803,29 +803,43 @@ export function showFlat(paneId: string, flat: boolean) {
   change(paneId, { visits: pane.visits.with(pane.at, now), query: '', found: null, ...UNPICKED, preview: false, motion: 'fade' });
 }
 
+/** 한꺼번에 보려고 모은 것. 다른 폴더에 다녀오면 새로 모으는 동안 이것을 보여 준다. 수만 개가 들기도 해서 두 곳만 기억한다. */
+const gathered = new Map<string, Entry[]>();
+const MAX_GATHERED = 2;
+
 /** `text`가 이름에 든 것을 찾는다. 비어 있으면 파일을 모두 모은다. 같은 것을 다시 모을 때는 다 모을 때까지 보던 것을 그대로 둔다. */
-function gather(paneId: string, text: string) {
+async function gather(paneId: string, text: string) {
   const pane = state().panes[paneId]!;
   stopSearch(pane);
+  const root = folderOf(pane) ?? core().home;
+  const { showHidden } = core().settings;
   const old = pane.found?.text === text ? pane.found : null;
-  const found: Found = {
-    id: nextId(), text, entries: [], scanned: 0, done: false, full: false, before: old?.before ?? old?.entries, since: performance.now(),
-  };
-  change(paneId, { found });
-  void host.search(found.id, folderOf(pane) ?? core().home, text, core().settings.showHidden)
-    .catch(() => onFound({ id: found.id, entries: [], scanned: 0, done: true, full: false }));
+  const id = nextId();
+  const before = old ? old.before ?? old.entries : text ? undefined : gathered.get(pathKey(root));
+  change(paneId, { found: { id, text, entries: [], scanned: 0, done: false, full: false, before, since: performance.now() } });
+  const lost = { entries: [], scanned: 0, done: true, full: false };
+  let part = await host.search(id, root, text, showHidden).catch(() => lost);
+  // 앞의 것을 늘어놓은 다음에 그다음 것을 받는다. 느린 컴퓨터에서도 일이 밀리지 않는다.
+  while (onFound(id, part) && !part.done) part = await host.searchMore(id).catch(() => lost);
+  if (!part.done) return void host.cancel(id);
+  const found = state().panes[paneId]?.found;
+  if (text || part === lost || found?.id !== id) return;
+  gathered.delete(pathKey(root));
+  gathered.set(pathKey(root), found.entries);
+  if (gathered.size > MAX_GATHERED) gathered.delete(gathered.keys().next().value!);
 }
 
 /** 찾은 것이나 한꺼번에 보는 것을 새로 모은다. */
 export function gatherAgain(paneId: string) {
   const pane = state().panes[paneId];
-  if (pane && (pane.found || isFlat(pane))) gather(paneId, pane.found?.text ?? '');
+  if (pane && (pane.found || isFlat(pane))) void gather(paneId, pane.found?.text ?? '');
 }
 
 const waiting = new Set<string>();
 
 /** 한꺼번에 보고 있는 폴더의 안이 바뀌었다. 오래 걸리는 곳일수록 뜸하게, 화면에 나와 있을 때 다시 모은다. */
 export function onInsideChanged(dirs: string[]) {
+  for (const root of gathered.keys()) if (dirs.some((dir) => isInside(pathKey(dir), root))) gathered.delete(root);
   for (const pane of Object.values(state().panes)) {
     const { id, found } = pane;
     const root = folderOf(pane);
@@ -839,9 +853,10 @@ export function onInsideChanged(dirs: string[]) {
   }
 }
 
-export function onFound({ id: from, entries: more, ...progress }: SearchProgress) {
+/** 새로 찾은 것을 더한다. 그사이 그만두었거나 다른 것을 찾고 있으면 거짓을 돌려준다. */
+function onFound(from: number, { entries: more, ...progress }: SearchProgress): boolean {
   const pane = Object.values(state().panes).find((other) => other.found?.id === from);
-  if (!pane?.found) return;
+  if (!pane?.found || pane.found.done) return false;
   const { before, since } = pane.found;
   const entries = pane.found.entries.concat(more);
   change(pane.id, {
@@ -849,6 +864,7 @@ export function onFound({ id: from, entries: more, ...progress }: SearchProgress
       ? { ...pane.found, ...progress, entries: before ? reconcile(before, entries) : entries, before: undefined, took: performance.now() - since }
       : { ...pane.found, ...progress, entries },
   });
+  return true;
 }
 
 export function cancelSearch(paneId: string) {
@@ -863,9 +879,11 @@ function stopSearch(pane: Pane | undefined) {
 
 /** 찾은 결과에서 지운 것을 뺀다. */
 export function dropFound(gone: string[]) {
+  if (!gone.length) return;
   const keys = new Set(gone.map(pathKey));
   const left = (entries: Entry[]) => entries.filter((entry) => !keys.has(pathKey(entry.path)));
+  for (const [root, entries] of gathered) gathered.set(root, left(entries));
   for (const { id, found } of Object.values(state().panes)) {
-    if (found && keys.size) change(id, { found: { ...found, entries: left(found.entries), before: found.before && left(found.before) } });
+    if (found) change(id, { found: { ...found, entries: left(found.entries), before: found.before && left(found.before) } });
   }
 }

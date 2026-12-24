@@ -134,7 +134,7 @@ name: string, login: LoginDraft, readOnly: boolean, };
 /**
  * 핵심에서 모든 창으로 보내는 알림
  */
-export type CoreEvent = { "type": "jobs", "data": Array<Job> } | { "type": "history", "data": HistoryState } | { "type": "dirs", "data": Array<string> } | { "type": "moved", "data": Array<[string, string]> } | { "type": "favorites", "data": Array<Favorite> } | { "type": "connections", "data": Array<Connection> } | { "type": "disks", "data": Array<Disk> } | { "type": "locations", "data": Array<Location> } | { "type": "settings", "data": Settings } | { "type": "folderViews", "data": { [key in string]: ViewChange } } | { "type": "clipboard", "data": Clipboard } | { "type": "recent" } | { "type": "trash" } | { "type": "textScale", "data": number } | { "type": "update", "data": UpdateState } | { "type": "listing", "data": ListingPart } | { "type": "search", "data": SearchProgress } | { "type": "folderSize", "data": FolderSize } | { "type": "closing" } | { "type": "tabOver", "data": number | null } | { "type": "tabDrop", "data": TabDrop } | { "type": "ghost", "data": string };
+export type CoreEvent = { "type": "jobs", "data": Array<Job> } | { "type": "history", "data": HistoryState } | { "type": "dirs", "data": Array<string> } | { "type": "moved", "data": Array<[string, string]> } | { "type": "favorites", "data": Array<Favorite> } | { "type": "connections", "data": Array<Connection> } | { "type": "disks", "data": Array<Disk> } | { "type": "locations", "data": Array<Location> } | { "type": "settings", "data": Settings } | { "type": "folderViews", "data": { [key in string]: ViewChange } } | { "type": "clipboard", "data": Clipboard } | { "type": "recent" } | { "type": "trash" } | { "type": "textScale", "data": number } | { "type": "update", "data": UpdateState } | { "type": "listing", "data": ListingPart } | { "type": "folderSize", "data": FolderSize } | { "type": "closing" } | { "type": "tabOver", "data": number | null } | { "type": "tabDrop", "data": TabDrop } | { "type": "ghost", "data": string };
 
 export type Decision = { id: number, choice: ConflictChoice, };
 
@@ -318,7 +318,14 @@ export type RecentItem = { path: string, name: string, folder: string, time: num
  */
 export type Resolved = { "kind": "folder", path: string, } | { "kind": "file", path: string, folder: string, } | { "kind": "website", url: string, } | { "kind": "address", address: string, } | { "kind": "missing", path: string, };
 
-export type SearchProgress = { id: number, entries: Array<Entry>, scanned: number, done: boolean, 
+/**
+ * 찾은 것의 일부. 앞서 넘긴 다음에 새로 찾은 것만 담는다
+ */
+export type SearchProgress = { entries: Array<Entry>, scanned: number, 
+/**
+ * 이것이 마지막인지
+ */
+done: boolean, 
 /**
  * 너무 많아서 여기까지만 모았는지
  */

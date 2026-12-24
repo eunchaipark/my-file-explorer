@@ -15,7 +15,7 @@ use crate::{
     store::{now_ms, Store},
     watch::DirWatcher,
 };
-use parking_lot::{Condvar, Mutex};
+use parking_lot::{Condvar, Mutex, MutexGuard};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -109,6 +109,7 @@ struct Meter {
 }
 
 struct Job {
+    id: u64,
     kind: JobKind,
     spec: Spec,
     volumes: Vec<Volume>,
@@ -134,12 +135,29 @@ enum Flow {
     Failed(AppError),
 }
 
+/// 시킨 일 하나. 이것을 들고 있는 동안은 아직 하는 중이다.
+pub struct Asked {
+    engine: Arc<Engine>,
+    id: u64,
+}
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        self.engine.asked.lock().remove(&self.id);
+        self.engine.turn.1.notify_all();
+    }
+}
+
 pub struct Engine {
     jobs: Mutex<BTreeMap<u64, Arc<Job>>>,
     next: AtomicU64,
+    /// 작업 목록에 올리기 전이거나, 이름 변경처럼 올리지 않는 일 가운데 하는 중인 것
+    asked: Mutex<BTreeSet<u64>>,
     tickets: AtomicU64,
     turn: (Mutex<()>, Condvar),
     history: Mutex<History>,
+    /// 되돌리기와 다시 하기는 한 번에 하나씩 시작한다
+    undoing: Mutex<()>,
     store: Arc<Store>,
     volumes: Arc<dyn Volumes>,
     watcher: Arc<DirWatcher>,
@@ -157,9 +175,11 @@ impl Engine {
         Arc::new(Self {
             jobs: Mutex::default(),
             next: AtomicU64::new(1),
+            asked: Mutex::default(),
             tickets: AtomicU64::new(1),
             turn: Default::default(),
             history: Mutex::default(),
+            undoing: Mutex::default(),
             store,
             volumes,
             watcher,
@@ -186,6 +206,49 @@ impl Engine {
 
     pub fn restore(self: &Arc<Self>, window: &str, ids: Vec<String>) -> u64 {
         self.start(window, Spec::Restore(ids))
+    }
+
+    /// 되돌릴 수 있는 일을 시키면 하기 전에 먼저 적어 둔다.
+    pub fn ask(self: &Arc<Self>) -> Asked {
+        let id = self.number();
+        self.asked.lock().insert(id);
+        Asked { engine: self.clone(), id }
+    }
+
+    fn number(&self) -> u64 {
+        self.next.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// 되돌리거나 다시 할 차례를 기다린다. 돌려준 것을 들고 있는 동안에 시작한다.
+    ///
+    /// 되돌리는 것은 늘 마지막에 시킨 일이다. 지우자마자 되돌렸는데 아직 지우는 중이라고 그 앞에 한 일을 되돌리면
+    /// 엉뚱한 파일이 옮겨진다. 그래서 끝나기를 조금 기다리고, 오래 걸리는 일이면 하지 않고 알린다.
+    pub fn turn_to_undo(&self, redo: bool) -> Result<MutexGuard<'_, ()>> {
+        const PATIENCE: Duration = Duration::from_secs(2);
+        let since = Instant::now();
+        let turn = self.undoing.lock();
+        while self.unfinished(redo) {
+            if since.elapsed() > PATIENCE {
+                return Err(AppError::other("앞서 시킨 일이 끝난 다음에 할 수 있습니다"));
+            }
+            self.turn.1.wait_for(&mut self.turn.0.lock(), Duration::from_millis(20));
+        }
+        Ok(turn)
+    }
+
+    /// 되돌릴 일보다 나중에 시킨 일을 아직 하는 중인지. 되돌리기와 다시 하기는 언제 시켰든 차례를 지킨다.
+    fn unfinished(&self, redo: bool) -> bool {
+        let last = if redo { u64::MAX } else { self.history.lock().last() };
+        // 작업 목록에 올린 다음에 `asked`에서 빠지므로 이 차례로 보아야 놓치지 않는다.
+        self.asked.lock().last().is_some_and(|id| *id > last)
+            || self.jobs.lock().iter().any(|(id, job)| {
+                matches!(job.view.lock().phase, JobPhase::Preparing | JobPhase::Waiting | JobPhase::Running)
+                    && match job.spec {
+                        Spec::Apply(_) => true,
+                        Spec::Delete(_) => false,
+                        _ => *id > last,
+                    }
+            })
     }
 
     pub fn undo(self: &Arc<Self>, window: &str) -> Option<u64> {
@@ -311,7 +374,7 @@ impl Engine {
     }
 
     fn start_as(self: &Arc<Self>, window: &str, kind: JobKind, spec: Spec) -> u64 {
-        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let id = self.number();
         let mut volumes: Vec<Volume> = Vec::new();
         let mut dest = None;
         let (count, first) = match &spec {
@@ -352,6 +415,7 @@ impl Engine {
             results: Vec::new(),
         };
         let job = Arc::new(Job {
+            id,
             kind,
             spec,
             volumes,
@@ -462,7 +526,7 @@ impl Engine {
     /// 바로 끝난 일을 실행 취소 목록에 적는다.
     pub fn record(&self, label: &str, actions: Vec<Action>) {
         self.after(&actions);
-        self.history.lock().record(Step { label: label.to_string(), actions });
+        self.history.lock().record(Step { id: self.number(), label: label.to_string(), actions });
         self.publish_history();
     }
 
@@ -571,11 +635,14 @@ impl Engine {
         self.touch(job);
         {
             let mut history = self.history.lock();
+            let id = job.id;
             match (&job.spec, job.kind) {
-                (Spec::Apply(step), JobKind::Undo) => history.push_redo(Step { label: step.label.clone(), actions }),
-                (Spec::Apply(step), _) => history.push_undo(Step { label: step.label.clone(), actions }),
+                (Spec::Apply(step), JobKind::Undo) => {
+                    history.push_redo(Step { id, label: step.label.clone(), actions });
+                }
+                (Spec::Apply(step), _) => history.push_undo(Step { id, label: step.label.clone(), actions }),
                 _ if actions.is_empty() => {}
-                _ => history.record(Step { label: label(job.kind).to_string(), actions }),
+                _ => history.record(Step { id, label: label(job.kind).to_string(), actions }),
             }
         }
         self.publish_history();
@@ -662,7 +729,7 @@ impl Engine {
         let mut control = job.control.lock();
         if control.paused && !control.cancelled {
             let before = job.view.lock().phase;
-            parking_lot::MutexGuard::unlocked(&mut control, || self.phase(job, JobPhase::Paused));
+            MutexGuard::unlocked(&mut control, || self.phase(job, JobPhase::Paused));
             while control.paused && !control.cancelled {
                 job.changed.wait(&mut control);
             }
@@ -671,7 +738,7 @@ impl Engine {
                 let mut meter = job.meter.lock();
                 meter.sample = (Instant::now(), meter.done);
             }
-            parking_lot::MutexGuard::unlocked(&mut control, || self.phase(job, before));
+            MutexGuard::unlocked(&mut control, || self.phase(job, before));
         }
         if control.cancelled {
             Err(Flow::Cancelled)

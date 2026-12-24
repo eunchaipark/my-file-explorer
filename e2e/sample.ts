@@ -1,6 +1,6 @@
 /** 시안에 나오는 폴더와 파일. 눈으로 비교하고 겹침을 검사할 때 쓴다. */
 
-import type { Address, AppError, Archive, Boot, Connection, Disk, Entry, FolderView, Location, Settings, TableInfo, TableRow, TextPart, UpdateState } from '../src/bindings/core';
+import type { Address, AppError, Archive, Boot, Connection, Disk, Entry, FolderView, Location, SearchProgress, Settings, TableInfo, TableRow, TextPart, UpdateState } from '../src/bindings/core';
 import { paper, pdf, png, scenery, video } from './made';
 import { Raw, type Core } from './shim';
 
@@ -221,10 +221,10 @@ export function sample(change: Partial<Boot> = {}, answers: Answers = {}): Core 
       if (!found) throw problem('notFound', path);
       return found;
     },
-    search_in: ({ id, root, text }: { id: number; root: string; text: string }) => {
+    search_in: ({ root, text }: { root: string; text: string }): SearchProgress => {
       const inside = Object.entries(FILES).filter(([dir]) => dir === key(root) || dir.startsWith(`${key(root)}\\`)).flatMap(([, entries]) => entries);
       const entries = inside.filter((entry) => (text ? entry.name.includes(text) : !entry.isDir));
-      listeners.forEach((listener) => listener('core', { type: 'search', data: { id, entries, scanned: inside.length, done: true, full: false } }));
+      return { entries, scanned: inside.length, done: true, full: false };
     },
     resolve: ({ text }: { text: string }) => (FILES[key(text)] ? { kind: 'folder', path: text } : { kind: 'missing', path: text }),
     read_address: ({ text }: { text: string }): Address | null => {

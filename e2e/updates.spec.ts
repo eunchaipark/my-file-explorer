@@ -113,8 +113,9 @@ test('옮기던 파일이 있으면 다 옮길 때까지 기다리고, 그동안
   app.files({ 'A/큰 파일.bin': 200_000_000, 'B/': '' });
   await app.start(env(app, server.url));
   await expect(card(app)).toBeVisible({ timeout: 8_000 });
+  const started = app.next<{ id: number }[]>('jobs');
   await app.invoke('transfer', { mode: 'copy', paths: [app.path('A/큰 파일.bin')], dir: app.path('B') });
-  await app.invoke('pause_job', { id: 1, paused: true });
+  await app.invoke('pause_job', { id: (await started)[0]!.id, paused: true });
   await expect(app.page.locator('.jobs')).toContainText('일시 정지');
   await card(app).getByRole('button', { name: '업데이트' }).click();
   await expect(card(app)).toContainText('파일 작업이 끝나면 설치합니다');

@@ -2,7 +2,7 @@
 
 use crate::{
     app::Task,
-    commands::{asleep, reach, wait, Shared},
+    commands::{asleep, reach, Shared},
     App,
 };
 use explorer_core::{
@@ -41,193 +41,155 @@ fn seen<T>(app: &App, path: &Path, work: impl FnMut() -> Result<T>) -> Result<T>
 
 /// 사용자가 미리 보려는 파일의 지금 모습. 연결한 곳이면 먼저 접속한다.
 #[tauri::command]
-pub async fn preview_file(app: Shared<'_>, path: String) -> Result<Entry> {
-    let app = app.inner().clone();
-    wait(move || {
-        let path = reach(&app, &path)?;
-        app.connections.with_login(&path, || listing::entry(&path).map_err(|e| AppError::from(e).at(&path)))
-    })
-    .await
+pub fn preview_file(app: Shared, path: String) -> Result<Entry> {
+    let path = reach(&app, &path)?;
+    app.connections.with_login(&path, || listing::entry(&path).map_err(|e| AppError::from(e).at(&path)))
 }
 
 /// 글자 파일의 한 부분. 처음에는 글자를 적은 방식도 알아낸다.
 #[tauri::command]
-pub async fn preview_text<R: Runtime>(
+pub fn preview_text<R: Runtime>(
     window: WebviewWindow<R>,
-    app: Shared<'_>,
+    app: Shared,
     id: u64,
     path: String,
     encoding: Option<Encoding>,
     from: u64,
 ) -> Result<TextPart> {
-    let app = app.inner().clone();
-    wait(move || {
-        let (path, task) = (to_path(&path)?, app.task(window.label(), id));
-        seen(&app, &path, || text::read(&path, encoding, from, &|| task.cancelled()))
-    })
-    .await
+    let (path, task) = (to_path(&path)?, app.task(window.label(), id));
+    seen(&app, &path, || text::read(&path, encoding, from, &|| task.cancelled()))
 }
 
 /// 파일의 한 부분을 그대로 준다. 문서를 푸는 엔진이 필요한 자리만 골라 읽는다.
 #[tauri::command]
-pub async fn preview_bytes(app: Shared<'_>, path: String, from: u64, to: u64) -> Result<ipc::Response> {
+pub fn preview_bytes(app: Shared, path: String, from: u64, to: u64) -> Result<ipc::Response> {
     /// 한 번에 주는 양
     const MOST: u64 = 16 << 20;
-    let app = app.inner().clone();
-    wait(move || {
-        let path = to_path(&path)?;
-        let read =
-            || text::bytes(&path, from, to.min(from.saturating_add(MOST))).map_err(|e| AppError::from(e).at(&path));
-        seen(&app, &path, read).map(ipc::Response::new)
-    })
-    .await
+    let path = to_path(&path)?;
+    let read = || text::bytes(&path, from, to.min(from.saturating_add(MOST))).map_err(|e| AppError::from(e).at(&path));
+    seen(&app, &path, read).map(ipc::Response::new)
 }
 
 #[tauri::command]
-pub async fn picture_info(app: Shared<'_>, path: String) -> Result<PictureInfo> {
-    let app = app.inner().clone();
-    wait(move || {
-        let path = to_path(&path)?;
-        seen(&app, &path, || Ok(picture::read(&path)))
-    })
-    .await
+pub fn picture_info(app: Shared, path: String) -> Result<PictureInfo> {
+    let path = to_path(&path)?;
+    seen(&app, &path, || Ok(picture::read(&path)))
 }
 
 /// 목록에 놓을 축소판(PNG). 만들 수 없는 파일이면 비어 있다.
 #[tauri::command]
-pub async fn thumbnail(app: Shared<'_>, path: String, side: u32) -> Result<ipc::Response> {
-    let app = app.inner().clone();
-    wait(move || {
-        let path = to_path(&path)?;
-        let made = seen(&app, &path, || thumb::make(&path, side.clamp(16, 1024)))?;
-        Ok(ipc::Response::new(made.unwrap_or_default()))
-    })
-    .await
+pub fn thumbnail(app: Shared, path: String, side: u32) -> Result<ipc::Response> {
+    let path = to_path(&path)?;
+    let made = seen(&app, &path, || thumb::make(&path, side.clamp(16, 1024)))?;
+    Ok(ipc::Response::new(made.unwrap_or_default()))
 }
 
 #[tauri::command]
-pub async fn list_archive(app: Shared<'_>, path: String) -> Result<Archive> {
-    let app = app.inner().clone();
-    wait(move || {
-        let path = to_path(&path)?;
-        seen(&app, &path, || archive::list(&path))
-    })
-    .await
+pub fn list_archive(app: Shared, path: String) -> Result<Archive> {
+    let path = to_path(&path)?;
+    seen(&app, &path, || archive::list(&path))
 }
 
 // ── 표 ────────────────────────────────────────────────────────
 
 /// 표를 펼친다. `id`는 화면이 정한 번호이고, 다 보면 `close_table`로 덮는다.
 #[tauri::command]
-pub async fn open_table<R: Runtime>(
+pub fn open_table<R: Runtime>(
     window: WebviewWindow<R>,
-    app: Shared<'_>,
+    app: Shared,
     id: u64,
     path: String,
     options: TableOptions,
 ) -> Result<TableInfo> {
-    let app = app.inner().clone();
-    wait(move || {
-        let (path, task) = (to_path(&path)?, app.task(window.label(), id));
-        let table = seen(&app, &path, || Table::open(&path, &options, &|| task.cancelled()))?;
-        // 읽는 동안 화면이 다른 파일로 넘어갔으면 들고 있지 않는다.
-        if task.cancelled() {
-            return Err(AppError::cancelled());
-        }
-        let info = table.info();
-        app.tables.lock().insert((window.label().to_string(), id), Arc::new(OpenTable { path, table }));
-        Ok(info)
-    })
-    .await
+    let (path, task) = (to_path(&path)?, app.task(window.label(), id));
+    let table = seen(&app, &path, || Table::open(&path, &options, &|| task.cancelled()))?;
+    // 읽는 동안 화면이 다른 파일로 넘어갔으면 들고 있지 않는다.
+    if task.cancelled() {
+        return Err(AppError::cancelled());
+    }
+    let info = table.info();
+    app.tables.lock().insert((window.label().to_string(), id), Arc::new(OpenTable { path, table }));
+    Ok(info)
 }
 
 /// 펼쳐 둔 표에서 하는 일. `task`가 있으면 화면이 그 번호로 그만두게 할 수 있다.
-async fn with_table<R: Runtime, T: Send + 'static>(
-    window: WebviewWindow<R>,
-    app: Shared<'_>,
+fn with_table<R: Runtime, T>(
+    window: &WebviewWindow<R>,
+    app: &Arc<App>,
     id: u64,
     task: Option<u64>,
-    work: impl Fn(&Table, &dyn Fn() -> bool) -> Result<T> + Send + 'static,
+    work: impl Fn(&Table, &dyn Fn() -> bool) -> Result<T>,
 ) -> Result<T> {
-    let app = app.inner().clone();
-    wait(move || {
-        let open = app.tables.lock().get(&(window.label().to_string(), id)).cloned();
-        let open = open.ok_or_else(|| AppError::new(ErrorCode::Changed, "덮은 표입니다"))?;
-        let task = task.map(|task| app.task(window.label(), task));
-        let cancelled = || task.as_ref().is_some_and(Task::cancelled);
-        seen(&app, &open.path, || work(&open.table, &cancelled))
-    })
-    .await
+    let open = app.tables.lock().get(&(window.label().to_string(), id)).cloned();
+    let open = open.ok_or_else(|| AppError::new(ErrorCode::Changed, "덮은 표입니다"))?;
+    let task = task.map(|task| app.task(window.label(), task));
+    let cancelled = || task.as_ref().is_some_and(Task::cancelled);
+    seen(app, &open.path, || work(&open.table, &cancelled))
 }
 
 #[tauri::command]
-pub async fn table_rows<R: Runtime>(
+pub fn table_rows<R: Runtime>(
     window: WebviewWindow<R>,
-    app: Shared<'_>,
+    app: Shared,
     id: u64,
     from: u32,
     count: u32,
 ) -> Result<Vec<TableRow>> {
-    with_table(window, app, id, None, move |table, _| table.rows(from, count.min(1000))).await
+    with_table(&window, &app, id, None, |table, _| table.rows(from, count.min(1000)))
 }
 
 #[tauri::command]
-pub async fn sort_table<R: Runtime>(
+pub fn sort_table<R: Runtime>(
     window: WebviewWindow<R>,
-    app: Shared<'_>,
+    app: Shared,
     id: u64,
     task: u64,
     column: Option<u32>,
     descending: bool,
 ) -> Result<()> {
-    with_table(window, app, id, Some(task), move |table, cancelled| table.sort(column, descending, cancelled)).await
+    with_table(&window, &app, id, Some(task), |table, cancelled| table.sort(column, descending, cancelled))
 }
 
 #[tauri::command]
-pub async fn find_in_table<R: Runtime>(
+pub fn find_in_table<R: Runtime>(
     window: WebviewWindow<R>,
-    app: Shared<'_>,
+    app: Shared,
     id: u64,
     task: u64,
     query: String,
     from: u32,
 ) -> Result<TableHits> {
-    with_table(window, app, id, Some(task), move |table, cancelled| table.find(&query, from, cancelled)).await
+    with_table(&window, &app, id, Some(task), |table, cancelled| table.find(&query, from, cancelled))
 }
 
 #[tauri::command]
-pub async fn table_hit<R: Runtime>(
-    window: WebviewWindow<R>,
-    app: Shared<'_>,
-    id: u64,
-    at: u32,
-) -> Result<Option<TableCell>> {
-    with_table(window, app, id, None, move |table, _| Ok(table.hit(at))).await
+pub fn table_hit<R: Runtime>(window: WebviewWindow<R>, app: Shared, id: u64, at: u32) -> Result<Option<TableCell>> {
+    with_table(&window, &app, id, None, |table, _| Ok(table.hit(at)))
 }
 
 #[tauri::command]
-pub async fn sum_table<R: Runtime>(
+pub fn sum_table<R: Runtime>(
     window: WebviewWindow<R>,
-    app: Shared<'_>,
+    app: Shared,
     id: u64,
     task: u64,
     block: TableBlock,
 ) -> Result<TableSum> {
-    with_table(window, app, id, Some(task), move |table, cancelled| table.sum(block, cancelled)).await
+    with_table(&window, &app, id, Some(task), |table, cancelled| table.sum(block, cancelled))
 }
 
 #[tauri::command]
-pub async fn copy_table<R: Runtime>(
+pub fn copy_table<R: Runtime>(
     window: WebviewWindow<R>,
-    app: Shared<'_>,
+    app: Shared,
     id: u64,
     block: TableBlock,
     titles: bool,
 ) -> Result<String> {
-    with_table(window, app, id, None, move |table, _| table.copy(block, titles, &|| false)).await
+    with_table(&window, &app, id, None, |table, _| table.copy(block, titles, &|| false))
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn close_table<R: Runtime>(window: WebviewWindow<R>, app: Shared, id: u64) {
     app.cancel(window.label(), id);
     app.tables.lock().remove(&(window.label().to_string(), id));

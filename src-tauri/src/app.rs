@@ -4,9 +4,10 @@ use crate::{preview::OpenTable, system::System, update::Updates, windows::Window
 use explorer_core::{
     connections::Connections,
     error::{AppError, Result},
-    model::{CoreEvent, KnownFolder},
+    model::{CoreEvent, KnownFolder, SearchProgress},
     ops::Engine,
     paths, platform,
+    search::Finds,
     store::{now_ms, Store},
     watch::{DirWatcher, Wanted},
 };
@@ -31,6 +32,8 @@ pub struct App {
     pub updates: Updates,
     /// 창마다 읽거나 찾는 중인 일. (창, 번호)
     tasks: Mutex<HashMap<(String, u64), Arc<AtomicBool>>>,
+    /// 창마다 찾는 중이거나 아직 다 넘기지 않은 것. (창, 번호)
+    pub finds: Mutex<HashMap<(String, u64), Arc<Finds>>>,
     /// 창마다 미리보기로 펼쳐 둔 표. (창, 번호)
     pub tables: Mutex<HashMap<(String, u64), Arc<OpenTable>>>,
 }
@@ -86,8 +89,8 @@ impl App {
             }),
         );
         let (windows, system) = (Windows::default(), System::default());
-        let (tasks, tables) = (Mutex::default(), Mutex::default());
-        handle.manage(Arc::new(App { engine, store, connections, windows, system, updates, tasks, tables }));
+        let (tasks, finds, tables) = (Mutex::default(), Mutex::default(), Mutex::default());
+        handle.manage(Arc::new(App { engine, store, connections, windows, system, updates, tasks, finds, tables }));
         crate::system::watch(handle.clone());
         crate::system::tidy(handle.clone());
         crate::update::watch(handle.clone());
@@ -102,14 +105,28 @@ impl App {
     }
 
     pub fn cancel(&self, window: &str, id: u64) {
-        if let Some(cancelled) = self.tasks.lock().get(&(window.to_string(), id)) {
+        let key = (window.to_string(), id);
+        if let Some(cancelled) = self.tasks.lock().get(&key) {
             cancelled.store(true, Ordering::Relaxed);
         }
+        self.finds.lock().remove(&key);
+    }
+
+    /// 새로 찾은 것을 넘긴다. 이미 다 넘겼거나 그만둔 것이면 끝났다고만 한다.
+    pub fn found(&self, window: &str, id: u64) -> SearchProgress {
+        let key = (window.to_string(), id);
+        let finds = self.finds.lock().get(&key).cloned();
+        let part = finds.map_or(SearchProgress { done: true, ..Default::default() }, |finds| finds.take());
+        if part.done {
+            self.finds.lock().remove(&key);
+        }
+        part
     }
 
     /// 창이 닫히면 그 창이 시킨 일을 모두 그만둔다.
     pub fn forget(&self, window: &str) {
         self.tasks.lock().iter().filter(|(key, _)| key.0 == window).for_each(|(_, c)| c.store(true, Ordering::Relaxed));
+        self.finds.lock().retain(|key, _| key.0 != window);
         self.tables.lock().retain(|key, _| key.0 != window);
         self.engine.watcher().set(window, Wanted::default());
     }

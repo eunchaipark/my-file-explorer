@@ -346,6 +346,41 @@ fn undo_and_redo_walk_back_and_forth() {
 }
 
 #[test]
+fn undo_waits_for_what_was_asked_last() {
+    let lab = Lab::new();
+    lab.write("C/먼저.txt", "");
+    lab.engine.rename(&lab.path("C/먼저.txt"), "바꿈.txt", None).unwrap();
+    // 이름을 한 번 더 바꾸라고 했지만 아직 바꾸지 못했다.
+    let asked = lab.engine.ask();
+    let engine = lab.engine.clone();
+    let undone = thread::spawn(move || {
+        let _turn = engine.turn_to_undo(false).unwrap();
+        engine.undo("main").unwrap()
+    });
+    thread::sleep(Duration::from_millis(60));
+    assert_eq!(lab.engine.history().undo.as_deref(), Some("이름 변경"));
+    lab.engine.rename(&lab.path("C/바꿈.txt"), "또 바꿈.txt", None).unwrap();
+    drop(asked);
+    lab.done(undone.join().unwrap());
+    assert_eq!(lab.tree("C"), ["바꿈.txt"]);
+
+    // 연달아 되돌리면 앞의 것이 끝난 다음에 하나씩 한다.
+    drop(lab.engine.turn_to_undo(true).unwrap());
+    lab.redo();
+    let first = lab.engine.undo("main").unwrap();
+    let turn = lab.engine.turn_to_undo(false).unwrap();
+    assert_eq!(lab.engine.wait(first).phase, JobPhase::Done);
+    lab.undo();
+    drop(turn);
+    assert_eq!(lab.tree("C"), ["먼저.txt"]);
+
+    // 끝나지 않으면 그 앞의 일을 되돌리지 않고 알린다.
+    let _asked = lab.engine.ask();
+    assert!(lab.engine.turn_to_undo(false).is_err());
+    assert!(lab.engine.turn_to_undo(true).is_ok());
+}
+
+#[test]
 fn undo_never_overwrites_a_newer_file() {
     let lab = Lab::new();
     lab.write("C/a.txt", "옮긴 것");

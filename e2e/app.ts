@@ -158,6 +158,12 @@ export class App {
 
   invoke = (cmd: string, args: Record<string, unknown> = {}, window = 'w1') => this.host.invoke(window, cmd, args);
 
+  /** 핵심이 이 종류의 소식을 다음에 알릴 때 그 내용 */
+  next = <T>(type: string, window = 'w1') => new Promise<T>((done) => this.host.listen(window, (_, payload) => {
+    const said = payload as { type?: string; data: T } | null;
+    if (said?.type === type) done(said.data);
+  }));
+
   /** 경로를 직접 입력해 연다. */
   async go(path: string, page = this.page) {
     await page.keyboard.press('Control+l');

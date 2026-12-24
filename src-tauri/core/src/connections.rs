@@ -347,10 +347,10 @@ impl Connections {
         let live: Vec<_> = rows.into_iter().filter(|row| self.is_live(row.id)).collect();
         let (done, finished) = mpsc::channel();
         for row in &live {
-            self.watcher.pause(&row.path);
-            let (done, share) = (done.clone(), platform::share_of(&row.path));
+            let (done, watcher, path) = (done.clone(), self.watcher.clone(), row.path.clone());
             thread::spawn(move || {
-                let _ = share.map(|share| platform::disconnect(&share));
+                watcher.pause(&path);
+                let _ = platform::share_of(&path).map(|share| platform::disconnect(&share));
                 let _ = done.send(());
             });
         }

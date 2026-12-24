@@ -12,7 +12,7 @@ import { onDirsChanged, onListingPart, onMoved } from './state/dirs';
 import { onMeasured, refreshHome, refreshTrash } from './state/places';
 import { applyTextScale } from './state/scale';
 import {
-  activePane, dropFound, followMoved, forgetOrders, gatherAgain, isBesides, isListed, onFound, onInsideChanged, pickCount, receiveTab, type SavedTab,
+  activePane, dropFound, followMoved, forgetOrders, gatherAgain, isBesides, isListed, onInsideChanged, pickCount, receiveTab, type SavedTab,
 } from './state/tabs';
 import { notify, openDialog, useUi } from './state/ui';
 
@@ -103,8 +103,6 @@ function handle(event: CoreEvent) {
       return useCore.setState({ update: event.data });
     case 'listing':
       return onListingPart(event.data);
-    case 'search':
-      return onFound(event.data);
     case 'folderSize':
       return onMeasured(event.data);
     case 'closing':

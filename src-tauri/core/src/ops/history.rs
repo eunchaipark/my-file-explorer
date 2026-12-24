@@ -26,6 +26,8 @@ pub enum Action {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Step {
+    /// 몇 번째로 시킨 일인지. 뒤에 시킨 것일수록 크다
+    pub id: u64,
     pub label: String,
     pub actions: Vec<Action>,
 }
@@ -65,6 +67,11 @@ impl History {
 
     pub fn next_redo(&self) -> Option<&Step> {
         self.redo.last()
+    }
+
+    /// 되돌릴 일을 시킨 차례. 없으면 0이다.
+    pub fn last(&self) -> u64 {
+        self.undo.last().map_or(0, |step| step.id)
     }
 
     pub fn state(&self) -> HistoryState {

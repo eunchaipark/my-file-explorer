@@ -22,6 +22,7 @@ import type {
   Programs,
   RecentItem,
   Resolved,
+  SearchProgress,
   Settings,
   ShortcutTarget,
   TableBlock,
@@ -90,9 +91,10 @@ export const host = {
   resolve: (text: string, base: string | null) => ask<Resolved>('resolve', { text, base }),
   complete: (text: string) => invoke<string[]>('complete', { text }),
   folderSize: (id: number, path: string) => ask<void>('folder_size', { id, path }),
-  /** `text`가 비어 있으면 하위 폴더에 든 파일을 모두 모은다. */
+  /** 하위 폴더까지 찾기 시작하고 먼저 찾은 것을 받는다. 다 찾은 것이 아니면 `searchMore`로 이어서 받는다. `text`가 비어 있으면 파일을 모두 모은다. */
   search: (id: number, root: string, text: string, includeHidden: boolean) =>
-    ask<void>('search_in', { id, root, text, includeHidden }),
+    ask<SearchProgress>('search_in', { id, root, text, includeHidden }),
+  searchMore: (id: number) => ask<SearchProgress>('search_more', { id }),
 
   // 미리보기. 첫 번째 것만 새로 접속하거나 로그인을 묻는다. `id`와 `task`는 그만둘 때 `cancel`에 넘기는 번호다.
   previewFile: (path: string) => ask<Entry>('preview_file', { path }),

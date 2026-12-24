@@ -738,13 +738,14 @@ pub enum Resolved {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+/// 찾은 것의 일부. 앞서 넘긴 다음에 새로 찾은 것만 담는다
+#[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "core.ts")]
 pub struct SearchProgress {
-    pub id: u64,
     pub entries: Vec<Entry>,
     pub scanned: u64,
+    /// 이것이 마지막인지
     pub done: bool,
     /// 너무 많아서 여기까지만 모았는지
     pub full: bool,
@@ -879,7 +880,6 @@ pub enum CoreEvent {
 
     // 여기부터는 부탁한 창에만 보낸다.
     Listing(ListingPart),
-    Search(SearchProgress),
     FolderSize(FolderSize),
     /// 옮기는 중에 마지막 창을 닫으려 함
     Closing,
