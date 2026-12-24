@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 
-/** 3초짜리 160 × 90 영상. 소리는 없다. */
-export const video = () => readFileSync(join(import.meta.dirname, 'files/walk.webm'));
+/** 3초짜리 160 × 90 영상. 소리는 없다. mp4는 특허가 걸린 형식이라 리눅스의 크로미엄에서는 나오지 않는다. */
+export const video = (ext: 'webm' | 'mp4' = 'webm') => readFileSync(join(import.meta.dirname, `files/walk.${ext}`));
 
 interface PdfOptions {
   /** 목차의 제목과 쪽. 0부터 센다. */

@@ -329,16 +329,19 @@ export function Pages({ doc, path, on, onReady }: Props) {
       onReady();
     }
     void doc.missingFonts(page).then((names) => {
-      if (!names.length || told.current) return;
-      told.current = true;
-      notify(`‘${names[0]}’${names.length > 1 ? ` 외 ${names.length - 1}개` : ''} 글꼴이 없어 모양이 다를 수 있습니다`);
+      if (!names.length || told.current || !live.current) return;
+      told.current = notify(`‘${names[0]}’${names.length > 1 ? ` 외 ${names.length - 1}개` : ''} 글꼴이 없어 모양이 다를 수 있습니다`);
     }, () => {});
   }, []);
-  const told = useRef(false);
+  /** 글꼴이 없다고 알린 말을 거두는 것. 다른 파일을 보는데 그 말이 남아 있으면 헷갈린다. */
+  const told = useRef<() => void>(undefined);
+  const live = useRef(true);
   useEffect(() => {
-    let live = true;
-    void doc.outline().then((found) => live && setOutline(found), () => {});
-    return () => void (live = false);
+    void doc.outline().then((found) => live.current && setOutline(found), () => {});
+    return () => {
+      live.current = false;
+      told.current?.();
+    };
   }, []);
 
   const pages = seen.to < 0 ? [] : Array.from({ length: seen.to - seen.from + 1 }, (_, i) => seen.from + i);

@@ -1,6 +1,6 @@
 /** 시험마다 빈 집 폴더와 새 설정으로 앱을 띄운다. 파일은 진짜로 만들고 옮긴다. */
 
-import { test as base, type BrowserContext, type Locator, type Page } from '@playwright/test';
+import { expect, test as base, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -193,6 +193,17 @@ export class App {
     await page.mouse.up({ button: options.button });
     for (const key of options.keys ?? []) await page.keyboard.up(key);
   }
+}
+
+/** 크게 미리 보는 것. 사라지는 중인 앞의 것은 빼고 본다. */
+export const shown = (page: Page) => page.locator('.preview .stage-view').first().locator('> .take[data-on]:not([data-wait])');
+
+/** 목록에서 골라 스페이스바로 크게 연다. 다 열릴 때까지 기다린다. */
+export async function look(app: App, name: string) {
+  await app.row(name).click();
+  await app.page.keyboard.press('Space');
+  await expect(app.page.locator('.preview .crumbs h1')).toHaveText(name);
+  await expect(shown(app.page)).toBeVisible();
 }
 
 export const test = base.extend<{ app: App }>({

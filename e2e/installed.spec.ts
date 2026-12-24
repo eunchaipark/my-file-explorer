@@ -7,10 +7,11 @@
 
 import { chromium, expect, test as base, type Browser } from '@playwright/test';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { App } from './app';
+import { App, look, shown } from './app';
+import { pdf, png, video } from './made';
 
 const WINDOWS = process.platform === 'win32';
 const ROOT = join(import.meta.dirname, '..');
@@ -68,6 +69,7 @@ class Installed extends App {
       throw new Error(`앱의 화면에 붙지 못했습니다. 그때 켜져 있던 것:\n${stdout}`, { cause: error });
     });
     this.page.on('pageerror', (error) => this.problems.push(String(error.stack ?? error)));
+    this.page.on('console', (message) => message.type() === 'error' && this.problems.push(message.text()));
   }
 
   /** 화면이 사라질 때까지 기다린다. */
@@ -197,6 +199,60 @@ if (previous) {
     await expect(app.row('밖에서 만든 것.txt')).toBeVisible();
     await app.restart();
     await expect(app.row('밖에서 만든 것.txt')).toBeVisible();
+  });
+
+  test('파일을 열지 않고 내용을 본다', async ({ app, shoot }) => {
+    const ext = WINDOWS ? 'mp4' : 'webm';
+    app.files({
+      '볼 것/가.png': png(640, 400), [`볼 것/나.${ext}`]: video(ext), '볼 것/다.pdf': pdf(['제주 여행\n들를 곳과 비용', '동백꽃을 본 곳']),
+      // ‘곳,비용’과 ‘제주,30’을 옛 한글 방식(CP949)으로 적은 것
+      '볼 것/라.csv': Buffer.from('b0f72cbaf1bfeb0d0ac1a6c1d62c33300d0a', 'hex'),
+      '볼 것/마.md': '# 제주 여행\n\n![바다](가.png)\n', '볼 것/바.txt': '첫 줄\n둘째 줄\n',
+    });
+    await app.start();
+    const { page } = app;
+    await app.go(app.path('볼 것'));
+    const view = shown(page);
+    const next = () => page.keyboard.press('ArrowRight');
+    await look(app, '가.png');
+    await expect(view.locator('img')).toHaveJSProperty('naturalWidth', 640);
+    await shoot('그림 미리보기');
+
+    await next();
+    const film = view.locator('video');
+    await expect(film).toHaveJSProperty('videoWidth', 160);
+    await page.locator('.pill').getByRole('button', { name: '재생' }).click();
+    await expect.poll(() => film.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeGreaterThan(0.5);
+
+    await next();
+    const paper = page.locator('.paper').first();
+    await expect(paper.locator('.textLayer')).toContainText('제주 여행');
+    const ink = () => paper.locator('canvas').evaluate((canvas: HTMLCanvasElement) => {
+      const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
+      return data.filter((value, i) => i % 4 === 0 && value < 128).length;
+    });
+    await expect.poll(ink).toBeGreaterThan(100);
+    await shoot('PDF 미리보기');
+
+    await next();
+    await expect(view.locator('.sheet-cell')).toHaveText(['제주', '30']);
+    await next();
+    await expect(view.locator('h1')).toHaveText('제주 여행');
+    await expect(view.locator('article img')).toHaveJSProperty('naturalWidth', 640);
+    await next();
+    await expect(view).toContainText('둘째 줄');
+    // 메모장처럼 진짜로 여는 프로그램의 이름이 나온다.
+    if (WINDOWS) await expect(page.locator('.open-with')).toContainText(/로 열기/);
+    await shoot('글 미리보기');
+    await page.keyboard.press('Escape');
+
+    // 보고 있는 파일도 옮기거나 지울 수 있다.
+    await look(app, `나.${ext}`);
+    await page.locator('.pill').getByRole('button', { name: '재생' }).click();
+    renameSync(app.path(`볼 것/나.${ext}`), app.path(`볼 것/옮긴 것.${ext}`));
+    await expect(page.locator('.preview')).toContainText('파일을 찾을 수 없습니다');
+    await page.keyboard.press('Escape');
+    await expect(app.row(`옮긴 것.${ext}`)).toBeVisible();
   });
 
   test('공유 폴더에 로그인하고, 다시 켜면 묻지 않고 연다', async ({ app, shoot }) => {

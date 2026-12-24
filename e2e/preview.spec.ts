@@ -1,24 +1,14 @@
 import type { Page } from '@playwright/test';
 import { rmSync, writeFileSync } from 'node:fs';
-import { expect, test, type App } from './app';
+import { expect, look, shown, test } from './app';
 import { pdf, png, video, wav, zip } from './made';
 import { LONGS, PHOTOS } from './sample';
 import { at, calls, open, row } from './windows';
 
-/** 지금 보이는 것. 사라지는 중인 앞의 것은 빼고 본다. */
-const shown = (page: Page) => page.locator('.preview .stage-view').first().locator('> .take[data-on]:not([data-wait])');
 const facts = (page: Page) => shown(page).locator('.facts').first();
 const title = (page: Page) => page.locator('.preview .crumbs h1');
 const found = (page: Page) => page.locator('.found small');
 const scroller = (page: Page, name: string) => page.locator(name).evaluate((box) => Math.round(box.scrollTop));
-
-/** 목록에서 골라 스페이스바로 크게 연다. 다 열릴 때까지 기다린다. */
-async function look(app: App, name: string) {
-  await app.row(name).click();
-  await app.page.keyboard.press('Space');
-  await expect(title(app.page)).toHaveText(name);
-  await expect(shown(app.page)).toBeVisible();
-}
 
 async function search(page: Page, text: string) {
   await page.keyboard.press('Control+f');
@@ -282,6 +272,9 @@ test('PDF의 쪽을 넘기고, 목차와 축소판으로 가고, 찾고, 복사�
   // 글꼴이 들어 있지 않은 문서라, 다른 글꼴로 보여 준다고 한 번 알린다.
   await expect(app.toast()).toContainText('모양이 다를 수 있습니다');
   await expect(page.locator('.paper[aria-label="1쪽"] .textLayer')).toContainText('1번째 쪽입니다');
+  await page.keyboard.press('Escape');
+  await expect(app.toast()).toHaveCount(0);
+  await look(app, '일정.pdf');
 
   await pill.getByRole('button', { name: '다음 쪽' }).click();
   await expect(number).toHaveValue('2');

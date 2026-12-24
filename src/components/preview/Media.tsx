@@ -1,5 +1,6 @@
 import { Pause, Play, Volume2, VolumeX } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { duration } from '../../lib/format';
 import { previewUrl } from '../../lib/host';
 import { viewerOf } from '../../lib/preview';
 import { placeIn, useAsViewer } from '../../state/preview';
@@ -15,14 +16,6 @@ import type { ViewerProps } from './viewer';
 let silent = false;
 
 const CANNOT = { text: '이 컴퓨터에서 재생할 수 없는 형식입니다', next: 'open' } as const;
-
-/** 1:02:03 */
-export function duration(seconds: number): string {
-  const whole = Math.floor(seconds);
-  const [h, m, s] = [Math.floor(whole / 3600), Math.floor(whole / 60) % 60, whole % 60];
-  const two = (n: number) => String(n).padStart(2, '0');
-  return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
-}
 
 /** 영상과 음악. 스스로 재생하지 않는다. */
 export default function Media({ entry, on, onReady, onTrouble }: ViewerProps) {

@@ -67,8 +67,11 @@ export const useUi = create<Ui>()(() => ({
 const set = useUi.setState;
 let last = 0;
 
-export function notify(text: string, action?: Toast['action']) {
-  set({ toast: { id: ++last, text, action } });
+/** 아래쪽에 잠깐 나오는 말. 돌려주는 것을 부르면, 아직 떠 있을 때 거둔다. */
+export function notify(text: string, action?: Toast['action']): () => void {
+  const toast: Toast = { id: ++last, text, action };
+  set({ toast });
+  return () => set((state) => (state.toast === toast ? { toast: null } : state));
 }
 
 export const openMenu = (at: At, items: MenuEntry[]) => set({ menu: { id: ++last, at, items } });

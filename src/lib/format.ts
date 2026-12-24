@@ -68,6 +68,14 @@ export function remaining(seconds: number): string {
   return `${Math.floor(seconds / 3600)}시간 ${Math.round((seconds % 3600) / 60)}분 남음`;
 }
 
+/** 영상과 음악의 길이. 1:02:03 */
+export function duration(seconds: number): string {
+  const whole = Math.floor(seconds);
+  const [h, m, s] = [Math.floor(whole / 3600), Math.floor(whole / 60) % 60, whole % 60];
+  const two = (n: number) => String(n).padStart(2, '0');
+  return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
+}
+
 export const count = (n: number) => n.toLocaleString('ko');
 
 /** 받침이 있는지. 영어 이름은 소리 나는 끝 글자로 어림한다. */
