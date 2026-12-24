@@ -11,7 +11,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync }
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { App, look, shown } from './app';
-import { pdf, png, video } from './made';
+import { pdf, png, scenery, video } from './made';
 
 const WINDOWS = process.platform === 'win32';
 const ROOT = join(import.meta.dirname, '..');
@@ -149,11 +149,13 @@ test.beforeAll(() => {
 });
 
 if (previous) {
-  // 배포한 직후에는 GitHub가 잠깐 앞 버전을 최신이라고 답한다. 앱은 한 번 물어보면 여섯 시간 뒤에야 다시 묻는다.
+  // 배포한 직후에는 GitHub가 잠깐 앞 버전을 최신이라고 답한다. 새 버전과 앞 버전을 번갈아 답하기도 해서, 여러 번 이어서 새 버전이라고 할 때까지 기다린다.
   test.beforeAll(async () => {
     const latest = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/releases/latest/download/latest.json`;
     const served = async () => ((await (await fetch(latest)).json()) as { version: string }).version;
-    await expect.poll(() => served().catch(() => null), { timeout: 120_000, intervals: [2000] }).toBe(version);
+    let times = 0;
+    const again = async () => (times = (await served().catch(() => null)) === version ? times + 1 : 0);
+    await expect.poll(again, { timeout: 170_000, intervals: [2000] }).toBeGreaterThanOrEqual(8);
   });
 
   test('버튼 하나로 새 버전이 되고, 하던 그대로 다시 켜진다', async ({ app, shoot }) => {
@@ -162,7 +164,15 @@ if (previous) {
     await app.go(app.path('A'));
     await expect(app.row('가.txt')).toBeVisible();
     const card = app.page.locator('.side-update');
-    await expect(card).toContainText(`새 버전 ${version}`, { timeout: 60_000 });
+    // 앱은 한 번 물어보면 여섯 시간 뒤에야 다시 묻는다. 그래도 앞 버전이라고 들었으면 사람이 하듯 설정에서 다시 물어본다.
+    const comes = () => expect(card).toContainText(`새 버전 ${version}`, { timeout: 30_000 });
+    await comes().catch(async () => {
+      await app.page.getByRole('button', { name: '더보기' }).first().click();
+      await app.menu('설정').click();
+      await app.page.getByRole('dialog').getByRole('button', { name: '업데이트 확인' }).click();
+      await comes();
+      await app.page.keyboard.press('Escape');
+    });
     await shoot('업데이트 전');
     const over = app.over();
     await card.getByRole('button', { name: '업데이트' }).click();
@@ -313,6 +323,42 @@ if (previous) {
     await expect(page.locator('.preview')).toContainText('파일을 찾을 수 없습니다');
     await page.keyboard.press('Escape');
     await expect(app.row(`옮긴 것.${ext}`)).toBeVisible();
+  });
+
+  test('트리와 단, 축소판, 하위 폴더까지 한꺼번에 보기가 진짜 폴더에서 된다', async ({ app, shoot }) => {
+    app.files({
+      '일/가/나/깊은.txt': '깊은 곳', '일/가/바다.png': png(800, 600, scenery(200)), '일/가/제주.pdf': pdf(['제주 여행']), '일/메모.txt': '메모',
+    });
+    await app.start();
+    const { page } = app;
+    await app.go(app.path('일'));
+    await page.keyboard.press('Control+Shift+9');
+    for (const name of ['가', '나']) await app.row(name).locator('[data-twist]').click();
+    await expect.poll(() => app.names()).toEqual(['가', '나', '깊은.txt', '바다.png', '제주.pdf', '메모.txt']);
+    // 펼친 안쪽이 바뀌면 따라 바뀐다.
+    app.files({ '일/가/나/새것.txt': '' });
+    await expect(app.row('새것.txt')).toBeVisible();
+    await shoot('트리');
+
+    await page.keyboard.press('Control+Shift+0');
+    for (const name of ['가', '나']) await app.row(name).click();
+    for (const name of ['깊은.txt', '바다.png', '메모.txt']) await expect(app.row(name)).toBeVisible();
+    await shoot('단');
+
+    await app.go(app.path('일'));
+    await page.keyboard.press('Control+Shift+h');
+    await expect(page.locator('.status')).toContainText('파일 5개');
+    app.files({ '일/가/나/또 새것.txt': '' });
+    await expect(page.locator('.status')).toContainText('파일 6개');
+    await shoot('하위 폴더까지 한꺼번에');
+
+    await app.go(app.path('일/가'));
+    await page.keyboard.press('Control+Shift+2');
+    for (const name of ['바다.png', '제주.pdf']) {
+      const picture = app.row(name).locator('.miniature > img').first();
+      await expect.poll(() => picture.evaluate((image: HTMLImageElement) => image.naturalWidth), { timeout: 30_000 }).toBeGreaterThan(40);
+    }
+    await shoot('축소판');
   });
 
   test('공유 폴더에 로그인하고, 다시 켜면 묻지 않고 연다', async ({ app, shoot }) => {
