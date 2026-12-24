@@ -20,20 +20,36 @@ const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
 /** 배포한 다음에는 바로 앞 버전을 설치해, 업데이트 버튼으로 이 버전이 되는지 본다. */
 const { EXPLORER_PREVIOUS: previous, LOCALAPPDATA = '', APPDATA = '' } = process.env;
 const DATA = join(APPDATA, 'kr.my-file-explorer');
-/** WebView2의 화면을 밖에서 누를 수 있게 하는 설정 */
-const REMOTE = ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS', '--remote-debugging-port=9333'] as const;
-const DOOR = 'http://127.0.0.1:9333';
+/** 앱의 화면을 밖에서 누를 때 드나드는 곳 */
+const PORT = 9333;
+const DOOR = `http://127.0.0.1:${PORT}`;
+const SHOTS = join(ROOT, 'node_modules/.installed');
 const PASSWORD = 'Bareun-s3cret';
 
 const run = (program: string, ...args: string[]) => execFileSync(program, args, { stdio: ['ignore', 'pipe', 'pipe'] }).toString();
 /** 지울 것이 없어도 괜찮을 때 */
 const attempt = (program: string, ...args: string[]) => void spawnSync(program, args);
+function powershell(script: string) {
+  const all = `$ErrorActionPreference = 'Stop'\n[Console]::OutputEncoding = [Text.Encoding]::UTF8\n${script}`;
+  return spawnSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(all, 'utf16le').toString('base64')], { encoding: 'utf8' });
+}
+
+/** 바탕화면째로 찍는다. 화면이 없는 컴퓨터에서는 찍지 못한다. */
+function desktop(name: string): boolean {
+  mkdirSync(SHOTS, { recursive: true });
+  return powershell(`
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $image = New-Object Drawing.Bitmap $screen.Width, $screen.Height
+    [Drawing.Graphics]::FromImage($image).CopyFromScreen($screen.Location, [Drawing.Point]::Empty, $screen.Size)
+    $image.Save('${join(SHOTS, `${name}.png`)}')`).status === 0;
+}
 
 class Installed extends App {
   private browser!: Browser;
 
   override async start() {
-    spawn(join(LOCALAPPDATA, NAME, PROGRAM), { env: { ...process.env, [REMOTE[0]]: REMOTE[1] }, detached: true, stdio: 'ignore' }).unref();
+    spawn(join(LOCALAPPDATA, NAME, PROGRAM), { detached: true, stdio: 'ignore' }).unref();
     await this.attach();
   }
 
@@ -43,7 +59,14 @@ class Installed extends App {
       this.browser = await chromium.connectOverCDP(DOOR);
       this.page = this.browser.contexts()[0]!.pages()[0]!;
       await this.page.waitForSelector('.shell', { timeout: 5_000 });
-    }).toPass({ timeout: 90_000 });
+    }).toPass({ timeout: 60_000 }).catch((error: Error) => {
+      // 켜지지 않은 것인지, 켜졌는데 붙지 못한 것인지 알 수 있게 한다.
+      desktop('붙지 못했을 때');
+      const { stdout } = powershell(`
+        Get-CimInstance Win32_Process -Filter "Name='${PROGRAM}' OR Name='msedgewebview2.exe'" | % { "$($_.ProcessId) $($_.CommandLine)" }
+        Get-Process | ? MainWindowTitle | % { "창: $($_.ProcessName) — $($_.MainWindowTitle)" }`);
+      throw new Error(`앱의 화면에 붙지 못했습니다. 그때 켜져 있던 것:\n${stdout}`, { cause: error });
+    });
     this.page.on('pageerror', (error) => this.problems.push(String(error.stack ?? error)));
   }
 
@@ -93,22 +116,10 @@ const test = start.extend<{ app: App; shoot: (name: string) => Promise<void> }>(
     expect(app.problems, '화면에서 난 오류').toEqual([]);
   },
   /** Windows에서는 창의 테두리까지 보이게 바탕화면째로 찍고, 안 되면 창의 안쪽만 찍는다. */
-  shoot: async ({ app }, use) => {
-    const dir = join(ROOT, 'node_modules/.installed');
-    mkdirSync(dir, { recursive: true });
-    await use(async (name) => {
-      await app.settled();
-      const file = join(dir, `${name}.png`);
-      const desktop = WINDOWS && spawnSync('powershell', ['-NoProfile', '-Command', `
-        $ErrorActionPreference = 'Stop'
-        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-        $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-        $image = New-Object Drawing.Bitmap $screen.Width, $screen.Height
-        [Drawing.Graphics]::FromImage($image).CopyFromScreen($screen.Location, [Drawing.Point]::Empty, $screen.Size)
-        $image.Save('${file}')`]);
-      if (!desktop || desktop.status !== 0) await app.page.screenshot({ path: file });
-    });
-  },
+  shoot: async ({ app }, use) => use(async (name) => {
+    await app.settled();
+    if (!WINDOWS || !desktop(name)) await app.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+  }),
 });
 
 test.beforeAll(() => {
@@ -116,8 +127,9 @@ test.beforeAll(() => {
   if (!process.env.CI) throw new Error('설치된 앱과 계정을 바꾸는 시험이라 GitHub의 컴퓨터에서만 돌립니다');
   const built = join(ROOT, 'src-tauri/target/release/bundle/nsis');
   run(previous ? resolve(previous) : join(built, readdirSync(built).find((file) => file.endsWith(`_${version}_x64-setup.exe`))!), '/S');
-  // 설치 프로그램이 다시 켠 앱에도 붙을 수 있게 한다.
-  run('setx', ...REMOTE);
+  // GitHub는 모든 것을 관리자 권한으로 돌린다. 그렇게 켠 앱의 WebView2는 환경 변수를 보지 않고 컴퓨터 전체의 설정만 본다.
+  run('reg', 'add', 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments',
+    '/v', PROGRAM, '/t', 'REG_SZ', '/d', `--remote-debugging-port=${PORT}`, '/f');
 });
 
 if (previous) {
