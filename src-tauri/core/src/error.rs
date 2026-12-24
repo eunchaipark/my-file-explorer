@@ -30,6 +30,8 @@ pub enum ErrorCode {
     LoginConflict,
     /// 보기 전용으로 연결한 곳
     ReadOnly,
+    /// 읽는 동안 다른 프로그램이 파일을 고침
+    Changed,
     Cancelled,
     Unsupported,
     Other,

@@ -430,3 +430,26 @@ fn the_network_is_always_there_and_can_be_read() {
     let missing = listing::list(Path::new(r"\\no-such-computer-8c1f"), &|| false, &mut |_| {}).unwrap_err();
     assert_eq!(missing.path.as_deref(), Some(r"\\no-such-computer-8c1f"));
 }
+
+#[test]
+fn pictures_are_turned_the_way_they_were_taken() {
+    if crate::platform::on_wine() {
+        return;
+    }
+    let (_tmp, root) = lab();
+    // 왼쪽은 빨강, 오른쪽은 파랑인 가로 24, 세로 16 사진. 오른쪽으로 돌려 보라고 적혀 있다.
+    let path = root.join("옆으로 찍은 사진.jpg");
+    fs::write(&path, include_bytes!("turned.jpg")).unwrap();
+    let file = decode_picture(&path).unwrap();
+    let int = |at: usize| i32::from_le_bytes(file[at..at + 4].try_into().unwrap());
+    assert_eq!((int(18), int(22)), (16, -24));
+    // 돌리고 나면 위가 빨강, 아래가 파랑이다. 파일에는 파랑, 초록, 빨강 차례로 적는다.
+    let pixel = |x: usize, y: usize| &file[54 + (y * 16 + x) * 3..][..3];
+    for x in [1, 14] {
+        assert!(pixel(x, 3)[2] > 200 && pixel(x, 3)[0] < 60, "{:?}", pixel(x, 3));
+        assert!(pixel(x, 20)[0] > 200 && pixel(x, 20)[2] < 60, "{:?}", pixel(x, 20));
+    }
+
+    fs::write(&path, b"not a picture").unwrap();
+    assert!(decode_picture(&path).is_err());
+}

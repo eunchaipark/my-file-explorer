@@ -30,6 +30,33 @@ message: string, path: string | null,
 program: string | null, };
 
 /**
+ * 압축 파일에 든 것
+ */
+export type Archive = { 
+/**
+ * 너무 많으면 앞쪽만 담는다
+ */
+entries: Array<ArchiveEntry>, 
+/**
+ * 폴더를 뺀 파일 수
+ */
+files: number, 
+/**
+ * 풀었을 때의 크기
+ */
+size: number, };
+
+export type ArchiveEntry = { 
+/**
+ * 압축 파일 안에서의 경로. `사진/바다.jpg`
+ */
+path: string, isDir: boolean, size: number, 
+/**
+ * 압축한 곳의 시각. `2024-05-03T14:13:20`
+ */
+modified: string | null, };
+
+/**
  * 창이 처음 뜰 때 받는 것
  */
 export type Boot = { 
@@ -111,6 +138,11 @@ export type CoreEvent = { "type": "jobs", "data": Array<Job> } | { "type": "hist
 
 export type Decision = { id: number, choice: ConflictChoice, };
 
+/**
+ * 표에서 칸을 나누는 기호
+ */
+export type Delimiter = "comma" | "tab" | "semicolon";
+
 export type Disk = { 
 /**
  * 맨 위 경로. `C:\`
@@ -127,6 +159,11 @@ ready: boolean, };
 
 export type DiskKind = "fixed" | "removable" | "network" | "optical";
 
+/**
+ * 글자를 적은 방식
+ */
+export type Encoding = "utf8" | "cp949" | "utf16Le" | "utf16Be";
+
 export type Entry = { name: string, path: string, isDir: boolean, size: number, modified: number, created: number, hidden: boolean, 
 /**
  * Windows가 보호하는 시스템 항목
@@ -137,7 +174,7 @@ system: boolean, readOnly: boolean,
  */
 isLink: boolean, };
 
-export type ErrorCode = "notFound" | "accessDenied" | "inUse" | "diskFull" | "disconnected" | "alreadyExists" | "invalidName" | "intoItself" | "noRecycleBin" | "verifyFailed" | "notConnected" | "loginNeeded" | "wrongPassword" | "loginRefused" | "loginConflict" | "readOnly" | "cancelled" | "unsupported" | "other";
+export type ErrorCode = "notFound" | "accessDenied" | "inUse" | "diskFull" | "disconnected" | "alreadyExists" | "invalidName" | "intoItself" | "noRecycleBin" | "verifyFailed" | "notConnected" | "loginNeeded" | "wrongPassword" | "loginRefused" | "loginConflict" | "readOnly" | "changed" | "cancelled" | "unsupported" | "other";
 
 export type Failure = { path: string, name: string, error: AppError, };
 
@@ -246,6 +283,23 @@ export type NewVersion = { version: string,
 notes: string, };
 
 /**
+ * 사진을 찍을 때 남은 기록
+ */
+export type PictureInfo = { 
+/**
+ * 찍은 곳의 시각. `2024-05-03T14:13:20`
+ */
+taken: string | null, camera: string | null, lens: string | null, 
+/**
+ * 조리개 값. f/1.8의 1.8
+ */
+aperture: number | null, 
+/**
+ * 노출 시간(초)
+ */
+exposure: number | null, iso: number | null, };
+
+/**
  * 파일을 열 수 있는 프로그램
  */
 export type Program = { id: string, name: string, };
@@ -262,6 +316,14 @@ export type Resolved = { "kind": "folder", path: string, } | { "kind": "file", p
 export type SearchProgress = { id: number, entries: Array<Entry>, scanned: number, done: boolean, };
 
 export type Settings = { showHidden: boolean, showProtected: boolean, showExtensions: boolean, showCheckboxes: boolean, singleClick: boolean, compact: boolean, rightPanel: boolean, 
+/**
+ * 오른쪽 패널에 고른 파일의 내용을 보일지
+ */
+panelPreview: boolean, 
+/**
+ * 오른쪽 패널에 고른 파일의 크기와 날짜를 보일지
+ */
+panelInfo: boolean, 
 /**
  * 새 버전이 나왔는지 앱이 스스로 물어볼지
  */
@@ -293,6 +355,64 @@ export type TabDrop = { tab: unknown,
  * 창의 왼쪽에서 잰 실제 픽셀
  */
 x: number, };
+
+/**
+ * 고른 칸들. 끝도 들어간다
+ */
+export type TableBlock = { top: number, bottom: number, left: number, right: number, };
+
+export type TableCell = { row: number, column: number, };
+
+export type TableColumn = { 
+/**
+ * 제목 줄이 없으면 빈 글자
+ */
+title: string, 
+/**
+ * 숫자만 들어 있는지
+ */
+numeric: boolean, };
+
+export type TableHits = { count: number, 
+/**
+ * 보던 줄에서 가장 가까운 것
+ */
+nearest: number, };
+
+export type TableInfo = { encoding: Encoding, delimiter: Delimiter, header: boolean, columns: Array<TableColumn>, 
+/**
+ * 제목을 뺀 줄 수
+ */
+rows: number, };
+
+/**
+ * 표를 읽는 방법. 비워 둔 것은 스스로 알아낸다
+ */
+export type TableOptions = { encoding: Encoding | null, delimiter: Delimiter | null, 
+/**
+ * 첫 줄이 제목인지
+ */
+header: boolean | null, };
+
+export type TableRow = { 
+/**
+ * 파일에서 몇 번째 줄인지. 제목 줄이 1이다
+ */
+number: number, cells: Array<string>, };
+
+/**
+ * 고른 칸 가운데 숫자만 더한 것. 자릿수가 많아도 틀리지 않게 글자로 보낸다
+ */
+export type TableSum = { count: number, sum: string, average: string, };
+
+/**
+ * 글자 파일의 한 부분
+ */
+export type TextPart = { text: string, encoding: Encoding, 
+/**
+ * 이어서 읽을 자리. 끝까지 읽었으면 없다
+ */
+next: number | null, };
 
 export type TransferMode = "copy" | "move";
 

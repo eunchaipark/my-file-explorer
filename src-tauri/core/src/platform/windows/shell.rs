@@ -204,7 +204,7 @@ pub fn open_with(path: &Path, program: &str) -> Result<()> {
     })
 }
 
-/// ‘다른 프로그램 고르기’. 기본 프로그램도 여기에서 바꾼다.
+/// ‘다른 프로그램 고르기’. 고른 프로그램으로 한 번 연다.
 pub fn choose_program(path: &Path, owner: isize) -> Result<()> {
     let file = shell_item_path(path)?;
     com(|| {
@@ -218,6 +218,11 @@ pub fn choose_program(path: &Path, owner: isize) -> Result<()> {
             done => Ok(done?),
         }
     })
+}
+
+/// 원래 탐색기의 ‘연결 프로그램’ 창. 여기에서 ‘항상’을 누르면 기본 프로그램이 바뀐다.
+pub fn change_program(path: &Path) -> Result<()> {
+    execute(w!("openas"), &shell_item_path(path)?, "", Some(folder_of(path)), false).map_err(|e| e.at(path))
 }
 
 // ── Windows 메뉴와 속성 ───────────────────────────────────────

@@ -4,6 +4,7 @@ mod clipboard;
 mod disks;
 mod files;
 mod locations;
+mod pictures;
 mod registry;
 mod share;
 mod shell;
@@ -19,10 +20,12 @@ pub use files::{
     UncachedReader,
 };
 pub use locations::{locations, network};
+pub use pictures::decode_picture;
 pub use share::{connect, disconnect, forget_password, save_password, saved_password, share_of, space};
 pub use shell::{
-    choose_program, create_shortcut, elevated, empty_trash, icon, open, open_in_explorer, open_terminal, open_website,
-    open_with, programs, recent_files, run_as_admin, shortcut_target, show_menu, show_properties, trash_info,
+    change_program, choose_program, create_shortcut, elevated, empty_trash, icon, open, open_in_explorer,
+    open_terminal, open_website, open_with, programs, recent_files, run_as_admin, shortcut_target, show_menu,
+    show_properties, trash_info,
 };
 pub use templates::{create_from_template, new_shortcut, new_templates};
 

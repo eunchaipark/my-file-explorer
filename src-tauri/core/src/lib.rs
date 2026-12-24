@@ -10,6 +10,7 @@ pub mod model;
 pub mod ops;
 pub mod paths;
 pub mod platform;
+pub mod preview;
 pub mod recent;
 pub mod search;
 pub mod secret;

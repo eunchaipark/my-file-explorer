@@ -2,20 +2,23 @@
 //!
 //! 표준 입력으로 `{id, window, cmd, args}`를 한 줄씩 받아 `{id, ok}`나 `{id, error}`로 답하고,
 //! 알림은 `{window, event, payload}`로, 새로 열린 창은 `{opened}`로 알린다.
+//! 글자가 아닌 답은 `{id, raw}`에 담는다. `{id, file, range}`는 그림과 영상을 달라는 것이다.
 //!
 //! 업데이트는 환경 변수 `EXPLORER_UPDATES`에 적힌 주소에 물어보고, `EXPLORER_UPDATE_KEY`로 서명을 확인한다.
 
-use my_file_explorer_lib::{configure, on_event, save_windows};
+use my_file_explorer_lib::{configure, on_event, preview_reply, save_windows, App};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
     io::{self, BufRead, Write},
     path::PathBuf,
-    process, thread,
+    process,
+    sync::Arc,
+    thread,
     time::Duration,
 };
 use tauri::{
-    ipc::{CallbackFn, InvokeBody},
+    ipc::{CallbackFn, InvokeBody, InvokeResponseBody},
     test::{get_ipc_response, mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY},
     webview::InvokeRequest,
     AppHandle, Listener, Manager,
@@ -77,6 +80,13 @@ fn main() {
 fn answer(handle: &AppHandle<MockRuntime>, line: &str) {
     let mut asked: Value = serde_json::from_str(line).expect("JSON이 아닙니다");
     let id = asked["id"].take();
+    if let Some(path) = asked["file"].as_str() {
+        let reply = preview_reply(&handle.state::<Arc<App>>(), path, asked["range"].as_str());
+        let head = |name: &str| reply.headers().get(name).and_then(|value| value.to_str().ok());
+        let headers = json!({ "content-type": head("content-type"), "content-range": head("content-range") });
+        let (status, raw) = (reply.status().as_u16(), base64(reply.body()));
+        return say(&json!({ "id": id, "status": status, "headers": headers, "raw": raw }));
+    }
     let window = handle.get_webview_window(asked["window"].as_str().unwrap_or_default());
     let result = window.ok_or_else(|| json!("창이 없습니다")).and_then(|window| {
         let request = InvokeRequest {
@@ -90,12 +100,28 @@ fn answer(handle: &AppHandle<MockRuntime>, line: &str) {
             headers: Default::default(),
             invoke_key: INVOKE_KEY.to_string(),
         };
-        get_ipc_response(&window, request).map(|body| body.deserialize::<Value>().unwrap_or_default())
+        get_ipc_response(&window, request)
     });
     say(&match result {
-        Ok(ok) => json!({ "id": id, "ok": ok }),
+        Ok(InvokeResponseBody::Raw(bytes)) => json!({ "id": id, "raw": base64(&bytes) }),
+        Ok(InvokeResponseBody::Json(text)) => {
+            json!({ "id": id, "ok": serde_json::from_str::<Value>(&text).unwrap_or_default() })
+        }
         Err(error) => json!({ "id": id, "error": error }),
     });
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let bits = chunk.iter().fold(0u32, |bits, byte| bits << 8 | u32::from(*byte)) << (8 * (3 - chunk.len()));
+        for at in 0..4 {
+            let letter = LETTERS[(bits >> (18 - 6 * at) & 63) as usize];
+            out.push(if at <= chunk.len() { letter as char } else { '=' });
+        }
+    }
+    out
 }
 
 fn say(line: &Value) {

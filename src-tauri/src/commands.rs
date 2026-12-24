@@ -2,7 +2,7 @@
 
 use crate::{
     app::{emit, no_window},
-    system, update,
+    preview, system, update,
     windows::{self, owner, Dropped},
     App,
 };
@@ -28,15 +28,15 @@ use std::{
 };
 use tauri::{ipc::Invoke, AppHandle, Manager, Runtime, State, WebviewWindow};
 
-type Shared<'a> = State<'a, Arc<App>>;
+pub type Shared<'a> = State<'a, Arc<App>>;
 
 /// 디스크나 Windows가 답할 때까지 기다릴 수 있는 일은 따로 떼어 돌린다. 화면은 멈추지 않는다.
-async fn wait<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+pub async fn wait<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     tauri::async_runtime::spawn_blocking(work).await.map_err(|e| AppError::other(e.to_string()))?
 }
 
 /// 읽거나 여는 것. 연결한 곳이면 먼저 접속한다.
-fn reach(app: &App, path: &str) -> Result<PathBuf> {
+pub fn reach(app: &App, path: &str) -> Result<PathBuf> {
     let path = to_path(path)?;
     app.connections.reach(&path)?;
     Ok(path)
@@ -157,7 +157,7 @@ fn cancel_update(app: Shared) {
 
 // ── 보기 ──────────────────────────────────────────────────────
 
-fn asleep(path: &Path) -> AppError {
+pub fn asleep(path: &Path) -> AppError {
     AppError::new(ErrorCode::NotConnected, "아직 연결하지 않았습니다").at(path)
 }
 
@@ -725,6 +725,7 @@ async fn open<R: Runtime>(handle: AppHandle<R>, app: Shared<'_>, path: String) -
 
 #[tauri::command]
 async fn open_with<R: Runtime>(
+    handle: AppHandle<R>,
     window: WebviewWindow<R>,
     app: Shared<'_>,
     path: String,
@@ -738,9 +739,18 @@ async fn open_with<R: Runtime>(
             None => platform::choose_program(&path, owner),
         }
         .map_err(|e| e.at(&path))?;
-        app.store.add_recent(&path, now_ms())
+        app.store.add_recent(&path, now_ms())?;
+        emit(&handle, CoreEvent::Recent);
+        Ok(())
     })
     .await
+}
+
+/// Windows의 연결 프로그램 창. 여기에서 기본 프로그램을 바꾼다.
+#[tauri::command]
+async fn change_program(app: Shared<'_>, path: String) -> Result<()> {
+    let app = app.inner().clone();
+    wait(move || platform::change_program(&reach(&app, &path)?)).await
 }
 
 #[tauri::command]
@@ -911,6 +921,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         modifiers,
         open,
         open_with,
+        change_program,
         programs,
         run_as_admin,
         open_terminal,
@@ -921,5 +932,18 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         shortcut_target,
         set_settings,
         set_view,
+        preview::preview_file,
+        preview::preview_text,
+        preview::preview_bytes,
+        preview::picture_info,
+        preview::list_archive,
+        preview::open_table,
+        preview::table_rows,
+        preview::sort_table,
+        preview::find_in_table,
+        preview::table_hit,
+        preview::sum_table,
+        preview::copy_table,
+        preview::close_table,
     ]
 }

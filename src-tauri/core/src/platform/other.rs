@@ -367,6 +367,14 @@ pub fn choose_program(_path: &Path, _owner: isize) -> Result<()> {
     windows_only()
 }
 
+pub fn change_program(_path: &Path) -> Result<()> {
+    windows_only()
+}
+
+pub fn decode_picture(path: &Path) -> Result<Vec<u8>> {
+    Err(AppError::unsupported("Windows에서만 볼 수 있는 사진입니다").at(path))
+}
+
 pub fn run_as_admin(_path: &Path) -> Result<()> {
     windows_only()
 }

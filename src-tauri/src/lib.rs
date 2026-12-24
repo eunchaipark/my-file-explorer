@@ -2,11 +2,13 @@
 
 mod app;
 mod commands;
+mod preview;
 mod system;
 mod update;
 mod windows;
 
 pub use app::App;
+pub use preview::reply as preview_reply;
 pub use windows::save as save_windows;
 
 use explorer_core::{
@@ -59,6 +61,13 @@ pub fn configure<R: Runtime>(builder: Builder<R>, data_dir: Option<PathBuf>, fol
             // 목록이 화면에 남아 있어도, 끊긴 곳의 아이콘을 읽으려고 다시 접속하지는 않는다.
             let asleep = app.connections.peek(&path) == Peek::Asleep;
             tauri::async_runtime::spawn_blocking(move || responder.respond(icon(&path, asleep)));
+        })
+        .register_asynchronous_uri_scheme_protocol("preview", |context, request, responder| {
+            let app = context.app_handle().state::<Arc<App>>().inner().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let range = request.headers().get(header::RANGE).and_then(|range| range.to_str().ok());
+                responder.respond(preview_reply(&app, request.uri().path(), range));
+            });
         })
         .setup(move |app| {
             platform::quiet();

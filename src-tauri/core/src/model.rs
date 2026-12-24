@@ -298,6 +298,10 @@ pub struct Settings {
     pub single_click: bool,
     pub compact: bool,
     pub right_panel: bool,
+    /// 오른쪽 패널에 고른 파일의 내용을 보일지
+    pub panel_preview: bool,
+    /// 오른쪽 패널에 고른 파일의 크기와 날짜를 보일지
+    pub panel_info: bool,
     /// 새 버전이 나왔는지 앱이 스스로 물어볼지
     pub check_updates: bool,
     /// 앱을 켤 때 먼저 보일 폴더. 없으면 홈
@@ -318,6 +322,8 @@ impl Default for Settings {
             single_click: false,
             compact: false,
             right_panel: true,
+            panel_preview: true,
+            panel_info: true,
             check_updates: true,
             start_folder: None,
             restore_windows: true,
@@ -327,6 +333,160 @@ impl Default for Settings {
             default_view: FolderView::default(),
         }
     }
+}
+
+/// 글자를 적은 방식
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub enum Encoding {
+    Utf8,
+    /// EUC-KR에 글자를 더한 것. 옛 메모장과 엑셀이 쓴다
+    Cp949,
+    Utf16Le,
+    Utf16Be,
+}
+
+/// 글자 파일의 한 부분
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct TextPart {
+    pub text: String,
+    pub encoding: Encoding,
+    /// 이어서 읽을 자리. 끝까지 읽었으면 없다
+    pub next: Option<u64>,
+}
+
+/// 표에서 칸을 나누는 기호
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub enum Delimiter {
+    Comma,
+    Tab,
+    Semicolon,
+}
+
+/// 표를 읽는 방법. 비워 둔 것은 스스로 알아낸다
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export, export_to = "core.ts")]
+pub struct TableOptions {
+    pub encoding: Option<Encoding>,
+    pub delimiter: Option<Delimiter>,
+    /// 첫 줄이 제목인지
+    pub header: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct TableInfo {
+    pub encoding: Encoding,
+    pub delimiter: Delimiter,
+    pub header: bool,
+    pub columns: Vec<TableColumn>,
+    /// 제목을 뺀 줄 수
+    pub rows: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct TableColumn {
+    /// 제목 줄이 없으면 빈 글자
+    pub title: String,
+    /// 숫자만 들어 있는지
+    pub numeric: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct TableRow {
+    /// 파일에서 몇 번째 줄인지. 제목 줄이 1이다
+    pub number: u32,
+    pub cells: Vec<String>,
+}
+
+/// 고른 칸들. 끝도 들어간다
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct TableBlock {
+    pub top: u32,
+    pub bottom: u32,
+    pub left: u32,
+    pub right: u32,
+}
+
+/// 고른 칸 가운데 숫자만 더한 것. 자릿수가 많아도 틀리지 않게 글자로 보낸다
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct TableSum {
+    pub count: u32,
+    pub sum: String,
+    pub average: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct TableHits {
+    pub count: u32,
+    /// 보던 줄에서 가장 가까운 것
+    pub nearest: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct TableCell {
+    pub row: u32,
+    pub column: u32,
+}
+
+/// 사진을 찍을 때 남은 기록
+#[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct PictureInfo {
+    /// 찍은 곳의 시각. `2024-05-03T14:13:20`
+    pub taken: Option<String>,
+    pub camera: Option<String>,
+    pub lens: Option<String>,
+    /// 조리개 값. f/1.8의 1.8
+    pub aperture: Option<f64>,
+    /// 노출 시간(초)
+    pub exposure: Option<f64>,
+    pub iso: Option<u32>,
+}
+
+/// 압축 파일에 든 것
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct Archive {
+    /// 너무 많으면 앞쪽만 담는다
+    pub entries: Vec<ArchiveEntry>,
+    /// 폴더를 뺀 파일 수
+    pub files: u32,
+    /// 풀었을 때의 크기
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct ArchiveEntry {
+    /// 압축 파일 안에서의 경로. `사진/바다.jpg`
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    /// 압축한 곳의 시각. `2024-05-03T14:13:20`
+    pub modified: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]

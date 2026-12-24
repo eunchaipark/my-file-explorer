@@ -9,6 +9,9 @@ rust-version.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 parking_lot.workspace = true
+csv = "1.4"
+encoding_rs = "0.8"
+kamadak-exif = "0.6"
 notify = "9"
 png = "0.18"
 rusqlite = { version = "0.44", features = ["bundled"] }
@@ -20,6 +23,9 @@ unicode-normalization = "0.1"
 [target.'cfg(windows)'.dependencies]
 # tauri가 쓰는 버전과 맞춘다. 창 핸들 타입을 그대로 주고받는다.
 windows = { version = "0.62", features = [
+  "Foundation",
+  "Graphics_Imaging",
+  "Storage_Streams",
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_NetworkManagement_NetManagement",

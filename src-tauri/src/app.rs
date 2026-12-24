@@ -1,6 +1,6 @@
 //! 모든 창이 함께 쓰는 것.
 
-use crate::{system::System, update::Updates, windows::Windows};
+use crate::{preview::OpenTable, system::System, update::Updates, windows::Windows};
 use explorer_core::{
     connections::Connections,
     error::{AppError, Result},
@@ -31,6 +31,8 @@ pub struct App {
     pub updates: Updates,
     /// 창마다 읽거나 찾는 중인 일. (창, 번호)
     tasks: Mutex<HashMap<(String, u64), Arc<AtomicBool>>>,
+    /// 창마다 미리보기로 펼쳐 둔 표. (창, 번호)
+    pub tables: Mutex<HashMap<(String, u64), Arc<OpenTable>>>,
 }
 
 /// 화면이 그만두라고 할 수 있는 일
@@ -83,8 +85,9 @@ impl App {
                 emit(&sender, event);
             }),
         );
-        let (windows, system, tasks) = (Windows::default(), System::default(), Mutex::default());
-        handle.manage(Arc::new(App { engine, store, connections, windows, system, updates, tasks }));
+        let (windows, system) = (Windows::default(), System::default());
+        let (tasks, tables) = (Mutex::default(), Mutex::default());
+        handle.manage(Arc::new(App { engine, store, connections, windows, system, updates, tasks, tables }));
         crate::system::watch(handle.clone());
         crate::system::tidy(handle.clone());
         crate::update::watch(handle.clone());
@@ -107,6 +110,7 @@ impl App {
     /// 창이 닫히면 그 창이 시킨 일을 모두 그만둔다.
     pub fn forget(&self, window: &str) {
         self.tasks.lock().iter().filter(|(key, _)| key.0 == window).for_each(|(_, c)| c.store(true, Ordering::Relaxed));
+        self.tables.lock().retain(|key, _| key.0 != window);
         self.engine.watcher().set(window, Vec::new());
     }
 }
