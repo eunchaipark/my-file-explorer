@@ -34,6 +34,29 @@ export function explain(error: AppError): string {
   }
 }
 
+/** 미리 보여 주지 못한 까닭 */
+export function explainPreview(error: AppError): string {
+  switch (error.code) {
+    case 'notFound':
+      return '파일을 찾을 수 없습니다';
+    case 'accessDenied':
+      return '이 파일을 열 권한이 없습니다';
+    case 'unsupported':
+      return '미리보기를 지원하지 않는 형식입니다';
+    case 'inUse':
+      return `${error.program ? `${error.program}에서` : '다른 프로그램이'} 사용하고 있어 볼 수 없습니다`;
+    case 'disconnected':
+    case 'notConnected':
+    case 'loginNeeded':
+    case 'wrongPassword':
+    case 'loginRefused':
+    case 'loginConflict':
+      return error.code === 'disconnected' ? explain(error) : explainConnect(error, error.path ?? '');
+    default:
+      return '파일을 읽을 수 없습니다';
+  }
+}
+
 /** 주소에 연결하거나 로그인하지 못한 까닭. `path`는 연결하려던 주소다. */
 export function explainConnect(error: AppError, path: string): string {
   const computer = computerOf(path) || nameOf(path);

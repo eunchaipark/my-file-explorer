@@ -1,11 +1,11 @@
 /** 단축키. 원래 탐색기와 같고 Alt+1~9와 Ctrl+Shift+T만 더했다. 한글 입력 중에도 되도록 글자 대신 자리로 알아본다. */
 
 import * as act from './actions';
-import { togglePanel } from './components/Toolbar';
 import { appWindow } from './lib/host';
-import { openListMenu, refresh, selectAll, VIEW_MODES } from './menus';
+import { openListMenu, openPreviewMenu, refresh, selectAll, VIEW_MODES } from './menus';
 import { changeView, core, viewOf } from './state/core';
-import { shownList } from './state/shown';
+import { closePreview, isPreviewing, openPreview, stepPreview, useViewer } from './state/preview';
+import { focusList, shownList } from './state/shown';
 import * as tabs from './state/tabs';
 import { expandTo } from './state/tree';
 import { useUi } from './state/ui';
@@ -32,14 +32,14 @@ const ANYWHERE: Record<string, Run> = {
   'Ctrl+KeyF': () => search(),
   'Ctrl+KeyE': () => search(),
   F3: () => search(),
-  'Ctrl+KeyL': () => useUi.setState({ typingPath: pane().id }),
-  'Alt+KeyD': () => useUi.setState({ typingPath: pane().id }),
-  F4: () => useUi.setState({ typingPath: pane().id }),
-  'Alt+ArrowLeft': () => tabs.step(pane().id, -1),
+  'Ctrl+KeyL': () => typePath(),
+  'Alt+KeyD': () => typePath(),
+  F4: () => typePath(),
+  'Alt+ArrowLeft': () => back(),
   'Alt+ArrowRight': () => tabs.step(pane().id, 1),
-  'Alt+ArrowUp': () => tabs.goUp(pane().id),
-  'Alt+KeyP': togglePanel,
-  'Alt+Shift+KeyP': togglePanel,
+  'Alt+ArrowUp': () => (isPreviewing() ? closePreview() : tabs.goUp(pane().id)),
+  'Alt+KeyP': () => isPreviewing() || act.togglePart('panelPreview'),
+  'Alt+Shift+KeyP': () => isPreviewing() || act.togglePart('panelInfo'),
   'Ctrl+Shift+KeyE': () => {
     const path = tabs.pathOf(pane());
     if (path) expandTo(path);
@@ -50,11 +50,22 @@ const ANYWHERE: Record<string, Run> = {
   F11: () => void appWindow.isFullscreen().then((on) => appWindow.setFullscreen(!on)),
 };
 
+/** 크게 미리 보는 중이면 목록 대신 미리보기가 그 자리에 있다. */
+const front = () => (isPreviewing() ? '.preview' : `[data-pane="${pane().id}"]`);
+
 const search = () => {
   if (useUi.getState().searching === pane().id) {
-    document.querySelector<HTMLInputElement>(`[data-pane="${pane().id}"] .search input`)?.select();
+    document.querySelector<HTMLInputElement>(`${front()} .search input`)?.select();
   } else useUi.setState({ searching: pane().id });
 };
+
+const typePath = () => {
+  closePreview();
+  useUi.setState({ typingPath: pane().id });
+};
+
+/** 미리 보던 중이면 목록으로, 아니면 앞서 보던 곳으로 */
+const back = () => (isPreviewing() ? closePreview() : tabs.step(pane().id, -1));
 
 /** 목록을 쓰는 중일 때만 되는 것 */
 const IN_LIST: Record<string, Run> = {
@@ -78,7 +89,7 @@ const IN_LIST: Record<string, Run> = {
   'Ctrl+KeyD': () => remove(false),
   'Shift+Delete': () => remove(true),
   'Ctrl+Shift+KeyN': () => dir() && void act.newFolder(dir()!),
-  Backspace: () => tabs.step(pane().id, -1),
+  Backspace: () => back(),
   Escape: () => {
     if (useUi.getState().panelOver) useUi.setState({ panelOver: false });
     else if (pane().selected.size) tabs.setSelection(pane().id, [], pane().cursor);
@@ -88,6 +99,56 @@ const IN_LIST: Record<string, Run> = {
   'Shift+F10': () => menu(),
   ContextMenu: () => menu(),
 };
+
+/** 크게 미리 보는 중일 때 되는 것. 목록에서 되던 것은 이때 되지 않는다. */
+const IN_PREVIEW: Record<string, Run> = {
+  Space: closePreview,
+  Escape: closePreview,
+  Backspace: closePreview,
+  ArrowLeft: () => stepPreview(-1),
+  ArrowUp: () => stepPreview(-1),
+  ArrowRight: () => stepPreview(1),
+  ArrowDown: () => stepPreview(1),
+  PageUp: () => scroll((at, page) => at - page),
+  PageDown: () => scroll((at, page) => at + page),
+  Home: () => scroll(() => 0),
+  End: () => scroll(() => Number.MAX_SAFE_INTEGER),
+  'Ctrl+Equal': () => zoom(1),
+  'Ctrl+Shift+Equal': () => zoom(1),
+  'Ctrl+NumpadAdd': () => zoom(1),
+  Equal: () => zoom(1),
+  'Shift+Equal': () => zoom(1),
+  NumpadAdd: () => zoom(1),
+  'Ctrl+Minus': () => zoom(-1),
+  'Ctrl+NumpadSubtract': () => zoom(-1),
+  Minus: () => zoom(-1),
+  NumpadSubtract: () => zoom(-1),
+  'Ctrl+Digit0': () => zoom(0),
+  'Ctrl+Numpad0': () => zoom(0),
+  Enter: () => void act.openEntries(pane().id, shownEntry()),
+  'Alt+Enter': () => act.showProperties([pane().cursor!]),
+  'Ctrl+KeyC': () => useViewer.getState().viewer?.copy?.()?.(),
+  'Ctrl+Insert': () => useViewer.getState().viewer?.copy?.()?.(),
+  'Ctrl+KeyA': () => useViewer.getState().viewer?.selectAll?.(),
+  'Shift+F10': () => previewMenu(),
+  ContextMenu: () => previewMenu(),
+};
+
+const shownEntry = () => shownList(pane().id)?.entries.filter((entry) => entry.path === pane().cursor) ?? [];
+const zoom = (by: 1 | -1 | 0) => useViewer.getState().viewer?.zoom?.(by);
+
+/** 한 화면씩 넘길 때는 읽던 줄을 놓치지 않게 조금 겹친다. */
+function scroll(to: (at: number, page: number) => number) {
+  const scroller = useViewer.getState().viewer?.scroller?.();
+  if (!scroller) return;
+  const { scrollTop, clientHeight } = scroller;
+  scroller.scrollTo({ top: to(scrollTop, clientHeight - Math.min(80, clientHeight / 4)), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+}
+
+function previewMenu() {
+  const box = document.querySelector('.preview')!.getBoundingClientRect();
+  openPreviewMenu({ x: box.left + 40, y: box.top + 80 }, document.querySelector('.preview')!);
+}
 
 async function open() {
   const entries = act.selectedEntries(pane());
@@ -115,8 +176,8 @@ function menu() {
 function nextArea(by: number) {
   const areas: [string, () => void][] = [
     ['sidebar', () => (document.querySelector<HTMLElement>('.side-item[tabindex="0"]') ?? document.querySelector<HTMLElement>('.side-item'))?.focus()],
-    ['toolbar', () => document.querySelector<HTMLElement>(`[data-pane="${pane().id}"] .toolbar .crumbs button:last-of-type, [data-pane="${pane().id}"] .toolbar .search input`)?.focus()],
-    ['list', () => shownList(pane().id)?.focus()],
+    ['toolbar', () => document.querySelector<HTMLElement>(`${front()} .toolbar .crumbs button:last-of-type, ${front()} .toolbar .search input`)?.focus()],
+    ['list', focusList],
     ['panel', () => document.querySelector<HTMLElement>('.panel button')?.focus()],
   ];
   const now = document.activeElement;
@@ -154,12 +215,14 @@ function moveCursor(event: KeyboardEvent): boolean {
   return true;
 }
 
-/** Ctrl+화살표로 옮긴 다음 스페이스바로 하나씩 고른다. */
-function toggleAtCursor(event: KeyboardEvent): boolean {
+/** 스페이스바. 고른 파일이면 크게 미리 보고, Ctrl+화살표로 옮겨 온 것이면 고른다. Ctrl과 함께 누르면 고르거나 뺀다. */
+function pressSpace(event: KeyboardEvent): boolean {
   const input = event.target as HTMLInputElement;
   const now = pane();
   // 이름을 치는 중의 빈칸은 이름의 일부다.
-  if (event.code !== 'Space' || (input.value ?? '') !== '' || now.cursor === null || isHome()) return false;
+  if (event.code !== 'Space' || (input.value ?? '') !== '' || now.cursor === null) return false;
+  if (!event.ctrlKey && now.selected.has(now.cursor) && openPreview()) return true;
+  if (isHome()) return true;
   const next = new Set(now.selected);
   if (!next.delete(now.cursor) || !event.ctrlKey) next.add(now.cursor);
   tabs.setSelection(now.id, next, now.cursor);
@@ -176,7 +239,7 @@ function byNumber(event: KeyboardEvent): boolean {
     return true;
   }
   if (event.ctrlKey && event.shiftKey) {
-    const path = dir();
+    const path = isPreviewing() ? null : dir();
     if (path && VIEW_MODES[n]) changeView(path, { mode: VIEW_MODES[n][0] });
     return true;
   }
@@ -205,21 +268,30 @@ function onKey(event: KeyboardEvent) {
   else if (composed.code === event.code && event.timeStamp - composed.time < 40) return;
 
   const key = chord(event);
+  const previewing = isPreviewing();
   const typing = target.matches('input:not(.typed)');
   const onButton = !typing && target.matches('button, .side-item') && target.matches(':focus-visible') && (event.code === 'Enter' || event.code === 'Space');
-  const run = ANYWHERE[key] ?? (typing ? undefined : IN_LIST[key]);
   if (onButton) return;
+  const run = ANYWHERE[key];
   if (run) run(event);
   else if (byNumber(event)) { /* 번호로 여는 것 */ }
-  else if (typing || !(moveCursor(event) || toggleAtCursor(event))) return;
+  else if (typing) return;
+  else if (previewing) {
+    if (!useViewer.getState().viewer?.key?.(key, event)) {
+      if (!IN_PREVIEW[key]) return;
+      IN_PREVIEW[key](event);
+    }
+  } else if (IN_LIST[key]) IN_LIST[key](event);
+  else if (!(moveCursor(event) || pressSpace(event))) return;
   event.preventDefault();
 }
 
-/** Ctrl+마우스 휠로 아이콘 크기와 보기 방식을 바꾼다. */
+/** Ctrl+마우스 휠로 아이콘 크기와 보기 방식을 바꾼다. 미리 보는 중이면 확대하고 축소한다. */
 let wheel = 0;
 function onWheel(event: WheelEvent) {
   if (!event.ctrlKey) return;
   event.preventDefault();
+  if (isPreviewing()) return useViewer.getState().viewer?.wheel?.(event);
   const path = dir();
   wheel += event.deltaY;
   if (!path || Math.abs(wheel) < 60) return;
@@ -233,7 +305,8 @@ function onWheel(event: WheelEvent) {
 function onMouseButton(event: MouseEvent) {
   if (event.button !== 3 && event.button !== 4) return;
   event.preventDefault();
-  tabs.step(pane().id, event.button === 3 ? -1 : 1);
+  if (event.button === 3) back();
+  else tabs.step(pane().id, 1);
 }
 
 export function listenToKeys() {

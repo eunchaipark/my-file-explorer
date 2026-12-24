@@ -4,6 +4,7 @@ import { Dock } from './components/Dock';
 import { DragLayer } from './components/DragLayer';
 import { Menu } from './components/Menu';
 import { PaneView } from './components/Pane';
+import { Preview } from './components/preview/Preview';
 import { RightPanel } from './components/RightPanel';
 import { Sidebar } from './components/Sidebar';
 import { TitleBar, titleOf } from './components/TitleBar';
@@ -11,7 +12,7 @@ import { Tooltip } from './components/Tooltip';
 import { useDrag } from './drag';
 import { fadeAway, PANEL, play } from './lib/motion';
 import { useCore } from './state/core';
-import { activeTab, placeOf, tabPane, useTabs } from './state/tabs';
+import { activeTab, placeOf, previewed, tabPane, useTabs } from './state/tabs';
 import { useUi } from './state/ui';
 
 export function App({ onReady }: { onReady: () => void }) {
@@ -20,6 +21,9 @@ export function App({ onReady }: { onReady: () => void }) {
   const panelOver = useUi((state) => state.panelOver);
   const draggingTab = useDrag((state) => state.payload?.kind === 'tab' && !state.outside);
   const split = (tab?.panes.length ?? 0) > 1;
+  const previewing = useTabs((state) => previewed(state) !== null);
+  // 나란히 보거나 크게 미리 보는 동안에는 오른쪽 패널을 접는다.
+  const alone = !split && !previewing;
 
   const title = useTabs((state) => (state.tabs.length ? titleOf(useCore.getState(), placeOf(tabPane(activeTab(state), state))).name : ''));
   useEffect(() => void (document.title = title), [title]);
@@ -33,11 +37,12 @@ export function App({ onReady }: { onReady: () => void }) {
   if (!tab) return null;
   return (
     <div className="app">
-      <div className="shell" data-panel={(showPanel && !split) || undefined} data-over-panel={(panelOver && !split) || undefined}>
+      <div className="shell" data-panel={(showPanel && alone) || undefined} data-over-panel={(panelOver && alone) || undefined}>
         <TitleBar />
         <Sidebar />
         <main ref={main} className="main" data-drop-main="">
-          {tab.panes.map((id) => <PaneView key={id} id={id} split={split} />)}
+          {tab.panes.map((id) => <PaneView key={id} id={id} split={split} covered={previewing} />)}
+          <Preview />
           {draggingTab && !split && <SplitZone />}
           <Dock />
         </main>

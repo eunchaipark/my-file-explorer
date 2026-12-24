@@ -3,7 +3,7 @@
 import { create } from 'zustand';
 import type { Entry, FolderView, SearchProgress } from '../bindings/core';
 import { host, nextId } from '../lib/host';
-import { isInside, pathKey, samePath, serverOf } from '../lib/paths';
+import { isInside, parentOf, pathKey, samePath, serverOf } from '../lib/paths';
 import { changeView, core, trail, viewOf, type CoreState } from './core';
 import { readDir, setShown, useDirs } from './dirs';
 
@@ -49,6 +49,8 @@ export interface Pane {
   anchor: string | null;
   query: string;
   found: Found | null;
+  /** `cursor`가 가리키는 파일을 크게 미리 보는 중인지 */
+  preview: boolean;
 }
 
 export interface Tab {
@@ -103,6 +105,12 @@ export const activeTab = (tabs = state()): Tab => tabs.tabs.find((tab) => tab.id
 export const activePane = (tabs = state()): Pane => tabs.panes[activeTab(tabs).focus]!;
 export const tabPane = (tab: Tab, tabs = state()): Pane => tabs.panes[tab.focus]!;
 
+/** 작업 영역을 덮고 있는 큰 미리보기의 파일. 미리 보는 중이 아니면 null */
+export function previewed(tabs = state()): string | null {
+  const pane = tabs.tabs.length ? activePane(tabs) : null;
+  return pane?.preview ? pane.cursor : null;
+}
+
 // ── 만들기와 저장 ─────────────────────────────────────────────
 
 const orderOf = ({ sort, descending, group }: FolderView): Order => ({ sort, descending, group });
@@ -115,7 +123,7 @@ function makePane(visits: Visit[], at: number): Pane {
   const now = visits[at]!;
   const pane: Pane = {
     id: id(), visits, at, turn: 0, motion: null,
-    selected: new Set(now.selected), cursor: now.cursor, anchor: now.cursor, query: '', found: null,
+    selected: new Set(now.selected), cursor: now.cursor, anchor: now.cursor, query: '', found: null, preview: false,
   };
   scrolls.set(pane.id, now.scroll);
   return pane;
@@ -199,8 +207,11 @@ export function watchExpanded(paths: string[]) {
 }
 
 function watchShown() {
-  const open = Object.values(state().panes).map(pathOf).filter((path) => path !== null);
-  setShown([...open, ...expanded]);
+  const panes = Object.values(state().panes);
+  const open = panes.map(pathOf).filter((path) => path !== null);
+  // 홈이나 찾은 결과에서 미리 보는 파일은 들어 있는 폴더를 열어 두지 않았어도 바뀌면 알아야 한다.
+  const beside = panes.filter((pane) => pane.preview).map((pane) => parentOf(pane.cursor ?? '')).filter((path) => path !== null);
+  setShown([...open, ...expanded, ...beside]);
 }
 
 // ── 탭 ────────────────────────────────────────────────────────
@@ -371,7 +382,7 @@ function arrive(pane: Pane, at: number, visits: Visit[], motion: Pane['motion'])
   scrolls.set(pane.id, now.scroll);
   const next = {
     visits, at, motion, turn: pane.turn + 1,
-    selected: new Set(now.selected), cursor: now.cursor, anchor: now.cursor, query: '', found: null,
+    selected: new Set(now.selected), cursor: now.cursor, anchor: now.cursor, query: '', found: null, preview: false,
   };
   change(pane.id, next);
   load({ ...pane, ...next });
@@ -382,6 +393,7 @@ export function go(paneId: string, place: Place, select: string[] = []) {
   if (!before) return;
   if (samePlace(placeOf(before), place)) {
     // 같은 폴더를 다시 누르면 새로 읽기만 한다.
+    if (before.preview) setPreview(paneId, false);
     if (before.found || before.query) setQuery(paneId, '');
     if (select.length) setSelection(paneId, select, select[0]!);
     return load(before);
@@ -491,13 +503,16 @@ export function setSelection(paneId: string, paths: Iterable<string>, cursor?: s
   change(paneId, { selected: selected.size ? selected : NOTHING, cursor: at, anchor: anchor === undefined ? at : anchor });
 }
 
+/** 고른 파일을 크게 미리 보거나, 보던 목록으로 돌아간다. */
+export const setPreview = (paneId: string, preview: boolean) => change(paneId, { preview });
+
 // ── 찾기 ──────────────────────────────────────────────────────
 
 export function setQuery(paneId: string, query: string) {
   const pane = state().panes[paneId];
   if (!pane) return;
   stopSearch(pane);
-  change(paneId, { query, found: null, selected: NOTHING, cursor: null, anchor: null, ...(pane.found && { motion: 'fade' }) });
+  change(paneId, { query, found: null, selected: NOTHING, cursor: null, anchor: null, preview: false, ...(pane.found && { motion: 'fade' }) });
 }
 
 /** 하위 폴더까지 찾는다. 찾는 대로 목록에 더해진다. */

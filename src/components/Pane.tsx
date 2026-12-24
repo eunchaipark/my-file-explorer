@@ -37,14 +37,15 @@ const TEXT: Record<Exclude<SortKey, 'name'>, Pick<ListColumn, 'text' | 'tip' | '
 
 const label = (key: SortKey) => SORT_KEYS.find(([sort]) => sort === key)![1];
 
-export function PaneView({ id, split }: { id: string; split: boolean }) {
+/** `covered`는 큰 미리보기에 덮여 있는지. 그동안은 누르거나 키보드로 갈 수 없다. */
+export function PaneView({ id, split, covered }: { id: string; split: boolean; covered: boolean }) {
   const pane = useTabs((state) => state.panes[id]);
   if (!pane) return null;
   const place = placeOf(pane);
   // 옮길 때마다 새로 그려서 스크롤이 섞이지 않게 하고, 들어오는 움직임을 보여 준다.
   const key = `${pane.turn}${pane.found ? 'found' : ''}`;
   return (
-    <section className="pane" data-area="list" data-pane={id} data-motion={pane.motion ?? undefined} onPointerDownCapture={() => focusPane(id)}>
+    <section className="pane" data-area="list" data-pane={id} data-motion={pane.motion ?? undefined} inert={covered} onPointerDownCapture={() => focusPane(id)}>
       <Toolbar pane={pane} split={split} />
       {pane.found || place.kind === 'folder' ? <Folder key={key} pane={pane} split={split} />
         : place.kind === 'home' ? <Home key={key} pane={pane} />

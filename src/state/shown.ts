@@ -18,8 +18,18 @@ export interface ShownList {
 
 const lists = new Map<string, ShownList>();
 
+/** 목록을 덮고 있는 큰 미리보기. 그동안은 목록 대신 포커스를 받는다. */
+let cover: (() => void) | null = null;
+
+export function coverList(focus: () => void): () => void {
+  cover = focus;
+  return () => {
+    if (cover === focus) cover = null;
+  };
+}
+
 /** 메뉴나 입력 창이 닫히면 쓰던 목록으로 포커스를 돌려준다. */
-export const focusList = () => lists.get(activePane().id)?.focus();
+export const focusList = () => (cover ? cover() : lists.get(activePane().id)?.focus());
 
 /** 떠 있던 것이 사라진 뒤에 부른다. 그 사이에 이름 입력칸처럼 다른 것이 포커스를 받았으면 그대로 둔다. */
 export function returnFocus() {

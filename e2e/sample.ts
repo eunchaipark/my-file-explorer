@@ -107,7 +107,7 @@ const VIEW: FolderView = {
 
 const SETTINGS: Settings = {
   showHidden: false, showProtected: false, showExtensions: true, showCheckboxes: false, singleClick: false, compact: false,
-  rightPanel: true, checkUpdates: true, startFolder: null, restoreWindows: true, defaultView: VIEW,
+  rightPanel: true, panelPreview: true, panelInfo: true, checkUpdates: true, startFolder: null, restoreWindows: true, defaultView: VIEW,
   sidebar: (['favorites', 'connections', 'places'] as const).map((id) => ({ id, collapsed: false, hidden: false })),
 };
 
@@ -178,6 +178,8 @@ export function sample(change: Partial<Boot> = {}, answers: Answers = {}): Core 
       recent(`${HOME}\\Pictures`, '가족 사진.jpg', day(2, 11)), recent(`${HOME}\\Downloads`, '글꼴 모음.zip', day(3)),
       recent(`${HOME}\\Documents`, '제주 일정.hwp', day(4)), recent(`${HOME}\\Documents`, `${LONG}.xlsx`, day(700)),
     ],
+    preview_file: ({ path }: { path: string }) => answer.entry!({ path } as never),
+    picture_info: () => ({ taken: '2026-10-18T14:13:00', camera: 'Galaxy S24', lens: null, aperture: 1.8, exposure: 1 / 120, iso: 50 }),
     trash_entries: () => [
       { id: 't1', name: '지난 시안.png', originalFolder: SITE, deleted: ago(30), isDir: false, size: 2 * MB },
       { id: 't2', name: `${LONG}.docx`, originalFolder: `${HOME}\\Documents`, deleted: day(9), isDir: false, size: 1.2 * MB },
@@ -200,7 +202,13 @@ export function sample(change: Partial<Boot> = {}, answers: Answers = {}): Core 
     emit,
     listen: (_, handle) => void listeners.push(handle),
     invoke: async (_, cmd, args) => answer[cmd]?.(args as never) ?? null,
+    file: async () => ({ status: 200, headers: { 'content-type': 'image/svg+xml' }, body: Buffer.from(PICTURE) }),
   };
 }
+
+/** 그림을 달라고 하면 주는 것 */
+const PICTURE = `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 16 10">
+  <path fill="#E8E8ED" d="M0 0h16v10H0z"/><path fill="#AEAEB2" d="m0 10 5-6 4 4 2-2 5 4z"/><circle cx="12" cy="3" r="1" fill="#C7C7CC"/>
+</svg>`;
 
 export { HOME, NAS, PHONE, PHOTOS, SITE };

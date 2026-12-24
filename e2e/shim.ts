@@ -9,6 +9,19 @@ export interface Core {
   invoke(window: string, cmd: string, args: Record<string, unknown>): Promise<unknown>;
   /** 이 창에 보내는 알림을 받는다. */
   listen(window: string, handle: (event: string, payload: unknown) => void): void;
+  /** `preview` 주소로 그림이나 영상을 달라고 했을 때. `path`는 주소에 적힌 그대로다. */
+  file(path: string, range: string | null): Promise<Reply>;
+}
+
+/** 글자가 아닌 답. 화면에는 `ArrayBuffer`로 간다. */
+export class Raw {
+  constructor(readonly base64: string) {}
+}
+
+export interface Reply {
+  status: number;
+  headers: Record<string, string | null>;
+  body: Buffer;
 }
 
 function install(label: string) {
@@ -62,9 +75,13 @@ function install(label: string) {
         calls.push({ cmd, args });
         if (cmd in own) return own[cmd]!(args);
         if (cmd.startsWith('plugin:')) return null;
-        const answer = await (window as unknown as { __core: (cmd: string, args: unknown) => Promise<{ ok?: unknown; error?: unknown }> }).__core(cmd, args);
+        const answer = await (window as unknown as { __core: (cmd: string, args: unknown) => Promise<{ ok?: unknown; raw?: string; error?: unknown }> }).__core(cmd, args);
         if ('error' in answer) throw answer.error;
-        return answer.ok;
+        if (answer.raw === undefined) return answer.ok;
+        const letters = atob(answer.raw);
+        const bytes = new Uint8Array(letters.length);
+        for (let i = 0; i < bytes.length; i++) bytes[i] = letters.charCodeAt(i);
+        return bytes.buffer;
       },
     },
   });
@@ -77,7 +94,13 @@ export const settled = (page: Page) => page.evaluate(() => Promise.all(document.
 
 export async function connect(page: Page, core: Core, label = 'w1') {
   await page.exposeFunction('__core', (cmd: string, args: Record<string, unknown>) =>
-    core.invoke(label, cmd, args).then((ok) => ({ ok: ok ?? null }), (error) => ({ error })));
+    core.invoke(label, cmd, args).then((ok) => (ok instanceof Raw ? { raw: ok.base64 } : { ok: ok ?? null }), (error) => ({ error })));
+  await page.route('http://preview.localhost/**', async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const { status, headers, body } = await core.file(pathname, route.request().headers().range ?? null);
+    const given = Object.entries(headers).filter((head): head is [string, string] => head[1] !== null);
+    await route.fulfill({ status, headers: Object.fromEntries(given), body }).catch(() => {});
+  });
   await page.addInitScript(install, label);
   core.listen(label, (event, payload) => {
     if (page.isClosed()) return;

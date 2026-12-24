@@ -1,8 +1,8 @@
 import { ArrowUp, ChevronLeft, ChevronRight, Ellipsis, LayoutGrid, List, PanelRight, Search, X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
-import { isNarrow } from '../actions';
+import { togglePanel } from '../actions';
 import { openMoreMenu } from '../menus';
-import { changeSettings, changeView, core, useCore, viewOf } from '../state/core';
+import { changeView, useCore, viewOf } from '../state/core';
 import { focusList } from '../state/shown';
 import { folderOf, focusPane, goUp, parentPlace, placeOf, searchDeep, setQuery, step, type Pane } from '../state/tabs';
 import { useUi } from '../state/ui';
@@ -13,12 +13,6 @@ const VIEWS = [
   { value: 'details', label: '목록으로 보기', icon: List },
   { value: 'large', label: '아이콘으로 보기', icon: LayoutGrid },
 ] as const;
-
-/** 접혀 있으면 열고, 열려 있으면 접는다. 창이 좁을 때는 목록 위에 잠깐 띄운다. */
-export function togglePanel() {
-  if (isNarrow()) useUi.setState((state) => ({ panelOver: !state.panelOver }));
-  else changeSettings({ rightPanel: !core().settings.rightPanel });
-}
 
 export function Toolbar({ pane, split }: { pane: Pane; split: boolean }) {
   const place = placeOf(pane);
@@ -50,7 +44,7 @@ export function Toolbar({ pane, split }: { pane: Pane; split: boolean }) {
           void openMoreMenu(pane.id, { x, y, width, height });
         }}
       />
-      {!split && <IconButton icon={PanelRight} label="오른쪽 패널" keys="Alt+P" onClick={togglePanel} />}
+      {!split && <IconButton icon={PanelRight} label="오른쪽 패널" onClick={togglePanel} />}
     </div>
   );
 }

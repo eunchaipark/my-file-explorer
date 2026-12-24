@@ -5,22 +5,33 @@ import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import type {
   Address,
   AppError,
+  Archive,
   Boot,
   Connection,
   ConnectionDraft,
   CoreEvent,
   Decision,
+  Encoding,
   Entry,
   FolderView,
   FrequentFolder,
   LoginDraft,
   Modifiers,
   NewTemplate,
+  PictureInfo,
   Programs,
   RecentItem,
   Resolved,
   Settings,
   ShortcutTarget,
+  TableBlock,
+  TableCell,
+  TableHits,
+  TableInfo,
+  TableOptions,
+  TableRow,
+  TableSum,
+  TextPart,
   TransferMode,
   TrashEntry,
 } from '../bindings/core';
@@ -79,6 +90,24 @@ export const host = {
   folderSize: (id: number, path: string) => ask<void>('folder_size', { id, path }),
   search: (id: number, root: string, text: string, includeHidden: boolean) =>
     ask<void>('search_in', { id, root, text, includeHidden }),
+
+  // 미리보기. 첫 번째 것만 새로 접속하거나 로그인을 묻는다. `id`와 `task`는 그만둘 때 `cancel`에 넘기는 번호다.
+  previewFile: (path: string) => ask<Entry>('preview_file', { path }),
+  previewText: (id: number, path: string, encoding: Encoding | null, from: number) =>
+    invoke<TextPart>('preview_text', { id, path, encoding, from }),
+  previewBytes: (path: string, from: number, to: number) => invoke<ArrayBuffer>('preview_bytes', { path, from, to }),
+  pictureInfo: (path: string) => invoke<PictureInfo>('picture_info', { path }),
+  listArchive: (path: string) => invoke<Archive>('list_archive', { path }),
+  /** 다 본 표는 `closeTable`로 덮는다. 나머지는 모두 여기서 준 번호로 부른다. */
+  openTable: (id: number, path: string, options: TableOptions) => invoke<TableInfo>('open_table', { id, path, options }),
+  tableRows: (id: number, from: number, count: number) => invoke<TableRow[]>('table_rows', { id, from, count }),
+  sortTable: (id: number, task: number, column: number | null, descending: boolean) =>
+    invoke<void>('sort_table', { id, task, column, descending }),
+  findInTable: (id: number, task: number, query: string, from: number) => invoke<TableHits>('find_in_table', { id, task, query, from }),
+  tableHit: (id: number, at: number) => invoke<TableCell | null>('table_hit', { id, at }),
+  sumTable: (id: number, task: number, block: TableBlock) => invoke<TableSum>('sum_table', { id, task, block }),
+  copyTable: (id: number, block: TableBlock, titles: boolean) => invoke<string>('copy_table', { id, block, titles }),
+  closeTable: (id: number) => invoke<void>('close_table', { id }),
 
   // 최근 파일과 자주 가는 폴더
   recentFiles: () => invoke<RecentItem[]>('recent_files'),
@@ -143,6 +172,8 @@ export const host = {
   open: (path: string) => ask<void>('open', { path }),
   openWith: (path: string, program: string | null) => ask<void>('open_with', { path, program }),
   programs: (path: string) => invoke<Programs>('programs', { path }),
+  /** 이 종류의 파일을 늘 어떤 프로그램으로 열지 Windows가 묻는다. */
+  changeProgram: (path: string) => ask<void>('change_program', { path }),
   runAsAdmin: (path: string) => ask<void>('run_as_admin', { path }),
   openTerminal: (dir: string) => ask<void>('open_terminal', { dir }),
   openWebsite: (url: string) => invoke<void>('open_website', { url }),
@@ -165,6 +196,9 @@ export const onCore = (handle: (event: CoreEvent) => void) =>
 
 /** 실행 파일과 바로 가기의 아이콘 주소. 파일이 바뀌면 새로 읽도록 시각을 붙인다. */
 export const iconUrl = (path: string, modified: number) => `${convertFileSrc(path, 'icon')}?v=${modified}`;
+
+/** 그림과 영상의 주소. 파일이 바뀌면 새로 읽도록 시각을 붙인다. */
+export const previewUrl = (path: string, modified = 0) => `${convertFileSrc(path, 'preview')}?v=${modified}`;
 
 let lastId = 0;
 /** 읽거나 찾는 일에 붙이는 번호. 그만둘 때 쓴다. */

@@ -6,7 +6,7 @@ import { isShortcut } from './lib/kinds';
 import { explain, explainConnect } from './lib/messages';
 import { computerOf, isInside, isLinux, nameOf, parentOf, pathKey, samePath } from './lib/paths';
 import { askLogin, mayChange, needsLogin } from './state/connections';
-import { connectionOf, core, diskOf, isFavorite, isRemote } from './state/core';
+import { changeSettings, connectionOf, core, diskOf, isFavorite, isRemote } from './state/core';
 import { readDir, useDirs } from './state/dirs';
 import { startMeasuring } from './state/places';
 import { textScale } from './state/scale';
@@ -375,4 +375,25 @@ export const openTerminal = (dir: string) => void host.openTerminal(dir).catch(r
 export function measureFolder(path: string) {
   startMeasuring(path);
   if (!core().settings.rightPanel || isNarrow()) useUi.setState({ panelOver: true });
+}
+
+// ── 오른쪽 패널 ───────────────────────────────────────────────
+
+export const isPanelOpen = () => (isNarrow() ? useUi.getState().panelOver : core().settings.rightPanel);
+
+/** 창이 좁을 때는 목록 위에 잠깐 띄운다. */
+function showPanel(on: boolean) {
+  if (isNarrow()) useUi.setState({ panelOver: on });
+  else void changeSettings({ rightPanel: on });
+}
+
+export const togglePanel = () => showPanel(!isPanelOpen());
+
+/** 패널에 보이는 것 하나를 켜고 끈다. 접혀 있으면 그것을 켜서 열고, 둘 다 끄면 접는다. */
+export function togglePart(part: 'panelPreview' | 'panelInfo') {
+  const { panelPreview, panelInfo } = core().settings;
+  const next = { panelPreview, panelInfo, [part]: !isPanelOpen() || !core().settings[part] };
+  if (!next.panelPreview && !next.panelInfo) return showPanel(false);
+  void changeSettings(next);
+  showPanel(true);
 }

@@ -88,6 +88,28 @@ export function join(dir: string, name: string): string {
   return /[\\/]$/.test(dir) ? dir + name : dir + separator() + name;
 }
 
+/**
+ * 문서에 적힌 상대 경로가 가리키는 파일. `folder`는 그 문서가 있는 폴더다.
+ * 인터넷 주소나 다른 드라이브처럼 이 폴더에서 이어지지 않는 것은 null이고, `..`로 드라이브 밖까지 나가지 못한다.
+ */
+export function resolveRelative(folder: string, link: string): string | null {
+  const [text] = link.split(/[?#]/);
+  let relative = text!;
+  try {
+    relative = decodeURIComponent(relative);
+  } catch {
+    // %가 그대로 적힌 이름이다.
+  }
+  if (!relative || /^([a-z][a-z\d+.-]*:|[\\/])/i.test(relative)) return null;
+  const top = volumeOf(folder);
+  let at = folder;
+  for (const part of relative.split(/[\\/]+/)) {
+    if (part === '..') at = samePath(at, top) ? at : (parentOf(at) ?? at);
+    else if (part && part !== '.') at = join(at, part);
+  }
+  return at;
+}
+
 /** 이름과 확장자(점 포함). 폴더와 `.gitignore`는 통째로 이름이다. */
 export function splitName(name: string, isDir: boolean): [string, string] {
   const dot = name.lastIndexOf('.');

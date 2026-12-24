@@ -5,7 +5,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { connect, settled, type Core } from './shim';
+import { connect, Raw, settled, type Core, type Reply } from './shim';
 
 /** 속도를 잴 때는 `E2E_BUILD=release`로 배포용 빌드를 쓴다. */
 const HOST = join(import.meta.dirname, '../src-tauri/target', process.env.E2E_BUILD ?? 'debug', 'examples/e2e');
@@ -30,24 +30,31 @@ class Host implements Core {
     });
     this.process.stderr.on('data', (text) => void (this.errors += text));
     createInterface({ input: this.process.stdout }).on('line', (line) => {
-      const said = JSON.parse(line) as { id?: number; ok?: unknown; error?: unknown; opened?: string; window?: string; event?: string; payload?: unknown };
+      const said = JSON.parse(line) as {
+        id?: number; ok?: unknown; error?: unknown; raw?: string; status?: number; headers?: Reply['headers'];
+        opened?: string; window?: string; event?: string; payload?: unknown;
+      };
       if (said.opened) this.windows.push(said.opened);
       else if (said.id !== undefined) {
         const waiting = this.waiting.get(said.id)!;
         this.waiting.delete(said.id);
         if ('error' in said) waiting.reject(said.error);
-        else waiting.resolve(said.ok);
+        else if (said.status) waiting.resolve({ status: said.status, headers: said.headers!, body: Buffer.from(said.raw!, 'base64') } satisfies Reply);
+        else waiting.resolve(said.raw === undefined ? said.ok : new Raw(said.raw));
       } else for (const listener of this.listeners.get(said.window!) ?? []) listener(said.event!, said.payload);
     });
   }
 
-  invoke(window: string, cmd: string, args: Record<string, unknown> = {}): Promise<unknown> {
+  private ask(what: object): Promise<unknown> {
     const id = this.next++;
     return new Promise((resolve, reject) => {
       this.waiting.set(id, { resolve, reject });
-      this.process.stdin.write(`${JSON.stringify({ id, window, cmd, args })}\n`);
+      this.process.stdin.write(`${JSON.stringify({ id, ...what })}\n`);
     });
   }
+
+  invoke = (window: string, cmd: string, args: Record<string, unknown> = {}) => this.ask({ window, cmd, args });
+  file = (path: string, range: string | null) => this.ask({ file: path, range }) as Promise<Reply>;
 
   listen(window: string, handle: Listener) {
     this.listeners.set(window, [...(this.listeners.get(window) ?? []), handle]);
@@ -79,8 +86,8 @@ export class App {
 
   path = (...parts: string[]) => join(this.home, ...parts);
 
-  /** `{ '문서/가.txt': '내용', '빈 폴더/': '' }`처럼 한꺼번에 만든다. */
-  files(tree: Record<string, string | number>) {
+  /** `{ '문서/가.txt': '내용', '빈 폴더/': '' }`처럼 한꺼번에 만든다. 수를 적으면 그만큼의 빈 파일이다. */
+  files(tree: Record<string, string | number | Uint8Array>) {
     for (const [name, content] of Object.entries(tree)) {
       const path = this.path(name);
       if (name.endsWith('/')) mkdirSync(path, { recursive: true });

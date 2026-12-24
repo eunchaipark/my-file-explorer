@@ -7,6 +7,7 @@ import './styles/pane.css';
 import './styles/list.css';
 import './styles/home.css';
 import './styles/overlay.css';
+import './styles/preview.css';
 
 import { createRoot } from 'react-dom/client';
 import { App } from './App';

@@ -1,10 +1,10 @@
 /** 우클릭 메뉴. 누른 곳에 맞는 항목을 고른다. */
 
 import {
-  AppWindow, ArrowDown, ArrowUp, ArrowUpDown, Calculator, Check, ClipboardPaste, Columns2, Copy, CopyPlus, Download, ExternalLink,
+  AppWindow, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpDown, Calculator, Check, ClipboardPaste, Columns2, Copy, CopyPlus, Download, ExternalLink,
   FileSymlink, FilePlus, FolderOpen, FolderPlus, Group, History, LayoutGrid, Link, ListChecks, Network,
-  Pencil, Pin, PinOff, Plus, RefreshCw, RotateCcw, Rows3, Scissors, Settings2, ShieldCheck, SlidersHorizontal,
-  SquareTerminal, Star, StarOff, Trash2, Undo2, Unplug, X, Ellipsis, EyeOff,
+  PanelRightClose, Pencil, Pin, PinOff, Plus, RefreshCw, RotateCcw, Rows3, Scissors, Settings2, ShieldCheck, SlidersHorizontal,
+  SquareTerminal, Star, StarOff, Trash2, Undo2, Unplug, X, Ellipsis, EyeOff, ZoomIn, ZoomOut,
 } from 'lucide-react';
 import * as act from './actions';
 import type {
@@ -14,11 +14,12 @@ import type {
 import { host } from './lib/host';
 import { toward } from './lib/format';
 import { isProgram, isShortcut, kindOf } from './lib/kinds';
-import { menu, type MenuItem } from './lib/menu';
-import { isLinux, parentOf, samePath, serverOf, volumeOf } from './lib/paths';
+import { menu, type MenuEntry, type MenuItem } from './lib/menu';
+import { isLinux, nameOf, parentOf, samePath, serverOf, volumeOf } from './lib/paths';
 import { changeSettings, changeView, connectionOf, core, isFavorite, isRemote, placeName } from './state/core';
 import { readDir } from './state/dirs';
 import { programsOf, refreshHome, refreshTrash } from './state/places';
+import { canStep, closePreview, stepPreview, useViewer } from './state/preview';
 import { shownList } from './state/shown';
 import * as tabs from './state/tabs';
 import type { Pane, Place, Tab } from './state/tabs';
@@ -113,21 +114,26 @@ const trashItem = (paths: string[]): MenuItem | false => !locked(paths) && {
 
 // ── 목록 ──────────────────────────────────────────────────────
 
+/** 이 파일을 열 수 있는 프로그램. 기본으로 여는 것이 맨 위다. */
+export function programChoices(path: string, found: Programs): MenuEntry[] {
+  const { icon } = kindOf({ name: nameOf(path), isDir: false });
+  const pick = (program: string | null) => () => void host.openWith(path, program).catch(report);
+  return menu(
+    found.default && { label: `${toward(found.default.name)} 열기`, icon, keys: '기본', run: pick(found.default.id) },
+    ...found.others.map((program): MenuItem => ({ label: `${toward(program.name)} 열기`, icon, run: pick(program.id) })),
+    '-',
+    { label: '다른 프로그램 고르기', icon: AppWindow, run: pick(null) },
+    { label: '기본 프로그램 바꾸기', icon: ArrowLeftRight, run: () => void host.changeProgram(path).catch(report) },
+  );
+}
+
 async function programItems(path: string): Promise<{ open: string; others: MenuItem }> {
   // 처음 여는 종류라 오래 걸리면 이름 없이 먼저 보여 준다.
   const late = new Promise<Programs>((resolve) => setTimeout(resolve, 150, { default: null, others: [] }));
   const found = await Promise.race([programsOf(path), late]);
-  const pick = (program: string | null) => () => void host.openWith(path, program).catch(report);
   return {
     open: found.default ? `${toward(found.default.name)} 열기` : '열기',
-    others: {
-      label: '다른 프로그램', icon: AppWindow,
-      items: menu(
-        ...found.others.map((program): MenuItem => ({ label: program.name, run: pick(program.id) })),
-        '-',
-        { label: '프로그램 고르기', run: pick(null) },
-      ),
-    },
+    others: { label: '다른 프로그램', icon: AppWindow, items: programChoices(path, { ...found, default: null }) },
   };
 }
 
@@ -199,6 +205,19 @@ export const SORT_KEYS: [SortKey, string][] = [
   ['name', '이름'], ['modified', '수정한 날짜'], ['created', '만든 날짜'], ['kind', '종류'], ['size', '크기'],
 ];
 
+/** 오른쪽 패널에 보일 것 */
+const panelItems = (): MenuItem[] => {
+  const { settings } = core();
+  const open = act.isPanelOpen();
+  return [
+    { label: '파일 미리보기', keys: 'Alt+P', checked: open && settings.panelPreview, run: () => act.togglePart('panelPreview') },
+    { label: '파일 정보', keys: 'Alt+Shift+P', checked: open && settings.panelInfo, run: () => act.togglePart('panelInfo') },
+  ];
+};
+
+export const openPanelMenu = (at: At) =>
+  openMenu(at, menu(...panelItems(), '-', { label: '패널 접기', icon: PanelRightClose, run: act.togglePanel }));
+
 const shownItems = (): MenuItem => {
   const { settings } = core();
   const toggle = (label: string, key: 'showHidden' | 'showExtensions' | 'showCheckboxes'): MenuItem => ({
@@ -206,7 +225,9 @@ const shownItems = (): MenuItem => {
   });
   return {
     label: '표시',
-    items: [toggle('숨긴 항목', 'showHidden'), toggle('파일 확장자', 'showExtensions'), toggle('선택 확인란', 'showCheckboxes')],
+    items: [
+      toggle('숨긴 항목', 'showHidden'), toggle('파일 확장자', 'showExtensions'), toggle('선택 확인란', 'showCheckboxes'), '-', ...panelItems(),
+    ],
   };
 };
 
@@ -376,7 +397,39 @@ export async function openMoreMenu(paneId: string, at: At) {
   ));
 }
 
+/** 크게 미리 보는 중의 더보기와 우클릭 메뉴. 우클릭이면 `target`은 누른 것이다. */
+export function openPreviewMenu(at: At, target?: Element) {
+  const pane = tabs.activePane();
+  const path = pane.cursor;
+  if (path === null) return;
+  const { viewer } = useViewer.getState();
+  const here = tabs.folderOf(pane);
+  const copy = viewer?.copy?.();
+  openMenu(at, menu(
+    ...((target && viewer?.menu?.(target)) ?? []),
+    '-',
+    viewer?.copy && { label: '복사', icon: Copy, keys: 'Ctrl+C', disabled: !copy, run: copy ?? undefined },
+    viewer?.selectAll && { label: '모두 선택', icon: ListChecks, keys: 'Ctrl+A', run: viewer.selectAll },
+    '-',
+    { label: '이전 파일', icon: ArrowLeft, keys: '←', disabled: !canStep(-1), run: () => stepPreview(-1) },
+    { label: '다음 파일', icon: ArrowRight, keys: '→', disabled: !canStep(1), run: () => stepPreview(1) },
+    '-',
+    viewer?.zoom && { label: '확대', icon: ZoomIn, keys: '+', run: () => viewer.zoom!(1) },
+    viewer?.zoom && { label: '축소', icon: ZoomOut, keys: '−', run: () => viewer.zoom!(-1) },
+    '-',
+    (here === null || !samePath(here, parentOf(path) ?? '')) && {
+      label: '들어 있는 폴더 열기', icon: FolderOpen, run: () => act.revealIn(pane.id, path),
+    },
+    copyPath([path]), properties([path]),
+    '-',
+    { label: '새로 고침', icon: RefreshCw, keys: 'F5', run: () => refresh(tabs.placeOf(pane)) },
+    { label: '미리보기 닫기', icon: X, keys: 'Space', run: closePreview },
+  ));
+}
+
+/** 보고 있는 곳을 다시 읽는다. 크게 미리 보던 파일도 다시 연다. */
 export function refresh(place: Place) {
+  useViewer.setState(({ reloads }) => ({ reloads: reloads + 1 }));
   if ('path' in place) void readDir(place.path, false, false);
   else if (place.kind === 'home') refreshHome(true);
   else refreshTrash(true);

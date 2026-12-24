@@ -8,8 +8,9 @@ import { doing } from '../lib/messages';
 import { sinkAway } from '../lib/motion';
 import { openMoveMenu } from '../menus';
 import { changeSettings, connectionOf, isRemote, useCore } from '../state/core';
-import { activePane, placeOf, setSelection, useTabs, type Pane } from '../state/tabs';
+import { activePane, placeOf, previewed, setSelection, useTabs, type Pane } from '../state/tabs';
 import { openDialog, report, useUi } from '../state/ui';
+import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { Fold } from './Fold';
 import { Bar, Button, IconButton, Name } from './parts';
@@ -33,14 +34,20 @@ export function useDocked() {
   return jobs || many;
 }
 
+/** 크게 미리 보는 중에 그 형식의 도구막대가 들어올 자리 */
+export const useDockSlot = create<{ element: HTMLElement | null }>()(() => ({ element: null }));
+const setSlot = (element: HTMLElement | null) => useDockSlot.setState({ element });
+
 export function Dock() {
   const jobs = useJobs();
   const many = useMany();
+  const previewing = useTabs((state) => previewed(state) !== null);
   return (
-    <div className="dock">
+    <div className="dock" data-low={previewing || undefined}>
       <ToastView />
       {jobs.length > 0 && <Jobs jobs={jobs} />}
-      {many && <Tools pane={many} />}
+      <div ref={setSlot} className="dock-slot" />
+      {many && !previewing && <Tools pane={many} />}
     </div>
   );
 }

@@ -60,22 +60,25 @@ function copyOf(element: HTMLElement): { copy: HTMLElement; settle: () => void }
   return { copy, settle };
 }
 
-function leave(element: HTMLElement, sinks: boolean) {
-  if (still() || !element.isConnected || document.visibilityState !== 'visible') return;
+/** 돌려주는 것을 부르면 사라지는 모습을 바로 치운다. */
+function leave(element: HTMLElement, sinks: boolean): () => void {
+  const nothing = () => {};
+  if (still() || !element.isConnected || document.visibilityState !== 'visible') return nothing;
   const { opacity, visibility } = getComputedStyle(element);
-  if (visibility === 'hidden' || opacity === '0') return;
+  if (visibility === 'hidden' || opacity === '0') return nothing;
   const { copy, settle } = copyOf(element);
   theStage().append(copy);
   settle();
   const away = sinks ? { opacity: 0, transform: 'translateY(4px) scale(0.98)' } : { opacity: 0 };
   const gone = copy.animate([{ opacity, transform: 'none' }, away], { duration: LEAVE, easing: 'ease-out', fill: 'forwards' });
   gone.onfinish = gone.oncancel = () => copy.remove();
+  return () => copy.remove();
 }
 
 /** `ref`에 넣어 두면, 화면에서 빠질 때 살짝 내려앉으며 사라진다. */
-export const sinkAway = (element: HTMLElement | null) => (element ? () => leave(element, true) : undefined);
+export const sinkAway = (element: HTMLElement | null) => (element ? () => void leave(element, true) : undefined);
 /** 자리는 그대로 두고 흐려지기만 한다. */
-export const fadeAway = (element: HTMLElement | null) => (element ? () => leave(element, false) : undefined);
+export const fadeAway = (element: HTMLElement | null) => (element ? () => void leave(element, false) : undefined);
 
 /** 위의 둘과 같다. `ref`를 여러 곳에서 함께 쓰는 부품에는 이것을 쓴다. 이 부품이 빠질 때 사라진다. */
 export function useLeave<T extends HTMLElement>(sinks = true): RefObject<T | null> {
@@ -83,6 +86,28 @@ export function useLeave<T extends HTMLElement>(sinks = true): RefObject<T | nul
   useLayoutEffect(() => () => {
     if (element.current) leave(element.current, sinks);
   }, [sinks]);
+  return element;
+}
+
+/** 방금 자리를 비운 것들. 이름이 같은 것이 바로 이어서 오면 거둔다. */
+const passing = new Map<string, () => void>();
+
+/** `useLeave`와 같지만, 같은 이름의 것이 곧바로 그 자리에 오면 움직이지 않고 바로 바뀐다. */
+export function useRelay<T extends HTMLElement>(name: string): RefObject<T | null> {
+  const element = useRef<T>(null);
+  useLayoutEffect(() => {
+    const now = element.current!;
+    const before = passing.get(name);
+    if (before) {
+      before();
+      now.style.animation = 'none';
+    }
+    return () => {
+      const clear = leave(now, true);
+      passing.set(name, clear);
+      queueMicrotask(() => passing.get(name) === clear && passing.delete(name));
+    };
+  }, [name]);
   return element;
 }
 
