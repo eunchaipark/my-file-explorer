@@ -21,7 +21,7 @@ use tauri::{
     ipc::{CallbackFn, InvokeBody, InvokeResponseBody},
     test::{get_ipc_response, mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY},
     webview::InvokeRequest,
-    AppHandle, Listener, Manager,
+    AppHandle, Emitter, Listener, Manager,
 };
 
 fn main() {
@@ -41,9 +41,14 @@ fn main() {
     }
     let app = configure(mock_builder(), Some(data_dir), None).build(context).expect("시작하지 못했습니다");
 
+    // 다른 스레드가 알림을 보내는 순간에 듣기를 등록하면 Tauri는 그것을 미뤄 둔다. 미룬 것은 누군가 듣고 있는 알림이
+    // 나갈 때에야 하므로, 아무도 보내지 않는 지금 하나를 등록해 두었다가 창이 열릴 때마다 보낸다.
+    app.listen_any("settle", |_| {});
+
     let handle = app.handle().clone();
     thread::spawn(move || {
         let mut known = HashSet::new();
+        let mut unsettled = 0;
         loop {
             let mut windows: Vec<_> = handle.webview_windows().into_iter().collect();
             windows.sort_by_key(|(label, _)| (label.len(), label.clone()));
@@ -59,6 +64,11 @@ fn main() {
                     });
                 }
                 say(&json!({ "opened": label }));
+                unsettled = 20;
+            }
+            if unsettled > 0 {
+                unsettled -= 1;
+                let _ = handle.emit("settle", ());
             }
             thread::sleep(Duration::from_millis(5));
         }
