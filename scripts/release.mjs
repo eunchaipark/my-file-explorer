@@ -11,7 +11,8 @@ import { join } from 'node:path';
 
 const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
 const tag = `v${version}`;
-const site = `https://github.com/${process.env.GITHUB_REPOSITORY}`;
+const repo = process.env.GITHUB_REPOSITORY;
+const site = `${process.env.GITHUB_SERVER_URL}/${repo}`;
 /** 이름이 늘 같아서 README의 받기 링크가 바뀌지 않는다. GitHub는 한글 이름을 받아 주지 않는다. */
 const SETUP = 'my-file-explorer-setup.exe';
 
@@ -26,16 +27,23 @@ function notes() {
   return section.split('\n## ')[0].trim();
 }
 
-function plan() {
-  const found = spawnSync('gh', ['release', 'view', tag, '--repo', process.env.GITHUB_REPOSITORY], { encoding: 'utf8' });
+async function plan() {
+  const view = (...which) => spawnSync('gh', ['release', 'view', ...which, '--repo', repo], { encoding: 'utf8' });
+  const found = view(tag);
   if (found.status === 0) return console.log(`::notice::${version}은 이미 배포한 버전이라 시험만 했습니다. 새로 배포하려면 package.json의 버전을 올리세요.`);
   if (!/not found/i.test(found.stderr)) stop(`배포한 버전을 확인하지 못했습니다. ${found.stderr}`);
   if (!notes()) console.log(`::warning::CHANGELOG.md에 ${version}에서 바뀐 점이 없습니다.`);
   const endpoints = [`${site}/releases/latest/download/latest.json`];
   writeFileSync('src-tauri/release.conf.json', JSON.stringify({ plugins: { updater: { endpoints } } }));
-  // 지금 배포되어 있는 버전. 새 버전을 배포한 다음, 여기에서 업데이트 버튼을 눌러 본다.
-  const previous = spawnSync('gh', ['release', 'download', '--repo', process.env.GITHUB_REPOSITORY, '--pattern', SETUP, '--dir', 'release/previous']);
-  appendFileSync(process.env.GITHUB_OUTPUT, `release=true\nprevious=${previous.status === 0}\n`);
+  // 지금 배포되어 있는 버전을 앱처럼 로그인하지 않고 받아 둔다. 새 버전을 배포한 다음, 여기에서 업데이트 버튼을 눌러 본다.
+  const previous = await fetch(`${site}/releases/latest/download/${SETUP}`);
+  if (previous.ok) {
+    mkdirSync('release/previous', { recursive: true });
+    writeFileSync(join('release/previous', SETUP), Buffer.from(await previous.arrayBuffer()));
+  } else if (view().status === 0) {
+    console.log('::warning::저장소가 비공개라 앱의 업데이트 버튼이 새 버전을 받지 못합니다. 업데이트해 보는 시험도 건너뜁니다.');
+  }
+  appendFileSync(process.env.GITHUB_OUTPUT, `release=true\nprevious=${previous.ok}\n`);
 }
 
 function publish() {
@@ -64,11 +72,11 @@ function publish() {
   writeFileSync(page, `${notes()}\n\n쓰고 있던 앱에서는 사이드바 아래의 업데이트 버튼을 누르면 됩니다. 처음 설치할 때는 \`${SETUP}\`를 받으세요.\n`);
   // 파일을 모두 올린 다음에 공개된다. 그래서 받는 쪽에서 반쯤 올라간 버전을 보는 일은 없다.
   execFileSync('gh', [
-    'release', 'create', tag, setup, latest, '--repo', process.env.GITHUB_REPOSITORY, '--target', process.env.GITHUB_SHA,
+    'release', 'create', tag, setup, latest, '--repo', repo, '--target', process.env.GITHUB_SHA,
     '--title', version, '--notes-file', page, '--latest',
   ], { stdio: 'inherit' });
 }
 
 const run = { plan, publish }[process.argv[2]];
 if (!run) stop('plan이나 publish를 적어 주세요.');
-run();
+await run();
