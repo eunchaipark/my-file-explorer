@@ -222,6 +222,8 @@ if (previous) {
     if (WINDOWS) effects(false);
     await app.start();
     const { page } = app;
+    // 시험 도구는 화면에 붙으면서 이 설정을 덮어쓴다.
+    await page.emulateMedia({ reducedMotion: null });
     if (WINDOWS) expect(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), '정말로 꺼졌는지').toBe(true);
     await app.go(app.path('많은 것'));
     await expect(app.row('0.txt')).toBeVisible();

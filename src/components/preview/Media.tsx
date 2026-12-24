@@ -40,10 +40,11 @@ export default function Media({ entry, on, onReady, onTrouble }: ViewerProps) {
   };
   useAsViewer(on, {});
 
+  // 다음 파일로 넘어간 뒤에 늦게 오는 신호도 있어서, 신호를 보낸 것에서 바로 읽는다.
+  type Signal = React.SyntheticEvent<HTMLVideoElement>;
   const common = {
     ref: media, src: previewUrl(entry.path, entry.modified), preload: 'metadata', muted,
-    onLoadedMetadata: () => {
-      const element = media.current!;
+    onLoadedMetadata: ({ currentTarget: element }: Signal) => {
       // 소리만 풀 수 있는 영상은 까만 화면이 된다.
       if (moves && !element.videoWidth) return onTrouble(CANNOT);
       if (moves) setSize(`${element.videoWidth} × ${element.videoHeight}`);
@@ -53,8 +54,8 @@ export default function Media({ entry, on, onReady, onTrouble }: ViewerProps) {
     },
     // 첫 장면이 나온 다음에 보여 준다.
     onLoadedData: onReady,
-    onDurationChange: () => Number.isFinite(media.current!.duration) && setLength(media.current!.duration),
-    onTimeUpdate: () => (place.time = media.current!.ended ? 0 : media.current!.currentTime),
+    onDurationChange: ({ currentTarget }: Signal) => Number.isFinite(currentTarget.duration) && setLength(currentTarget.duration),
+    onTimeUpdate: ({ currentTarget }: Signal) => (place.time = currentTarget.ended ? 0 : currentTarget.currentTime),
     onPlay: () => setPlaying(true),
     onPause: () => setPlaying(false),
     onError: () => onTrouble(CANNOT),
@@ -115,8 +116,10 @@ function Seek({ media, length, playing }: { media: React.RefObject<HTMLMediaElem
   // 재생하는 동안에는 막대가 끊기지 않고 흐른다.
   useEffect(() => {
     if (!playing) return;
+    // 화면을 치운 다음에도 한 번 더 불릴 수 있어, 보던 것을 붙잡아 둔다.
+    const element = media.current!;
     let frame = requestAnimationFrame(function flow() {
-      if (wanted.current === null) setTime(media.current!.currentTime);
+      if (wanted.current === null) setTime(element.currentTime);
       frame = requestAnimationFrame(flow);
     });
     return () => cancelAnimationFrame(frame);
