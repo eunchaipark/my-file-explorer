@@ -870,6 +870,8 @@ impl Engine {
                     Ok(Some(Action::Moved { from: node.from.clone(), to: node.to.clone() }))
                 }
             });
+            // 파일 수를 세기 전에 끈다. 다 센 다음의 ‘확인 중’은 모두 다시 읽어 보는 때뿐이다.
+            job.view.lock().verifying = false;
             match outcome {
                 Ok(done) => {
                     if let Some(done) = done {
@@ -917,7 +919,6 @@ impl Engine {
         for dir in new_dirs.iter().rev() {
             let _ = platform::copy_times(&dir.from, &dir.to);
         }
-        job.view.lock().verifying = false;
         if mode == Mode::Copy {
             actions.append(&mut log);
             return Ok(());
