@@ -4,7 +4,7 @@ import {
   AppWindow, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpDown, Calculator, Check, ClipboardPaste, Columns2, Copy, CopyPlus, Download, ExternalLink,
   FileSymlink, FilePlus, FolderOpen, FolderPlus, Group, History, LayoutGrid, Link, ListChecks, Network,
   PanelRightClose, Pencil, Pin, PinOff, Plus, RefreshCw, RotateCcw, Rows3, Scissors, Settings2, ShieldCheck, SlidersHorizontal,
-  SquareTerminal, Star, StarOff, Trash2, Undo2, Unplug, X, Ellipsis, EyeOff, ZoomIn, ZoomOut,
+  SquareTerminal, Star, StarOff, Trash2, Undo2, Unplug, X, Ellipsis, Eye, EyeOff, ZoomIn, ZoomOut,
 } from 'lucide-react';
 import * as act from './actions';
 import type {
@@ -16,10 +16,11 @@ import { toward } from './lib/format';
 import { isProgram, isShortcut, kindOf } from './lib/kinds';
 import { menu, type MenuEntry, type MenuItem } from './lib/menu';
 import { isLinux, nameOf, parentOf, samePath, serverOf, volumeOf } from './lib/paths';
+import { hasPreview } from './lib/preview';
 import { changeSettings, changeView, connectionOf, core, isFavorite, isRemote, placeName } from './state/core';
 import { readDir } from './state/dirs';
 import { programsOf, refreshHome, refreshTrash } from './state/places';
-import { canStep, closePreview, stepPreview, useViewer } from './state/preview';
+import { canStep, closePreview, previewFile, stepPreview, useViewer } from './state/preview';
 import { shownList } from './state/shown';
 import * as tabs from './state/tabs';
 import type { Pane, Place, Tab } from './state/tabs';
@@ -137,12 +138,16 @@ async function programItems(path: string): Promise<{ open: string; others: MenuI
   };
 }
 
+const previewItem = (file: Pick<Entry, 'name' | 'path' | 'isDir'>): MenuItem | false =>
+  hasPreview(file) && { label: '미리보기', icon: Eye, keys: 'Space', run: () => previewFile(file.path) };
+
 async function fileMenu(pane: Pane, entry: Entry, at: At) {
   const paths = [entry.path];
   const own = isShortcut(entry.name) || isProgram(entry.name);
   const [program, move] = await Promise.all([own ? null : programItems(entry.path), elsewhere(paths)]);
   return menu(
     { label: program?.open ?? '열기', icon: ExternalLink, keys: 'Enter', run: () => void act.openEntry(pane.id, entry) },
+    previewItem(entry),
     isProgram(entry.name) && core().onWindows && {
       label: '관리자 권한으로 실행', icon: ShieldCheck, run: () => void host.runAsAdmin(entry.path).catch(report),
     },
@@ -563,6 +568,7 @@ export async function openRecentMenu(paneId: string, item: RecentItem, at: At) {
   const [program, move] = await Promise.all([programItems(item.path), elsewhere([item.path])]);
   openMenu(at, menu(
     { label: program.open, icon: ExternalLink, keys: 'Enter', run: () => void act.openEntry(paneId, entry) },
+    previewItem(entry),
     core().onWindows && program.others,
     { label: '들어 있는 폴더 열기', icon: FolderOpen, run: () => act.revealIn(paneId, item.path) },
     '-',

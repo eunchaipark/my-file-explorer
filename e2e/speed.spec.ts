@@ -2,6 +2,7 @@
 
 import { type Page } from '@playwright/test';
 import { expect, test } from './app';
+import { pdf } from './made';
 
 /** 시킨 때부터 화면에 나타나 그려질 때까지 걸린 시간 */
 const timed = (page: Page, act: string, shown: string) =>
@@ -19,7 +20,9 @@ const press = (key: string, more = '') => `dispatchKey(${JSON.stringify(key)}, {
 test('목록이 커도 빠르게 열리고 걸러진다', async ({ app }) => {
   const many = (dir: string, count: number) =>
     Object.fromEntries(Array.from({ length: count }, (_, i) => [`${dir}/자료 ${String(i).padStart(5, '0')}.${['xlsx', 'txt', 'png', 'pdf'][i % 4]}`, '내용']));
-  app.files({ ...many('천 개', 1000), ...many('만 개', 10000), 'A/가.txt': '' });
+  const heavy = pdf(['첫 쪽', ...Array.from({ length: 250 }, () => '제주 '.repeat(3500))]);
+  expect(heavy.length).toBeGreaterThan(10_000_000);
+  app.files({ ...many('천 개', 1000), ...many('만 개', 10000), 'A/가.pdf': heavy });
   await app.start();
   const { page } = app;
   await page.evaluate(() => Object.assign(window, {
@@ -63,8 +66,13 @@ test('목록이 커도 빠르게 열리고 걸러진다', async ({ app }) => {
 
   await page.getByPlaceholder('이 폴더에서 찾기').click();
   times['10,000개에서 거르기'] = await timed(page, `const input = document.activeElement; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '자료 0777'); input.dispatchEvent(new Event('input', { bubbles: true }))`, `document.querySelectorAll('.row').length === 10`);
+
+  await app.go(app.path('A'));
+  await app.row('가.pdf').click();
+  times['10MB 문서의 첫 쪽'] = await timed(page, press(' ', `code: 'Space'`), `document.querySelector('.preview .take[data-on]:not([data-wait]) canvas')`);
   console.log(JSON.stringify(times, null, 1));
 
+  expect(times['10MB 문서의 첫 쪽']).toBeLessThan(3000);
   expect(times['1,000개 폴더 열기']).toBeLessThan(500);
   expect(times['뒤로 가기']).toBeLessThan(100);
   expect(times['10,000개에서 거르기']).toBeLessThan(150);
@@ -110,6 +118,8 @@ test('누르고 넘기는 동안 화면이 끊기지 않는다', async ({ app })
     ['위로', `key('ArrowUp', { altKey: true })`], ['뒤로', `key('ArrowLeft', { altKey: true })`],
     ['구역 접기', `document.querySelector('.side-section > button').click()`], ['구역 펴기', `document.querySelector('.side-section > button').click()`],
     ['창 열기', `button('주소 연결')`], ['창 닫기', `key('Escape')`],
+    ['파일 고르기', `key('Home'); key('ArrowDown'); key('ArrowDown')`], ['미리보기 열기', `key(' ', { code: 'Space' })`],
+    ['다음 파일', `key('ArrowRight')`], ['미리보기 닫기', `key('Escape')`],
   ];
   const seen: Record<string, object> = {};
   for (const [name, act] of steps) {

@@ -105,9 +105,9 @@
   background: var(--bg-surface);
   box-shadow: var(--shadow-sm);
 }
-/* 그래픽 장치 없이 그리는 곳에서는 영상이 있을 때 깎아 낸 모서리가 까맣게 나온다. 깎는 대신 배경색으로 덮어 둥글게 보이게 한다. */
-.main:has(video) { border-radius: 0; }
-.main:has(video)::after {
+/* 원격으로 접속했을 때처럼 그래픽 장치 없이 그리는 곳에서는, 미리 보는 것에 따라 깎아 낸 모서리가 까맣게 나온다. 깎는 대신 배경색으로 덮어 둥글게 보이게 한다. */
+.main:has(> .preview) { border-radius: 0; }
+.main:has(> .preview)::after {
   content: '';
   position: absolute;
   z-index: 19;

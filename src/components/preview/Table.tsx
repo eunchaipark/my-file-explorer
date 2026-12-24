@@ -154,14 +154,25 @@ const SPARE = 8;
 /** 아래에 뜬 도구막대에 마지막 줄이 가리지 않게 두는 자리 */
 const UNDER = 72;
 
-let pen: CanvasRenderingContext2D | null = null;
-/** 글자가 차지하는 너비. 숫자는 모두 같은 너비로 그리므로 0으로 바꾸어 잰다. */
+/** 글꼴마다, 글을 재는 붓과 숫자 하나의 너비 */
+const pens = new Map<string, { pen: CanvasRenderingContext2D; digit: number }>();
+/** 글자가 차지하는 너비. 화면의 숫자는 모두 같은 너비인데 캔버스는 그렇게 잴 수 없어서, 숫자의 너비는 화면에서 재어 둔다. */
 function widthOf(text: string, weight = 400): number {
-  pen ??= document.createElement('canvas').getContext('2d')!;
   const { fontSize, fontFamily } = getComputedStyle(document.body);
   const font = `${weight} ${fontSize} ${fontFamily}`;
-  if (pen.font !== font) pen.font = font;
-  return pen.measureText(text.slice(0, 80).replace(/\d/g, '0')).width;
+  if (!pens.has(font)) {
+    const pen = document.createElement('canvas').getContext('2d')!;
+    pen.font = font;
+    const probe = document.body.appendChild(document.createElement('span'));
+    probe.textContent = '0'.repeat(100);
+    Object.assign(probe.style, { position: 'fixed', visibility: 'hidden', fontWeight: weight });
+    pens.set(font, { pen, digit: probe.getBoundingClientRect().width / 100 });
+    probe.remove();
+  }
+  const { pen, digit } = pens.get(font)!;
+  const letters = text.slice(0, 80);
+  const rest = letters.replace(/\d+/g, '');
+  return pen.measureText(rest).width + (letters.length - rest.length) * digit;
 }
 
 const inside = (value: number, low: number, high: number) => Math.min(Math.max(value, low), Math.max(low, high));

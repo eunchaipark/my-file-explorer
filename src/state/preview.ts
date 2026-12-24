@@ -97,6 +97,12 @@ export function openPreview(): boolean {
   return true;
 }
 
+/** 이 파일을 골라 크게 본다. */
+export function previewFile(path: string) {
+  setSelection(activePane().id, [path], path);
+  openPreview();
+}
+
 export const closePreview = () => setPreview(activePane().id, false);
 
 /** 같은 폴더의 앞이나 뒤 파일. 폴더는 건너뛴다. 끝이면 null */

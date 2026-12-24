@@ -313,7 +313,7 @@ test('연결한 곳에서는 할 수 있는 일만 메뉴에 나온다', async (
     '열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '다시 연결', '연결 끊기', '주소 복사', '표시 이름 변경', '주소 편집', '위로 이동', '아래로 이동', '목록에서 빼기',
   ]);
   await row(page, '할머니 생신.jpg').click({ button: 'right' });
-  await expectMenu(page, ['열기', '다른 프로그램', '내려받기', '복사', '주소 복사', '속성']);
+  await expectMenu(page, ['열기', '미리보기', '다른 프로그램', '내려받기', '복사', '주소 복사', '속성']);
   await row(page, '2024 여름').click({ button: 'right' });
   await expectMenu(page, ['열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '즐겨찾기 등록', '크기 계산', '내려받기', '복사', '주소 복사', '속성']);
   await page.locator('.scroller').click({ button: 'right', position: { x: 300, y: 520 } });
@@ -332,7 +332,7 @@ test('연결한 곳에서는 할 수 있는 일만 메뉴에 나온다', async (
   core.emit({ type: 'connections', data: CONNECTIONS.map((item) => ({ ...item, readOnly: false })) });
   await expect(page.locator('.status-lock')).toHaveCount(0);
   await row(page, '할머니 생신.jpg').click({ button: 'right' });
-  await expectMenu(page, ['열기', '다른 프로그램', '내려받기', '잘라내기', '복사', '다른 폴더로', '주소 복사', '이름 변경', '삭제', '속성', 'Windows 메뉴']);
+  await expectMenu(page, ['열기', '미리보기', '다른 프로그램', '내려받기', '잘라내기', '복사', '다른 폴더로', '주소 복사', '이름 변경', '삭제', '속성', 'Windows 메뉴']);
 });
 
 test('연결하는 데 오래 걸리면 알리고, 그만둘 수 있다', async ({ page }) => {

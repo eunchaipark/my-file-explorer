@@ -28,6 +28,8 @@ const dir = (parent: string, name: string, modified: number, more: Partial<Entry
 export const LONG = '2026년 4분기 고객 만족도 설문 조사 결과 정리본과 부서별 의견 모음 (최종 검토 완료, 대표님 확인본)';
 /** 이름이 긴 파일이 종류마다 하나씩 있는 폴더 */
 export const LONGS = `${HOME}\\Documents\\${LONG}`;
+/** 쪽이 많고 목차의 제목이 긴 문서 */
+const PDF = pdf(Array.from({ length: 128 }, (_, i) => `${i + 1}번째 쪽입니다\n제주에서 들를 곳과 비용`), { outline: [[LONG, 0], ['둘째 날', 40]] });
 
 const FILES: Record<string, Entry[]> = {
   'C:': [dir('C:', 'Program Files', day(20)), dir('C:', 'Users', day(40)), dir('C:', 'Windows', day(3))],
@@ -72,7 +74,7 @@ const FILES: Record<string, Entry[]> = {
     file(`${HOME}\\Documents`, '제주 일정.hwp', 88 * KB, day(4)), file(`${HOME}\\Documents`, '2026 연말 정산.xlsx', 41 * KB, day(0)),
     ...Array.from({ length: 60 }, (_, i) => file(`${HOME}\\Documents`, `회의록 ${i + 1}.docx`, (i * 7 + 20) * KB, day(i + 9))),
   ],
-  [LONGS]: ['jpg', 'txt', 'js', 'csv', 'md', 'pdf', 'zip', 'mov', 'hwp'].map((ext) => file(LONGS, `${LONG}.${ext}`, 3.4 * MB, day(2)))
+  [LONGS]: ['jpg', 'txt', 'js', 'csv', 'md', 'pdf', 'zip', 'mov', 'hwp'].map((ext) => file(LONGS, `${LONG}.${ext}`, ext === 'pdf' ? PDF.length : 3.4 * MB, day(2)))
     .concat(file(LONGS, '큰 그림.png', 60 * MB, day(2))),
 };
 
@@ -164,8 +166,6 @@ const ZIPPED: Archive = {
   ],
 };
 const words = (path: string) => (/\.(md|js)$/.test(path) ? NOTE : `${LONG}\n`.repeat(200));
-/** 쪽이 많고 목차의 제목이 긴 문서 */
-const PDF = pdf(Array.from({ length: 128 }, (_, i) => `${i + 1}번째 쪽입니다\n제주에서 들를 곳과 비용`), { outline: [[LONG, 0], ['둘째 날', 40]] });
 
 type Answers = Record<string, (args: never) => unknown>;
 
@@ -223,7 +223,7 @@ export function sample(change: Partial<Boot> = {}, answers: Answers = {}): Core 
       recent(`${HOME}\\Pictures`, '가족 사진.jpg', day(2, 11)), recent(`${HOME}\\Downloads`, '글꼴 모음.zip', day(3)),
       recent(`${HOME}\\Documents`, '제주 일정.hwp', day(4)), recent(`${HOME}\\Documents`, `${LONG}.xlsx`, day(700)),
     ],
-    preview_file: ({ path }: { path: string }) => ({ ...(answer.entry!({ path } as never) as Entry), ...(path.startsWith(LONGS) && path.endsWith('.pdf') && { size: PDF.length }) }),
+    preview_file: ({ path }: { path: string }) => answer.entry!({ path } as never),
     preview_text: ({ path }: { path: string }): TextPart => ({ text: words(path), encoding: 'utf8', next: null }),
     preview_bytes: ({ path, from, to }: { path: string; from: number; to: number }) => new Raw((path.endsWith('.pdf') ? PDF : Buffer.from(words(path))).subarray(from, to).toString('base64')),
     list_archive: () => ZIPPED,

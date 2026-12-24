@@ -343,6 +343,8 @@ pre.shot-sheet { margin: 0; font-family: "Cascadia Mono", Consolas, "D2Coding", 
 pre.shot-sheet[data-prose] { font-family: inherit; font-size: 9px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .shot-sheet.doc > article { font-size: 9px; line-height: 1.6; }
 .shot-sheet.doc img { max-height: 90px; }
+.shot-sheet.doc .check { width: 10px; height: 10px; margin-right: calc(1.7em - 10px); border-radius: 2.5px; }
+.shot-sheet.doc .check > svg { width: 8px; height: 8px; }
 .shot-table { padding: 0; }
 .shot-table table { border-collapse: collapse; }
 .shot-table td { max-width: 88px; padding: 2px 6px; overflow: hidden; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); text-overflow: ellipsis; white-space: nowrap; }

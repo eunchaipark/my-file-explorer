@@ -8,8 +8,7 @@ import { parentOf } from '../../lib/paths';
 import { isProse, isTooBig, viewerOf, type ViewerKind } from '../../lib/preview';
 import { decodeStart, firstRows } from '../../lib/start';
 import { isRemote } from '../../state/core';
-import { openPreview } from '../../state/preview';
-import { activePane, setSelection } from '../../state/tabs';
+import { previewFile } from '../../state/preview';
 import { Button, FileIcon } from '../parts';
 
 /** 목록을 지나가기만 하는 파일은 읽지 않는다. */
@@ -71,10 +70,7 @@ export function SmallPreview({ entry, shown }: { entry: Entry; shown: boolean })
       {!entry.isDir && (
         <button
           type="button" className="small-open" aria-label="크게 보기" data-tip="크게 보기 (Space)"
-          onClick={() => {
-            setSelection(activePane().id, [entry.path], entry.path);
-            openPreview();
-          }}
+          onClick={() => previewFile(entry.path)}
         />
       )}
       {asks && <Button onClick={() => setWanted(id)}>미리보기 불러오기</Button>}

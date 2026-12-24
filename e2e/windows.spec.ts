@@ -34,6 +34,26 @@ test('누른 곳에 맞는 우클릭 메뉴가 나온다', async ({ page }) => {
   await expectMenu(page, ['복원', '완전 삭제', '속성', '휴지통 비우기']);
 });
 
+test('미리 볼 수 있는 파일은 메뉴에서도 크게 연다', async ({ page }) => {
+  await open(page, at(SITE));
+  const title = page.locator('.preview .crumbs h1');
+  await row(page, '기획안.docx').click();
+  await row(page, '소개 문구.md').click({ button: 'right' });
+  await page.locator('.menu-item', { hasText: '미리보기' }).click();
+  await expect(title).toHaveText('소개 문구.md');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.preview')).toHaveCount(0);
+  // 최근 파일에서 열면, 닫았을 때 홈으로 돌아온다.
+  await side(page, '홈').click();
+  await page.locator('.recent', { hasText: '첫 화면 시안.png' }).click({ button: 'right' });
+  await page.locator('.menu-item', { hasText: '미리보기' }).click();
+  await expect(title).toHaveText('첫 화면 시안.png');
+  await expect(page.locator('.preview .picture img')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.preview')).toHaveCount(0);
+  await expect(page.locator('.recent[aria-selected="true"]')).toContainText('첫 화면 시안.png');
+});
+
 test('실행 파일과 바로 가기에는 맞는 항목이 더해진다', async ({ page }) => {
   await open(page, at('D:\\백업'), {
     shortcut_target: () => ({ path: 'C:\\Windows\\System32\\calc.exe', exists: true, isDir: false }),
