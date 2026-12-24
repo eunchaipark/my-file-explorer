@@ -31,7 +31,11 @@ jobs:
         with:
           workspaces: src-tauri
       - name: 리눅스에서 빌드하는 데 필요한 것
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev
+        # 우분투의 서버가 가끔 대답하다 만다. 기본 설정으로는 몇십 분이고 기다린다.
+        timeout-minutes: 10
+        run: |
+          printf 'Acquire::Retries "5";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' | sudo tee /etc/apt/apt.conf.d/99-patience
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm test
