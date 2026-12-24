@@ -64,7 +64,7 @@ export function Fact({ label, tip, items, run }: { label: string; tip: string; i
         openMenu({ x, y, height }, items);
       }}
     >
-      {label}
+      <span className="cut">{label}</span>
     </button>
   );
 }

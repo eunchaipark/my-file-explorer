@@ -5,12 +5,12 @@ import { Copy, ExternalLink, FolderOpen } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Encoding } from '../../bindings/core';
 import { copyText, revealIn } from '../../actions';
-import { host, nextId, previewUrl } from '../../lib/host';
+import { host, nextId } from '../../lib/host';
 import { clearFound, paintFound, TextMap } from '../../lib/highlight';
-import { render } from '../../lib/markdown';
+import { picturesBeside, render } from '../../lib/markdown';
 import { menu } from '../../lib/menu';
 import { parentOf, resolveRelative } from '../../lib/paths';
-import { nextZoom, viewerOf } from '../../lib/preview';
+import { nextZoom } from '../../lib/preview';
 import { fold, forms, occurrences } from '../../lib/search';
 import { placeIn, useAsViewer } from '../../state/preview';
 import { activePane } from '../../state/tabs';
@@ -50,13 +50,6 @@ export default function Markdown({ entry, ...rest }: ViewerProps) {
   );
 }
 
-/** 이 문서에 적힌 상대 경로의 그림. 다른 곳에 있는 것은 불러오지 않는다. */
-const pictureFor = (folder: string) => (src: string) => {
-  if (/^data:image\/(png|jpe?g|gif|webp|svg\+xml|bmp|avif)[;,]/i.test(src)) return src;
-  const path = resolveRelative(folder, src);
-  return path && viewerOf(path) === 'picture' ? previewUrl(path) : null;
-};
-
 function Rendered({ entry, on, onReady, onTrouble }: ViewerProps) {
   const { path } = entry;
   const folder = parentOf(path) ?? path;
@@ -79,7 +72,7 @@ function Rendered({ entry, on, onReady, onTrouble }: ViewerProps) {
         next = part.next;
       }
       if (!live) return;
-      page.current!.replaceChildren(render(text, pictureFor(folder)));
+      page.current!.replaceChildren(render(text, picturesBeside(folder)));
       setRead({ encoding: first.encoding, whole: next === null });
       box.current!.scrollTop = (place.at ?? 0) * box.current!.scrollHeight;
       onReady();
@@ -151,7 +144,6 @@ function Rendered({ entry, on, onReady, onTrouble }: ViewerProps) {
       spin.current = 0;
     },
     finder: {
-      label: '문서에서 찾기',
       find: (text, tell) => {
         const map = new TextMap(page.current!);
         const folded = fold(map.text);

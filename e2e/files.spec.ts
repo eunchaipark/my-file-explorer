@@ -107,6 +107,44 @@ test('이름을 바꾸고, 한꺼번에 바꾸고, 되돌리고 다시 실행한
   await expect(app.row('가.txt')).toBeVisible();
 });
 
+test('이름 바꾸기나 붙여넣기가 끝나기 전에 다른 것을 고르면 고른 것이 그대로 있다', async ({ app }) => {
+  app.files({ 'A/가.txt': '', 'A/나.txt': '', 'B/다.txt': '' });
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('A'));
+  await app.row('나.txt').click();
+  await page.keyboard.press('F2');
+  await page.getByLabel('새 이름').fill('하.txt');
+  await app.row('가.txt').click();
+  await expect(app.row('하.txt')).toBeVisible();
+  await page.waitForTimeout(200);
+  expect(await app.selected()).toEqual(['가.txt']);
+
+  await app.row('하.txt').click();
+  await page.keyboard.press('Control+c');
+  await app.go(app.path('B'));
+  await expect(app.row('다.txt')).toBeVisible();
+  // 붙여넣기가 시작되자마자 맨 위의 것을 고른다.
+  await page.evaluate(() => {
+    const holder = window as unknown as { __emit: (event: string, payload: { type: string }) => void };
+    const emit = holder.__emit;
+    holder.__emit = (event, payload) => {
+      emit(event, payload);
+      if (payload.type !== 'jobs') return;
+      holder.__emit = emit;
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', code: 'Home', bubbles: true, cancelable: true }));
+    };
+  });
+  await page.keyboard.press('Control+v');
+  await expect(app.row('하.txt')).toBeVisible();
+  await page.waitForTimeout(200);
+  expect(await app.selected()).toEqual(['다.txt']);
+  // 그사이 고른 것이 없으면 새로 들어온 것을 골라 준다.
+  await page.keyboard.press('Control+v');
+  await page.getByRole('dialog').getByRole('button', { name: '둘 다 보관' }).click();
+  await expect.poll(() => app.selected()).toEqual(['하 (2).txt']);
+});
+
 test('새 폴더를 만들면 바로 이름을 적고, 지운 것은 휴지통에서 복원한다', async ({ app }) => {
   app.files({ 'A/가.txt': '가', 'A/나.txt': '나' });
   await app.start();

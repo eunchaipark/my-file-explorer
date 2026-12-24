@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useEffect, useRef, useState, type ComponentType } from 'react';
+import { memo, useEffect, useRef, useState, type ComponentType } from 'react';
 import type { Entry } from '../../bindings/core';
 import * as act from '../../actions';
 import { fileSize } from '../../lib/format';
@@ -13,16 +13,21 @@ import { About } from './About';
 import { Picture } from './Picture';
 import { troubleOf, UNSUPPORTED, type Trouble, type ViewerProps } from './viewer';
 
+type Shown = Exclude<ViewerKind, 'none'>;
+
 /** 크고 드물게 쓰는 것은 처음 볼 때 읽어 온다. */
-const VIEWERS: Record<Exclude<ViewerKind, 'none'>, ComponentType<ViewerProps>> = {
-  picture: Picture,
-  video: lazy(() => import('./Media')),
-  audio: lazy(() => import('./Media')),
-  text: lazy(() => import('./TextFile')),
-  markdown: lazy(() => import('./Markdown')),
-  table: lazy(() => import('./Table')),
-  pdf: lazy(() => import('./Pdf')),
-  archive: lazy(() => import('./Archive')),
+const LATER: Record<Exclude<Shown, 'picture'>, () => Promise<{ default: ComponentType<ViewerProps> }>> = {
+  video: () => import('./Media'),
+  audio: () => import('./Media'),
+  text: () => import('./TextFile'),
+  markdown: () => import('./Markdown'),
+  table: () => import('./Table'),
+  pdf: () => import('./Pdf'),
+  archive: () => import('./Archive'),
+};
+const VIEWERS: Partial<Record<Shown, ComponentType<ViewerProps>>> = { picture: Picture };
+const fetchViewer = async (kind: Shown) => {
+  if (kind !== 'picture') VIEWERS[kind] ??= (await LATER[kind]()).default;
 };
 
 /** 한 파일을 한 번 여는 것 */
@@ -68,6 +73,8 @@ export function Stage({ path, seen }: { path: string; seen: string }) {
         if (now.current.id !== id) return;
         const viewer = viewerOf(entry.name);
         if (viewer === 'none') return change(id, { entry, trouble: UNSUPPORTED });
+        await fetchViewer(viewer);
+        if (now.current.id !== id) return;
         return change(id, { entry, asks: wanted.current !== path && isTooBig(viewer, entry.size, isRemote(path)) });
       } catch (error) {
         if (now.current.id !== id) return;
@@ -114,9 +121,21 @@ export function Stage({ path, seen }: { path: string; seen: string }) {
   const before = useRef({ path, seen, reloads });
   useEffect(() => {
     const old = before.current;
-    before.current = { path, seen, reloads };
-    if (old.path === path && ((old.seen && seen && old.seen !== seen) || old.reloads !== reloads)) begin(true);
+    const now = (before.current = { path, seen: seen || (old.path === path ? old.seen : ''), reloads });
+    if (old.path !== path) return;
+    if (old.reloads !== reloads || (old.seen && old.seen !== now.seen)) return begin(true);
+    if (seen || !now.seen || now.seen === 'gone') return;
+    // 목록에서 빠졌다. 저장하느라 잠깐 없는 것일 수도 있어, 조금 기다려 보고 정말 없으면 그렇게 알린다.
+    const timer = setTimeout(() => {
+      now.seen = 'gone';
+      begin(true);
+    }, 400);
+    return () => clearTimeout(timer);
   }, [path, seen, reloads]);
+
+  const shut = Boolean(takes[0]?.trouble ?? takes[0]?.asks);
+  useEffect(() => useViewer.setState({ shut }), [shut]);
+  useEffect(() => () => useViewer.setState({ shut: false }), []);
 
   return (
     <div className="stage-view">
@@ -156,14 +175,14 @@ const TakeView = memo(
   function TakeView({ take, on, onReady, onTrouble, onLoad, onRetry }: TakeProps) {
     const { entry, trouble, asks, ready } = take;
     const kind = viewerOf(nameOf(take.path));
-    const View = kind === 'none' ? null : VIEWERS[kind];
+    const View = kind === 'none' ? undefined : VIEWERS[kind];
     return (
       <div className="take" data-on={on || undefined} data-motion={on ? take.motion : undefined} data-wait={ready ? undefined : ''} inert={!on}>
         {trouble ? <Failed path={take.path} entry={entry} trouble={trouble} onRetry={onRetry} />
           : entry && asks ? <Ask entry={entry} onLoad={onLoad} />
           : (
             <>
-              {entry && View && <Suspense fallback={null}><View entry={entry} on={on} onReady={onReady} onTrouble={onTrouble} /></Suspense>}
+              {entry && View && <View entry={entry} on={on} onReady={onReady} onTrouble={onTrouble} />}
               {!ready && <Opening />}
             </>
           )}

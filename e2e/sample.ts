@@ -1,7 +1,8 @@
 /** 시안에 나오는 폴더와 파일. 눈으로 비교하고 겹침을 검사할 때 쓴다. */
 
-import type { Address, AppError, Boot, Connection, Disk, Entry, FolderView, Location, Settings, UpdateState } from '../src/bindings/core';
-import type { Core } from './shim';
+import type { Address, AppError, Archive, Boot, Connection, Disk, Entry, FolderView, Location, Settings, TableInfo, TableRow, TextPart, UpdateState } from '../src/bindings/core';
+import { pdf, video } from './made';
+import { Raw, type Core } from './shim';
 
 const KB = 1024;
 const MB = 1024 * KB;
@@ -25,6 +26,8 @@ const file = (dir: string, name: string, size: number, modified: number, more: P
 const dir = (parent: string, name: string, modified: number, more: Partial<Entry> = {}) => file(parent, name, 0, modified, { isDir: true, ...more });
 
 export const LONG = '2026년 4분기 고객 만족도 설문 조사 결과 정리본과 부서별 의견 모음 (최종 검토 완료, 대표님 확인본)';
+/** 이름이 긴 파일이 종류마다 하나씩 있는 폴더 */
+export const LONGS = `${HOME}\\Documents\\${LONG}`;
 
 const FILES: Record<string, Entry[]> = {
   'C:': [dir('C:', 'Program Files', day(20)), dir('C:', 'Users', day(40)), dir('C:', 'Windows', day(3))],
@@ -69,6 +72,8 @@ const FILES: Record<string, Entry[]> = {
     file(`${HOME}\\Documents`, '제주 일정.hwp', 88 * KB, day(4)), file(`${HOME}\\Documents`, '2026 연말 정산.xlsx', 41 * KB, day(0)),
     ...Array.from({ length: 60 }, (_, i) => file(`${HOME}\\Documents`, `회의록 ${i + 1}.docx`, (i * 7 + 20) * KB, day(i + 9))),
   ],
+  [LONGS]: ['jpg', 'txt', 'js', 'csv', 'md', 'pdf', 'zip', 'mov', 'hwp'].map((ext) => file(LONGS, `${LONG}.${ext}`, 3.4 * MB, day(2)))
+    .concat(file(LONGS, '큰 그림.png', 60 * MB, day(2))),
 };
 
 const DISKS: Disk[] = [
@@ -121,6 +126,46 @@ const favorite = (id: number, path: string, name: string) => ({ id, path, name, 
 const recent = (folder: string, name: string, time: number) => ({ path: `${folder}\\${name}`, name, folder, time, size: 10 * KB });
 const key = (path: string) => path.replace(/\\+$/, '');
 const NAMES: Record<string, string> = { docx: '워드', xlsx: '엑셀', csv: '엑셀', pptx: 'PowerPoint', hwp: '한글', txt: '메모장', md: '메모장' };
+
+// ── 미리보기에 나오는 내용 ────────────────────────────────────
+
+const NOTE = `# 제주 여행 안내
+
+${LONG}을 **함께** 봅니다. [홈페이지](https://example.com)와 \`일정표.xlsx\`도 있습니다.
+
+- [x] 표 사기
+- [ ] ${LONG}
+
+| 날짜 | 들를 곳 | 비용 |
+| --- | --- | ---: |
+| 10월 18일 | ${LONG} | 120,000 |
+| 10월 19일 | 동백꽃 숲 | 8,000 |
+
+\`\`\`js
+const address = 'https://example.com/${'아주-긴-주소/'.repeat(20)}';
+\`\`\`
+
+${`${LONG}. `.repeat(40)}
+`;
+const COLUMNS = ['응답 번호', '날짜', '연령대', '만족도', '다시 오실 생각이 있으신가요? (있다면 언제쯤인지도 적어 주세요)', '의견', '우편번호', '금액'];
+const TABLE: TableInfo = {
+  encoding: 'cp949', delimiter: 'comma', header: true, rows: 1_284_302,
+  columns: COLUMNS.map((title, i) => ({ title, numeric: [0, 3, 7].includes(i) })),
+};
+const tableRow = (i: number): TableRow => ({
+  number: i + 2, cells: [String(i + 1), '2026-10-18', '30대', String((i % 5) + 1), '네', i % 3 ? '좋았습니다' : LONG, '06035', String(i * 1200)],
+});
+const ZIPPED: Archive = {
+  files: 1284, size: 210 * MB,
+  entries: [
+    { path: '글꼴/', isDir: true, size: 0, modified: null }, { path: '글꼴/프리텐다드.woff2', isDir: false, size: 2 * MB, modified: '2026-05-03T14:13:20' },
+    { path: `글꼴/${LONG}/${LONG}.woff2`, isDir: false, size: 3 * MB, modified: '2026-05-03T14:13:20' },
+    { path: '읽어보기.txt', isDir: false, size: 1 * KB, modified: '2026-05-03T14:13:20' },
+  ],
+};
+const words = (path: string) => (/\.(md|js)$/.test(path) ? NOTE : `${LONG}\n`.repeat(200));
+/** 쪽이 많고 목차의 제목이 긴 문서 */
+const PDF = pdf(Array.from({ length: 128 }, (_, i) => `${i + 1}번째 쪽입니다\n제주에서 들를 곳과 비용`), { outline: [[LONG, 0], ['둘째 날', 40]] });
 
 type Answers = Record<string, (args: never) => unknown>;
 
@@ -178,7 +223,15 @@ export function sample(change: Partial<Boot> = {}, answers: Answers = {}): Core 
       recent(`${HOME}\\Pictures`, '가족 사진.jpg', day(2, 11)), recent(`${HOME}\\Downloads`, '글꼴 모음.zip', day(3)),
       recent(`${HOME}\\Documents`, '제주 일정.hwp', day(4)), recent(`${HOME}\\Documents`, `${LONG}.xlsx`, day(700)),
     ],
-    preview_file: ({ path }: { path: string }) => answer.entry!({ path } as never),
+    preview_file: ({ path }: { path: string }) => ({ ...(answer.entry!({ path } as never) as Entry), ...(path.startsWith(LONGS) && path.endsWith('.pdf') && { size: PDF.length }) }),
+    preview_text: ({ path }: { path: string }): TextPart => ({ text: words(path), encoding: 'utf8', next: null }),
+    preview_bytes: ({ path, from, to }: { path: string; from: number; to: number }) => new Raw((path.endsWith('.pdf') ? PDF : Buffer.from(words(path))).subarray(from, to).toString('base64')),
+    list_archive: () => ZIPPED,
+    open_table: () => TABLE,
+    table_rows: ({ from, count }: { from: number; count: number }) => Array.from({ length: Math.min(count, TABLE.rows - from) }, (_, i) => tableRow(from + i)),
+    find_in_table: () => ({ count: 12_843, nearest: 0 }),
+    table_hit: ({ at }: { at: number }) => ({ row: at * 3, column: 5 }),
+    sum_table: () => ({ count: 12_843, sum: '15411600000.25', average: '1200000.5' }),
     picture_info: () => ({ taken: '2026-10-18T14:13:00', camera: 'Galaxy S24', lens: null, aperture: 1.8, exposure: 1 / 120, iso: 50 }),
     trash_entries: () => [
       { id: 't1', name: '지난 시안.png', originalFolder: SITE, deleted: ago(30), isDir: false, size: 2 * MB },
@@ -202,7 +255,9 @@ export function sample(change: Partial<Boot> = {}, answers: Answers = {}): Core 
     emit,
     listen: (_, handle) => void listeners.push(handle),
     invoke: async (_, cmd, args) => answer[cmd]?.(args as never) ?? null,
-    file: async () => ({ status: 200, headers: { 'content-type': 'image/svg+xml' }, body: Buffer.from(PICTURE) }),
+    file: async (path) => (/\.(mov|mp4)$/.test(path)
+      ? { status: 200, headers: { 'content-type': 'video/webm' }, body: video() }
+      : { status: 200, headers: { 'content-type': 'image/svg+xml' }, body: Buffer.from(PICTURE) }),
   };
 }
 

@@ -13,6 +13,10 @@
   transition: opacity var(--t-panel) var(--ease), transform var(--t-panel) var(--ease);
 }
 .preview:focus-visible { outline: none; }
+/* 덮인 목록도 패널이 다시 펴진 다음의 너비 그대로 두어, 보이지 않는 줄을 여러 번 다시 놓지 않는다. */
+@container app (width >= 108rem) {
+  .shell[data-keeps-panel] > .main:has(> .preview) > .pane { flex: none; width: calc(100vw - var(--w-side) - var(--w-panel)); }
+}
 .preview[data-closing] { opacity: 0; transform: translateY(4px) scale(0.98); }
 @starting-style { .preview[data-rises] { opacity: 0; transform: translateY(4px) scale(0.98); } }
 
@@ -20,6 +24,11 @@
 .preview .crumbs { gap: 0; }
 .preview .crumbs > button { flex: 0 1 auto; min-width: 2rem; }
 .preview .crumbs > h1 { flex: 0 1 auto; min-width: 6rem; padding: 0 4px; font-size: var(--f-14); font-weight: 600; line-height: 1.5; }
+/* 좁으면 폴더 이름을 빼서 파일 이름에 자리를 준다. */
+@container pane (width < 40rem) {
+  .preview .crumbs > :is(button, svg) { display: none; }
+  .preview .crumbs > h1 { min-width: 0; }
+}
 .preview .search { transition: width var(--t-move) var(--ease); }
 .preview .search[data-filled] { width: calc(80px + 20rem); }
 .preview .search[data-filled] .field { padding-right: calc(80px + 5rem); }
@@ -63,7 +72,7 @@
 .facts > .cut { flex: 0 1 auto; }
 .facts > .segmented { margin-left: -8px; }
 /* 지금 읽는 방법을 적은 글이면서, 누르면 바꾸는 버튼이다. */
-.fact { position: relative; flex: none; padding: 2px 6px; margin: 0 -6px; border-radius: var(--radius-xs); white-space: nowrap; transition: background var(--t-hover), color var(--t-hover); }
+.fact { position: relative; flex: 0 1 auto; min-width: 3rem; padding: 2px 6px; margin: 0 -6px; border-radius: var(--radius-xs); white-space: nowrap; transition: background var(--t-hover), color var(--t-hover); }
 .fact:hover { background: var(--bg-hover); color: var(--text-primary); }
 .fact + .fact { margin-left: 4px; }
 .fact + .fact::before { position: absolute; left: -7px; content: "·"; }
@@ -106,6 +115,8 @@
 }
 .seek:is(:hover, :active, :focus-visible)::-webkit-slider-thumb { scale: 1; }
 .seek:focus-visible { outline-offset: 0; border-radius: var(--radius-full); }
+/* 창이 좁고 글자가 크면 두 줄로 나뉜다. 재생 막대는 스스로 짧아진다. */
+.pill[data-viewer]:not(:has(.seek)) { flex-wrap: wrap; justify-content: center; }
 .pill-fact { padding: 0 var(--s-8); font-size: var(--f-12); font-weight: 500; white-space: nowrap; }
 .pill-text { padding: 0 var(--s-4); color: var(--text-secondary); font-size: var(--f-12); white-space: nowrap; }
 
@@ -293,6 +304,52 @@
 .pill-input:hover { background: var(--bg-hover); }
 .pill-input:focus { outline: 2px solid var(--accent); outline-offset: 0; }
 .pill .icon-button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+
+/* ── 오른쪽 패널의 작은 미리보기 ─────────────────────────── */
+
+.small { position: relative; overflow: hidden; aspect-ratio: 252 / 193; border-radius: var(--radius-md); background: var(--bg-subtle); }
+.small-take { position: absolute; inset: 0; display: grid; place-items: center; background: var(--bg-subtle); animation: appear var(--t-move) var(--ease); }
+.small-take[data-look="hidden"] { visibility: hidden; animation: none; }
+.small-take > svg { color: var(--text-tertiary); }
+.small-take:has(~ .small-take) > svg { visibility: hidden; }
+.shot { position: absolute; inset: 0; overflow: hidden; }
+.small-take:not([data-look="ready"]) > .shot { visibility: hidden; }
+/* 아이콘을 먼저 보여 준 다음에 나온 것도 부드럽게 바뀐다. */
+.small-take[data-look="ready"] > .shot { animation: appear var(--t-move) var(--ease); }
+.small-take :is(pre, .doc-table) { overflow: hidden; }
+.small-open { position: absolute; inset: 0; border-radius: inherit; cursor: zoom-in; transition: background var(--t-hover); }
+.small-open:hover { background: color-mix(in srgb, var(--text-primary) 4%, transparent); }
+.small > .button { position: absolute; bottom: 14px; left: 50%; background: var(--bg-surface); box-shadow: var(--shadow-sm); translate: -50%; }
+.small:has(> .button) .small-take > svg { margin-bottom: 40px; }
+
+.shot-picture { display: block; width: calc(100% - 16px); height: calc(100% - 16px); margin: 8px; object-fit: contain; }
+.shot-play { position: absolute; inset: 0; display: grid; place-items: center; }
+.shot-play > svg { box-sizing: content-box; padding: 9px 8px 9px 10px; border-radius: var(--radius-full); background: rgba(0,0,0,0.5); color: #FFFFFF; }
+.shot-paper { position: absolute; inset: 14px; display: grid; place-items: center; }
+.shot-paper > canvas { background: #FFFFFF; box-shadow: var(--shadow-sm); }
+/* 쪽이 없는 것은 앞부분이 보이게 위만 맞춘다. */
+.shot-sheet {
+  position: absolute;
+  inset: 14px 14px 0;
+  overflow: hidden;
+  padding: 10px 12px 0;
+  border-radius: 3px 3px 0 0;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+  font-size: 9px;
+  line-height: 1.6;
+}
+pre.shot-sheet { margin: 0; font-family: "Cascadia Mono", Consolas, "D2Coding", var(--font), monospace; font-size: 8px; white-space: pre; tab-size: 4; }
+pre.shot-sheet[data-prose] { font-family: inherit; font-size: 9px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.shot-sheet.doc > article { font-size: 9px; line-height: 1.6; }
+.shot-sheet.doc img { max-height: 90px; }
+.shot-table { padding: 0; }
+.shot-table table { border-collapse: collapse; }
+.shot-table td { max-width: 88px; padding: 2px 6px; overflow: hidden; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); text-overflow: ellipsis; white-space: nowrap; }
+.shot-table tr:first-child { background: var(--bg-subtle); font-weight: 600; }
+.shot-list { list-style: none; }
+.shot-list > li { display: flex; align-items: center; gap: 4px; height: 16px; }
+.shot-list svg { flex: none; color: var(--text-secondary); }
 
 /* 찾은 곳. 지금 보고 있는 것은 더 짙다. */
 mark { color: inherit; }

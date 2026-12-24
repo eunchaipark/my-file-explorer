@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { previewUrl } from '../../lib/host';
 import { viewerOf } from '../../lib/preview';
 import { placeIn, useAsViewer } from '../../state/preview';
+import { focusList } from '../../state/shown';
 import { previewed, useTabs } from '../../state/tabs';
 import { IconButton } from '../parts';
 import { About } from './About';
@@ -141,6 +142,8 @@ function Seek({ media, length, playing }: { media: React.RefObject<HTMLMediaElem
             wanted.current = to;
             if (!element.seeking) element.currentTime = to;
           }}
+          // 끌고 난 다음의 화살표는 다시 앞뒤 파일로 넘긴다.
+          onPointerUp={focusList}
         />
       )}
       <span className="pill-text">{length > 0 ? `${duration(time)} / ${duration(length)}` : duration(time)}</span>

@@ -4,17 +4,17 @@ import * as act from '../actions';
 import type { Disk, Entry } from '../bindings/core';
 import { useCurrentFolder } from './Sidebar';
 import { count, diskSize, fileSize, fullDate, toward, when } from '../lib/format';
-import { host } from '../lib/host';
 import { diskIcon, isProgram, kindOf } from '../lib/kinds';
 import { useSoftChange } from '../lib/motion';
-import { extOf, parentOf, pathKey, samePath } from '../lib/paths';
-import { openConnectionMenu, openDiskMenu } from '../menus';
+import { extOf, parentOf, samePath } from '../lib/paths';
+import { openConnectionMenu, openDiskMenu, openPanelMenu } from '../menus';
 import { connectionOf, placeName, shownName, useCore } from '../state/core';
-import { useDirs } from '../state/dirs';
 import { programsOf, startMeasuring, stopMeasuring, useMeasured, useProgramNames } from '../state/places';
-import { activePane, folder, go, pathOf, placeOf, useTabs } from '../state/tabs';
-import type { At } from '../state/ui';
+import { activePane, activeTab, folder, go, pathOf, placeOf, previewed, useTabs } from '../state/tabs';
+import { useUi, type At } from '../state/ui';
 import { Bar, Button, FileIcon, levelOf, LevelText } from './parts';
+import { SmallPreview } from './preview/SmallPreview';
+import { useEntry } from './useEntry';
 
 /** 하나를 고르면 그 정보, 아니면 디스크 용량 */
 export function RightPanel() {
@@ -27,26 +27,27 @@ export function RightPanel() {
   const panel = useRef<HTMLElement>(null);
   useSoftChange(panel, entry ? 'info' : 'disks');
   return (
-    <aside ref={panel} className="panel" aria-label="오른쪽 패널" data-area="panel">
+    <aside
+      ref={panel} className="panel" aria-label="오른쪽 패널" data-area="panel"
+      onContextMenu={(event) => openPanelMenu({ x: event.clientX, y: event.clientY })}
+    >
       {entry ? <Info entry={entry} /> : <Disks />}
     </aside>
   );
 }
 
-/** 보고 있는 폴더에서 먼저 찾고, 최근 파일처럼 거기에 없는 것은 물어본다. */
-function useEntry(path: string | null): Entry | null {
-  const dir = path === null ? '' : pathKey(parentOf(path) ?? '');
-  const listed = useDirs((state) => (path === null ? undefined : state[dir]?.entries.find((entry) => entry.path === path)));
-  const [asked, setAsked] = useState<Entry | null>(null);
-  const missing = path !== null && !listed;
+/** 패널이 화면에 나와 있는지. 접혀 있거나 크게 미리 보는 동안에는 작은 미리보기를 읽지 않는다. */
+function usePanelShown(): boolean {
+  const [narrow, setNarrow] = useState(act.isNarrow);
   useEffect(() => {
-    if (!missing) return;
-    let live = true;
-    void host.entry(path).then((entry) => live && setAsked(entry), () => live && setAsked(null));
-    return () => void (live = false);
-  }, [path, missing]);
-  if (listed) return listed;
-  return path !== null && asked && samePath(asked.path, path) ? asked : null;
+    const measure = () => setNarrow(act.isNarrow());
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, []);
+  const over = useUi((state) => state.panelOver);
+  const beside = useCore((state) => state.settings.rightPanel);
+  const alone = useTabs((state) => state.tabs.length > 0 && activeTab(state).panes.length < 2 && previewed(state) === null);
+  return alone && (narrow ? over : beside);
 }
 
 function Disks() {
@@ -86,7 +87,8 @@ function DiskCard({ disk, icon: Icon, first, onMenu }: DiskCardProps) {
       type="button" className="card disk-card" data-first={first || undefined} data-drop-dir={disk.path}
       onClick={() => go(activePane().id, folder(disk.path))}
       onContextMenu={(event) => {
-        event.preventDefault();
+        // 패널의 메뉴가 뒤이어 열리지 않게 한다.
+        event.stopPropagation();
         onMenu({ x: event.clientX, y: event.clientY });
       }}
     >
@@ -104,7 +106,8 @@ function DiskCard({ disk, icon: Icon, first, onMenu }: DiskCardProps) {
 }
 
 function Info({ entry }: { entry: Entry }) {
-  const showExtensions = useCore((state) => state.settings.showExtensions);
+  const { showExtensions, panelPreview, panelInfo } = useCore((state) => state.settings);
+  const shown = usePanelShown();
   const state = useCore();
   const here = useCurrentFolder();
   const parent = parentOf(entry.path);
@@ -116,10 +119,10 @@ function Info({ entry }: { entry: Entry }) {
     <>
       <h2>정보</h2>
       <div className="card info">
-        <FileIcon key={entry.path} entry={entry} />
+        {panelPreview ? <SmallPreview entry={entry} shown={shown} /> : <FileIcon key={entry.path} entry={entry} />}
         <h3>{shownName(entry, showExtensions)}</h3>
         <p className="info-kind">{kindOf(entry).label}</p>
-        <dl>
+        <dl hidden={!panelInfo}>
           <dt>크기</dt>
           <dd>{entry.isDir ? <FolderSize path={entry.path} /> : fileSize(entry.size)}</dd>
           <dt>수정</dt>

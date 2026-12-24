@@ -2,8 +2,8 @@
 
 import { expect, type Page } from '@playwright/test';
 import type { AppError, Boot, Conflict, Job } from '../src/bindings/core';
-import { CONNECTIONS, HOME, LONG, NEWER, NOW, PHOTOS, SITE } from './sample';
-import { problem } from './windows';
+import { CONNECTIONS, HOME, LONG, LONGS, NEWER, NOW, PHOTOS, SITE } from './sample';
+import { problem, row } from './windows';
 
 const visit = (path: string | null, kind = 'folder') => ({ visits: [{ place: path === null ? { kind } : { kind, path }, scroll: 0, selected: [], cursor: null }], at: 0 });
 const tab = (...panes: ReturnType<typeof visit>[]) => ({ panes, focus: 0, pinned: false });
@@ -39,6 +39,31 @@ const fillConnect = async (page: Page) => {
   await expect(page.getByText('공유 폴더(SMB)로 연결합니다')).toBeVisible();
 };
 const view = (n: number) => async (page: Page) => page.keyboard.press(`Control+Shift+${n}`);
+/** 이름이 긴 파일을 크게 미리 본다. */
+const look = (ext: string, more?: (page: Page) => Promise<unknown>): Scene => ({
+  boot: open(LONGS),
+  act: async (page) => {
+    await row(page, `${LONG}.${ext}`).click();
+    await page.keyboard.press('Space');
+    await expect(page.locator('.preview .take[data-on]:not([data-wait]), .preview [role="alert"]').first()).toBeVisible();
+    await more?.(page);
+  },
+});
+const seek = async (page: Page, text: string) => {
+  await page.keyboard.press('Control+f');
+  await page.keyboard.type(text);
+  await expect(page.locator('.found small')).toBeVisible();
+};
+/** 오른쪽 패널에 작게 나오는 것 */
+const small = (ext: string): Scene => ({
+  boot: open(LONGS),
+  act: async (page) => {
+    await row(page, `${LONG}.${ext}`).click();
+    // 글자가 크면 패널이 접혀 있다.
+    if (await page.locator('.small').isHidden()) await page.getByRole('button', { name: '오른쪽 패널', exact: true }).click();
+    await expect(page.locator('.small-take[data-look="ready"]')).toBeVisible();
+  },
+});
 
 export const SCENES: Record<string, Scene> = {
   '홈': {},
@@ -167,4 +192,37 @@ export const SCENES: Record<string, Scene> = {
     },
   },
   '비어 있음': { boot: { ...open(`${SITE}\\사진 원본`), favorites: [], disks: [] } },
+  '미리보기 · 그림': look('jpg'),
+  '미리보기 · 글': look('txt', (page) => seek(page, '고객')),
+  '미리보기 · 코드': look('js'),
+  '미리보기 · 표': look('csv', async (page) => {
+    await seek(page, '고객');
+    await page.getByLabel('모두 고르기').click();
+    await expect(page.locator('.pill')).toContainText('평균');
+  }),
+  '미리보기 · 마크다운': look('md'),
+  '미리보기 · PDF': look('pdf', async (page) => {
+    await page.getByRole('button', { name: '축소판 펴기' }).click();
+    await expect(page.locator('.thumb canvas').first()).toBeVisible();
+    await seek(page, '제주');
+  }),
+  '미리보기 · 목차': look('pdf', async (page) => {
+    await page.getByRole('button', { name: '축소판 펴기' }).click();
+    await page.getByRole('button', { name: '목차' }).click();
+  }),
+  '미리보기 · 압축 파일': look('zip'),
+  '미리보기 · 영상': look('mov'),
+  '미리보기 · 열 수 없는 파일': look('hwp'),
+  '미리보기 · 큰 파일': { boot: open(LONGS), act: async (page) => {
+    await row(page, '큰 그림.png').click();
+    await page.keyboard.press('Space');
+    await expect(page.getByRole('button', { name: '미리보기 불러오기' }).last()).toBeVisible();
+  } },
+  '미리보기 · 메뉴': look('pdf', async (page) => {
+    await page.locator('.preview').getByRole('button', { name: '더보기' }).click();
+    await expect(page.locator('.menu')).toBeVisible();
+  }),
+  '작은 미리보기 · 표': small('csv'),
+  '작은 미리보기 · 마크다운': small('md'),
+  '작은 미리보기 · 압축 파일': small('zip'),
 };

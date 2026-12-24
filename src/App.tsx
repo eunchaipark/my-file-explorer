@@ -37,7 +37,10 @@ export function App({ onReady }: { onReady: () => void }) {
   if (!tab) return null;
   return (
     <div className="app">
-      <div className="shell" data-panel={(showPanel && alone) || undefined} data-over-panel={(panelOver && alone) || undefined}>
+      <div
+        className="shell" data-panel={(showPanel && alone) || undefined} data-over-panel={(panelOver && alone) || undefined}
+        data-keeps-panel={(showPanel && !split) || undefined}
+      >
         <TitleBar />
         <Sidebar />
         <main ref={main} className="main" data-drop-main="">

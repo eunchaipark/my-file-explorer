@@ -2,6 +2,9 @@
 
 import DOMPurify, { type Config } from 'dompurify';
 import MarkdownIt from 'markdown-it';
+import { previewUrl } from './host';
+import { resolveRelative } from './paths';
+import { viewerOf } from './preview';
 
 const parser = new MarkdownIt({ html: true, linkify: true });
 // 표의 칸은 왼쪽과 오른쪽 가운데 어디에 맞출지를 `style`로 적는데, `style`은 남기지 않는다.
@@ -24,6 +27,13 @@ const CLEAN: Config = {
 };
 
 const slugOf = (title: string) => title.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-');
+
+/** 문서가 있는 `folder`에서 찾은 그림의 주소. 다른 곳에 있는 것은 불러오지 않는다. */
+export const picturesBeside = (folder: string) => (src: string) => {
+  if (/^data:image\/(png|jpe?g|gif|webp|svg\+xml|bmp|avif)[;,]/i.test(src)) return src;
+  const path = resolveRelative(folder, src);
+  return path && viewerOf(path) === 'picture' ? previewUrl(path) : null;
+};
 
 /**
  * 문서에 적힌 그림은 `pictureOf`가 돌려준 주소로 바꾸고, null이면 설명 글로 대신한다.

@@ -495,7 +495,17 @@ export function forgetOrders() {
 
 // ── 선택 ──────────────────────────────────────────────────────
 
+let picks = 0;
+/** 지금까지 사용자가 고른 횟수. 일을 시작할 때 적어 두면, 끝났을 때 그 사이에 다른 것을 골랐는지 알 수 있다. */
+export const pickCount = () => picks;
+
 export function setSelection(paneId: string, paths: Iterable<string>, cursor?: string | null, anchor?: string | null) {
+  picks++;
+  selectFor(paneId, paths, cursor, anchor);
+}
+
+/** 앱이 대신 고른다. 사용자가 고른 것으로 치지 않는다. */
+export function selectFor(paneId: string, paths: Iterable<string>, cursor?: string | null, anchor?: string | null) {
   const pane = state().panes[paneId];
   if (!pane) return;
   const selected = new Set(paths);

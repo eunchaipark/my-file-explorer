@@ -105,6 +105,17 @@
   background: var(--bg-surface);
   box-shadow: var(--shadow-sm);
 }
+/* 그래픽 장치 없이 그리는 곳에서는 영상이 있을 때 깎아 낸 모서리가 까맣게 나온다. 깎는 대신 배경색으로 덮어 둥글게 보이게 한다. */
+.main:has(video) { border-radius: 0; }
+.main:has(video)::after {
+  content: '';
+  position: absolute;
+  z-index: 19;
+  inset: 0;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 0 0 8px var(--bg-app);
+  pointer-events: none;
+}
 .split-zone {
   position: absolute;
   z-index: 5;
@@ -159,7 +170,7 @@
   .shell[data-over-panel] .panel { opacity: 1; visibility: visible; translate: none; }
 }
 
-.panel h2 { padding: 0 4px; font-size: var(--f-16); font-weight: 600; line-height: 1; letter-spacing: -0.01em; }
+.panel > h2 { padding: 0 4px; font-size: var(--f-16); font-weight: 600; line-height: 1; letter-spacing: -0.01em; }
 .card {
   display: block;
   width: 100%;
@@ -169,7 +180,7 @@
   background: var(--bg-surface);
   box-shadow: var(--shadow-sm);
 }
-.panel h2 + .card { margin-top: var(--s-16); }
+.panel > h2 + .card { margin-top: var(--s-16); }
 
 .disk-card { transition: box-shadow var(--t-hover), scale var(--t-hover); }
 .disk-card:hover { box-shadow: var(--shadow-md); }
@@ -184,10 +195,11 @@
 .disk-total { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--s-8); color: var(--text-secondary); font-size: var(--f-12); }
 
 .info > svg, .info > img { display: block; color: var(--text-secondary); }
-.info h3 { margin-top: 14px; font-size: var(--f-16); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; user-select: text; }
+.info > dl[hidden] { display: block; height: var(--s-16); margin: 0; overflow: hidden; visibility: hidden; }
+.info > h3 { margin-top: 14px; font-size: var(--f-16); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; user-select: text; }
 .info-kind { color: var(--text-secondary); font-size: var(--f-12); }
-.info dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px var(--s-16); margin: var(--s-16) 0; font-size: var(--f-12); }
-.info dt { color: var(--text-secondary); }
-.info dd { text-align: right; overflow-wrap: anywhere; user-select: text; }
+.info > dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px var(--s-16); margin: var(--s-16) 0; font-size: var(--f-12); }
+.info > dl > dt { color: var(--text-secondary); }
+.info > dl > dd { text-align: right; overflow-wrap: anywhere; user-select: text; }
 .info .link { color: var(--accent); }
 .info .link:hover { text-decoration: underline; }

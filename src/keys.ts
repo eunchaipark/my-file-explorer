@@ -1,7 +1,9 @@
 /** 단축키. 원래 탐색기와 같고 Alt+1~9와 Ctrl+Shift+T만 더했다. 한글 입력 중에도 되도록 글자 대신 자리로 알아본다. */
 
 import * as act from './actions';
+import { glide, heading } from './lib/glide';
 import { appWindow } from './lib/host';
+import { findLabel } from './lib/preview';
 import { openListMenu, openPreviewMenu, refresh, selectAll, VIEW_MODES } from './menus';
 import { changeView, core, viewOf } from './state/core';
 import { closePreview, isPreviewing, openPreview, stepPreview, useViewer } from './state/preview';
@@ -54,6 +56,7 @@ const ANYWHERE: Record<string, Run> = {
 const front = () => (isPreviewing() ? '.preview' : `[data-pane="${pane().id}"]`);
 
 const search = () => {
+  if (isPreviewing() && (!findLabel(pane().cursor!) || useViewer.getState().shut)) return;
   if (useUi.getState().searching === pane().id) {
     document.querySelector<HTMLInputElement>(`${front()} .search input`)?.select();
   } else useUi.setState({ searching: pane().id });
@@ -141,8 +144,8 @@ const zoom = (by: 1 | -1 | 0) => useViewer.getState().viewer?.zoom?.(by);
 function scroll(to: (at: number, page: number) => number) {
   const scroller = useViewer.getState().viewer?.scroller?.();
   if (!scroller) return;
-  const { scrollTop, clientHeight } = scroller;
-  scroller.scrollTo({ top: to(scrollTop, clientHeight - Math.min(80, clientHeight / 4)), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  const { clientHeight } = scroller;
+  glide(scroller, to(heading(scroller), clientHeight - Math.min(80, clientHeight / 4)));
 }
 
 function previewMenu() {
@@ -269,7 +272,8 @@ function onKey(event: KeyboardEvent) {
 
   const key = chord(event);
   const previewing = isPreviewing();
-  const typing = target.matches('input:not(.typed)');
+  // 재생 막대는 글자를 치는 곳이 아니다. 화살표로 장면을 찾는 것만 막대에 맡긴다.
+  const typing = target.matches('[type="range"]') ? /^(Arrow|Home|End|Page)/.test(event.code) : target.matches('input:not(.typed)');
   const onButton = !typing && target.matches('button, .side-item') && target.matches(':focus-visible') && (event.code === 'Enter' || event.code === 'Space');
   if (onButton) return;
   const run = ANYWHERE[key];
@@ -301,6 +305,13 @@ function onWheel(event: WheelEvent) {
   changeView(path, { mode: next[0] });
 }
 
+/** 마우스로 누른 버튼에 포커스가 남아 있으면, 다음에 누른 스페이스바와 Enter가 목록이 아니라 그 버튼을 또 누른다. */
+function onClick(event: MouseEvent) {
+  const button = document.activeElement;
+  if (event.detail === 0 || !(button instanceof HTMLButtonElement) || !button.contains(event.target as Node)) return;
+  if (!button.closest('.sidebar, [role="menu"], [role="dialog"], .dialog')) focusList();
+}
+
 /** 마우스 옆의 뒤로, 앞으로 버튼 */
 function onMouseButton(event: MouseEvent) {
   if (event.button !== 3 && event.button !== 4) return;
@@ -311,6 +322,7 @@ function onMouseButton(event: MouseEvent) {
 
 export function listenToKeys() {
   window.addEventListener('keydown', onKey);
+  window.addEventListener('click', onClick);
   window.addEventListener('wheel', onWheel, { passive: false });
   window.addEventListener('mouseup', onMouseButton);
 }

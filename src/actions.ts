@@ -12,7 +12,7 @@ import { startMeasuring } from './state/places';
 import { textScale } from './state/scale';
 import { shownList } from './state/shown';
 import {
-  activePane, folder, folderOf, go, openTab, pathOf, setSelection, tabFor, useTabs, type Pane, type Place,
+  activePane, folder, folderOf, go, openTab, pathOf, pickCount, selectFor, tabFor, useTabs, type Pane, type Place,
 } from './state/tabs';
 import { confirm, notify, openDialog, report, useUi } from './state/ui';
 
@@ -190,8 +190,9 @@ export async function pasteLinks(dir: string) {
 
 export async function makeLinks(paths: string[], dir: string) {
   if (!paths.length) return;
+  const since = pickCount();
   try {
-    selectWhenListed(dir, await host.link(paths, dir));
+    selectWhenListed(dir, await host.link(paths, dir), since);
   } catch (error) {
     report(error);
   }
@@ -263,23 +264,24 @@ export async function purgeTrash(ids: string[] | null, count: number) {
 
 // ── 만들기와 이름 ─────────────────────────────────────────────
 
-/** 새로 생긴 항목이 목록에 나타나면 고른다. */
-export function selectWhenListed(dir: string, paths: string[], then?: () => void) {
+/** 새로 생긴 항목이 목록에 나타나면 고른다. 일을 시작한 뒤에(`since`) 사용자가 다른 것을 골랐으면 그대로 둔다. */
+export function selectWhenListed(dir: string, paths: string[], since: number, then?: () => void) {
   void readDir(dir).then(() => {
     const pane = activePane();
-    if (!paths.length || !samePath(folderOf(pane) ?? '', dir)) return;
+    if (!paths.length || pickCount() !== since || !samePath(folderOf(pane) ?? '', dir)) return;
     const wanted = new Set(paths.map(pathKey));
     const found = useDirs.getState()[pathKey(dir)]?.entries.filter((entry) => wanted.has(pathKey(entry.path))) ?? [];
     if (!found.length) return;
-    setSelection(pane.id, found.map((entry) => entry.path), found[0]!.path);
+    selectFor(pane.id, found.map((entry) => entry.path), found[0]!.path);
     then?.();
   });
 }
 
 async function make(dir: string, create: () => Promise<string>) {
+  const since = pickCount();
   try {
     const path = await create();
-    selectWhenListed(dir, [path], () => void startRename(activePane().id, path));
+    selectWhenListed(dir, [path], since, () => void startRename(activePane().id, path));
   } catch (error) {
     report(error);
   }
@@ -324,9 +326,10 @@ export async function renameSelected(pane: Pane) {
 /** 이름을 바꾼다. 못 바꾸면 까닭을 던진다. */
 export async function renameEntry(entry: Pick<Entry, 'path' | 'name'>, name: string): Promise<string> {
   if (name === entry.name) return entry.path;
+  const since = pickCount();
   const path = await asAdmin(entry.path, (admin) => host.rename(entry.path, name, admin));
   const dir = parentOf(entry.path);
-  if (dir) selectWhenListed(dir, [path]);
+  if (dir) selectWhenListed(dir, [path], since);
   return path;
 }
 

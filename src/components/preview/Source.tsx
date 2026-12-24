@@ -222,7 +222,6 @@ export function Source({ entry, on, onReady, onTrouble }: ViewerProps) {
       spin.current = 0;
     },
     finder: {
-      label: '파일에서 찾기',
       find: (text, found) => {
         search.current.stopped = true;
         if (editor.current) void find(editor.current, text, found);

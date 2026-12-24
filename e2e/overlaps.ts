@@ -13,8 +13,10 @@ export function findProblems(): string[] {
   });
   const real = (box: Box) => box.right - box.left > 0.5 && box.bottom - box.top > 0.5;
   /** 위에 떠서 뒤를 가리는 것이 정상인 부분 */
-  const LAYERS = '.menu, .dialog, .dock, .tip, .drag-label, .suggest, .columns, .panel-slot, .split-zone, .rename-note, .scrim';
+  const LAYERS = '.menu, .dialog, .dock, .tip, .drag-label, .suggest, .columns, .panel-slot, .split-zone, .rename-note, .scrim, .preview, .sheet-head, .sheet-number, .seek';
   const layerOf = (element: Element) => element.closest(LAYERS);
+  /** 옆으로도 스크롤하는 것이 정상인 곳 */
+  const SIDEWAYS = '.tabs, [data-mode="list"] .scroller, .preview :is(.sheet, .cm-scroller, .picture, .paper-room, .doc-table, pre)';
   const window_: Box = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
   /** 입력 칸은 글자가 놓이는 안쪽만 본다. 비워 둔 왼쪽에는 돋보기 같은 그림이 들어간다. */
   const boxOf = (element: Element): Box => {
@@ -57,12 +59,15 @@ export function findProblems(): string[] {
   /** 테두리나 바탕이 있는 카드와 버튼 밖으로 나간 글자. 스크롤 영역 안이라 잘리지 않은 것도 찾는다. */
   const spills = (element: Element, box: Box) => {
     for (let at: Element | null = element; at && at !== document.body; at = at.parentElement) {
+      if (at.matches(SIDEWAYS)) return;
       const style = getComputedStyle(at);
       const outer = at.getBoundingClientRect();
       if (style.textOverflow === 'ellipsis' || style.webkitLineClamp !== 'none') box = cut(box, outer);
+      // 위아래로 스크롤하는 곳에서는 아래로 넘친 것이 당연하다.
+      const bottom = /auto|scroll/.test(style.overflowY) ? Infinity : outer.bottom;
       const edged = Number.parseFloat(style.borderTopWidth) > 0 || !/, 0\)$|transparent/.test(style.backgroundColor);
-      if (edged && Number.parseFloat(style.borderTopLeftRadius) > 0 && (box.right > outer.right + 1 || box.left < outer.left - 1 || box.bottom > outer.bottom + 1.5)) {
-        const by = Math.max(box.right - outer.right, outer.left - box.left, box.bottom - outer.bottom);
+      if (edged && Number.parseFloat(style.borderTopLeftRadius) > 0 && (box.right > outer.right + 1 || box.left < outer.left - 1 || box.bottom > bottom + 1.5)) {
+        const by = Math.max(box.right - outer.right, outer.left - box.left, box.bottom - bottom);
         problems.push(`칸 밖으로 넘침: ${nameOf(element)} ← <.${at.className}> · ${Math.round(by)}px`);
         return;
       }
@@ -74,7 +79,8 @@ export function findProblems(): string[] {
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const element = node.parentElement!;
-    if (!node.textContent!.trim() || element.closest('script, style, [aria-hidden="true"], .skeleton')) continue;
+    // PDF의 글은 그림 위에 투명하게 덮여 있고, 작은 미리보기는 글이 아니라 모양을 보는 그림이다.
+    if (!node.textContent!.trim() || element.closest('script, style, [aria-hidden="true"], .skeleton, .textLayer, .shot')) continue;
     const range = document.createRange();
     range.selectNodeContents(node);
     for (const rect of range.getClientRects()) {
@@ -88,7 +94,7 @@ export function findProblems(): string[] {
   }
   for (const element of document.querySelectorAll('body *')) {
     const style = getComputedStyle(element);
-    if ((style.overflowX === 'auto' || style.overflowX === 'scroll') && element.scrollWidth > element.clientWidth + 1 && !element.matches('.tabs, [data-mode="list"] .scroller')) {
+    if ((style.overflowX === 'auto' || style.overflowX === 'scroll') && element.scrollWidth > element.clientWidth + 1 && !element.matches(SIDEWAYS)) {
       problems.push(`가로 스크롤이 생김: ${nameOf(element)} · ${element.scrollWidth - element.clientWidth}px`);
     }
   }
@@ -104,7 +110,7 @@ export function findProblems(): string[] {
   }
   for (const button of document.querySelectorAll('button, [role="menuitem"], .tab, .field')) {
     const box = button.getBoundingClientRect();
-    if (!box.width || button.closest('.sidebar, .scroller, .dialog-body, .tabs, .home, .menu, .picker-list')) continue;
+    if (!box.width || button.closest('.sidebar, .scroller, .dialog-body, .tabs, .home, .menu, .picker-list, .sheet, .thumbs-list')) continue;
     if (!visible(button, box, false)) continue;
     if (box.right > innerWidth + 0.5 || box.left < -0.5 || box.bottom > innerHeight + 0.5) problems.push(`창을 벗어남: ${nameOf(button)}`);
   }

@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, Minus, PanelLeft, Plus } from 'lucide-react'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { copyText } from '../../actions';
 import { count as grouped } from '../../lib/format';
+import { glide, heading, keepAt, stopGlide } from '../../lib/glide';
 import { clearFound, paintFound } from '../../lib/highlight';
 import { menu } from '../../lib/menu';
 import { patternOf, pieceAt, searchPage, type Heading, type Letters, type Paged, type PageSize } from '../../lib/paged';
@@ -19,8 +20,8 @@ const EDGE = 24;
 const GAP = 16;
 /** 아래에 뜬 도구막대에 마지막 쪽이 가리지 않게 두는 자리 */
 const UNDER = 72;
-/** 넓은 창에서도 글이 지나치게 커지지 않게, 너비에 맞출 때는 여기까지만 키운다. */
-const WIDEST = 1.25;
+/** 넓은 창에서도 글이 지나치게 커지지 않게, 너비에 맞출 때는 종이의 실제 크기까지만 키운다. */
+const WIDEST = 1;
 const [LEAST, MOST] = [0.25, 5];
 /** 캔버스 하나가 가질 수 있는 픽셀 수. 이보다 크게 확대하면 조금 흐리게 그린다. */
 const PIXELS = 2 ** 24;
@@ -106,7 +107,8 @@ export function Pages({ doc, path, on, onReady }: Props) {
   };
 
   const [seen, setSeen] = useState({ from: 0, to: -1, now: place.page ?? 0 });
-  const anchor = useRef<Anchor>({ page: inside(place.page ?? 0, 0, count - 1), across: 0.5, down: place.down ?? 0, x: 0, y: 0 });
+  // 처음 보는 문서는 종이 위의 여백부터 보인다.
+  const anchor = useRef<Anchor>({ page: inside(place.page ?? 0, 0, count - 1), across: 0.5, down: place.down ?? 0, x: 0, y: place.page === undefined ? EDGE : 0 });
   /** 배율을 바꾸는 동안 붙잡고 있는 곳. 그동안은 스크롤이 바뀌어도 새로 잡지 않는다. */
   const held = useRef(false);
 
@@ -119,10 +121,16 @@ export function Pages({ doc, path, on, onReady }: Props) {
       across: (scrollLeft + x - (layout.wide - width * scale) / 2) / (width * scale),
     };
   };
+  /** `top`까지 스크롤했을 때 보고 있는 쪽 */
+  const pageOver = (top: number) => {
+    const { scrollHeight, clientHeight } = box.current!;
+    return top > 0 && top >= scrollHeight - clientHeight - 2 ? count - 1 : pageAt(top + clientHeight * 0.4);
+  };
   const look = () => {
-    const { scrollTop, scrollHeight, clientHeight } = box.current!;
-    const now = scrollTop > 0 && scrollTop >= scrollHeight - clientHeight - 2 ? count - 1 : pageAt(scrollTop + clientHeight * 0.4);
-    const next = { from: Math.max(0, pageAt(scrollTop - clientHeight / 2) - 1), to: Math.min(count - 1, pageAt(scrollTop + clientHeight * 1.5) + 1), now };
+    const { scrollTop, clientHeight } = box.current!;
+    const next = {
+      from: Math.max(0, pageAt(scrollTop - clientHeight / 2) - 1), to: Math.min(count - 1, pageAt(scrollTop + clientHeight * 1.5) + 1), now: pageOver(scrollTop),
+    };
     setSeen((old) => (old.from === next.from && old.to === next.to && old.now === next.now ? old : next));
     if (!held.current) {
       anchor.current = anchorAt(room.width / 2, 0);
@@ -136,9 +144,7 @@ export function Pages({ doc, path, on, onReady }: Props) {
     if (!sizes.size || !room.width) return;
     const { page, across, down, x, y } = anchor.current;
     const { width, height } = sizeOf(page);
-    const scroller = box.current!;
-    scroller.scrollTop = Math.round(layout.tops[page]! + down * height * scale - y);
-    scroller.scrollLeft = Math.round((layout.wide - width * scale) / 2 + across * width * scale - x);
+    keepAt(box.current!, (layout.wide - width * scale) / 2 + across * width * scale - x, layout.tops[page]! + down * height * scale - y);
     look();
   }, [layout, room.height]);
 
@@ -168,6 +174,7 @@ export function Pages({ doc, path, on, onReady }: Props) {
   const gliding = useRef(0);
   const zoomTo = (target: number | null, at = { x: room.width / 2, y: room.height / 3 }) => {
     cancelAnimationFrame(gliding.current);
+    stopGlide(box.current!);
     const from = scale;
     const to = target ?? fit;
     held.current = true;
@@ -199,12 +206,10 @@ export function Pages({ doc, path, on, onReady }: Props) {
   };
 
   // ── 쪽 넘기기
-  const go = (page: number, down = 0) => {
-    const top = page === 0 && !down ? 0 : layout.tops[page]! - GAP / 2 + down * sizeOf(page).height * scale;
-    // 멀리 있는 쪽까지 지나가는 모습을 다 보여 줄 필요는 없다.
-    const near = Math.abs(page - seen.now) <= 2 && !still();
-    box.current!.scrollTo({ top, behavior: near ? 'smooth' : 'instant' });
-  };
+  const go = (page: number, down = 0) =>
+    glide(box.current!, page === 0 && !down ? 0 : layout.tops[page]! - GAP / 2 + down * sizeOf(page).height * scale);
+  /** 앞이나 뒤 쪽으로. 미끄러져 가는 중에 또 누르면 가려던 쪽에서부터 센다. */
+  const turn = (by: 1 | -1) => go(inside(pageOver(heading(box.current!)) + by, 0, count - 1));
 
   // ── 찾기
   const layers = useRef(new Map<number, HTMLElement[]>());
@@ -293,7 +298,6 @@ export function Pages({ doc, path, on, onReady }: Props) {
     zoom: (by) => zoomTo(by ? nextZoom(scale, by, MOST, LEAST) : null),
     wheel,
     finder: {
-      label: '문서에서 찾기',
       find: (text, tell) => void find(text, tell),
       show: (at) => {
         const hit = inOrder()[at];
@@ -366,9 +370,9 @@ export function Pages({ doc, path, on, onReady }: Props) {
             }}
           />
           <hr />
-          <IconButton icon={ChevronLeft} label="이전 쪽" disabled={seen.now === 0} onClick={() => go(seen.now - 1)} />
+          <IconButton icon={ChevronLeft} label="이전 쪽" disabled={seen.now === 0} onClick={() => turn(-1)} />
           <PageField page={seen.now} count={count} onGo={go} />
-          <IconButton icon={ChevronRight} label="다음 쪽" disabled={seen.now === count - 1} onClick={() => go(seen.now + 1)} />
+          <IconButton icon={ChevronRight} label="다음 쪽" disabled={seen.now === count - 1} onClick={() => turn(1)} />
           <hr />
           <IconButton icon={Minus} label="축소" keys="−" disabled={scale <= LEAST} onClick={() => zoomTo(nextZoom(scale, -1, MOST, LEAST))} />
           <button

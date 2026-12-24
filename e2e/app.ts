@@ -20,6 +20,8 @@ class Host implements Core {
   private next = 1;
   readonly windows: string[] = [];
   errors = '';
+  /** 마지막에 주고받은 것. 시험이 실패했을 때 무슨 일이 있었는지 보려고 적어 둔다. */
+  readonly talk: string[] = [];
 
   constructor(home: string, env: Record<string, string>) {
     this.process = spawn(HOST, [join(home, '.app')], {
@@ -30,6 +32,7 @@ class Host implements Core {
     });
     this.process.stderr.on('data', (text) => void (this.errors += text));
     createInterface({ input: this.process.stdout }).on('line', (line) => {
+      this.note(`← ${line}`);
       const said = JSON.parse(line) as {
         id?: number; ok?: unknown; error?: unknown; raw?: string; status?: number; headers?: Reply['headers'];
         opened?: string; window?: string; event?: string; payload?: unknown;
@@ -49,8 +52,15 @@ class Host implements Core {
     const id = this.next++;
     return new Promise((resolve, reject) => {
       this.waiting.set(id, { resolve, reject });
-      this.process.stdin.write(`${JSON.stringify({ id, ...what })}\n`);
+      const line = JSON.stringify({ id, ...what });
+      this.note(`→ ${line}`);
+      this.process.stdin.write(`${line}\n`);
     });
+  }
+
+  private note(line: string) {
+    this.talk.push(`${(performance.now() / 1000).toFixed(3)} ${line.slice(0, 600)}`);
+    if (this.talk.length > 400) this.talk.shift();
   }
 
   invoke = (window: string, cmd: string, args: Record<string, unknown> = {}) => this.ask({ window, cmd, args });
@@ -107,6 +117,9 @@ export class App {
     this.host = new Host(this.home, env);
     this.page = await this.open(1);
   }
+
+  /** 화면과 핵심이 주고받은 말과, 핵심이 남긴 오류 */
+  log = () => `${this.host?.talk.join('\n')}\n\n${this.host?.errors}`;
 
   /** 앱이 스스로 끝날 때까지 기다린다. */
   over = () => this.host.over();
@@ -188,6 +201,10 @@ export const test = base.extend<{ app: App }>({
     const app = new App(context, home);
     app.files({ 'Desktop/': '', 'Documents/': '', 'Downloads/': '' });
     await use(app);
+    if (info.status !== info.expectedStatus) {
+      writeFileSync(info.outputPath('talk.txt'), app.log());
+      if (process.env.CI) console.log(app.log().slice(-8000));
+    }
     await app.stop().catch(() => {});
     rmSync(home, { recursive: true, force: true });
     if (app.problems.length && info.status === 'passed') throw new Error(`화면에서 오류가 났습니다\n${app.problems.join('\n')}`);

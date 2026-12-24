@@ -15,8 +15,6 @@ export interface Hits {
 }
 
 export interface Finder {
-  /** 찾는 칸에 흐리게 적는 말 */
-  label: string;
   /** 찾는 대로 알린다. 처음 알릴 때는 보던 곳에서 가장 가까운 것으로 가 있다. */
   find(text: string, found: (hits: Hits) => void): void;
   /** `at`번째로 간다. */
@@ -42,9 +40,16 @@ export interface Viewer {
   menu?: (target: Element) => (MenuEntry | false)[];
 }
 
-export const useViewer = create<{ viewer: Viewer | null; /** 새로 고침을 누를 때마다 늘어난다. */ reloads: number }>()(() => ({
-  viewer: null, reloads: 0,
-}));
+interface Viewing {
+  /** 파일이 다 열리기 전에는 null */
+  viewer: Viewer | null;
+  /** 열지 못했거나, 크다고 묻는 중이라 내용이 없는지 */
+  shut: boolean;
+  /** 새로 고침을 누를 때마다 늘어난다. */
+  reloads: number;
+}
+
+export const useViewer = create<Viewing>()(() => ({ viewer: null, shut: false, reloads: 0 }));
 
 /** 보이는 동안(`on`) 이 형식의 일을 맡는다. 하는 일은 그때그때의 것을 부르므로 매번 새로 적어도 된다. */
 export function useAsViewer(on: boolean, viewer: Viewer) {
@@ -63,7 +68,6 @@ export function useAsViewer(on: boolean, viewer: Viewer) {
       copy: copy && (() => now().copy!()),
       selectAll: selectAll && (() => now().selectAll!()),
       finder: finder && {
-        label: finder.label,
         find: (...args) => now().finder!.find(...args),
         show: (at) => now().finder!.show(at),
         clear: () => now().finder!.clear(),

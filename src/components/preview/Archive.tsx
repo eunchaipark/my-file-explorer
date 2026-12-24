@@ -40,7 +40,6 @@ export default function Archive({ entry, on, onReady, onTrouble }: ViewerProps) 
   useAsViewer(on && contents !== null, {
     scroller: () => box.current,
     finder: {
-      label: '압축 파일에서 찾기',
       find: (text, found) => {
         const words = forms(text);
         const matched = rows.flatMap((row, i) => (words.some((word) => fold(row.name).includes(word)) ? [i] : []));

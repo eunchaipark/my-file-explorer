@@ -481,7 +481,7 @@ function Sheet({ id, info, rows: ready, name, place, on, onTrouble }: SheetProps
     key,
     scroller: () => box.current,
     finder: {
-      label: '표에서 찾기', find, show: (at) => void show(at),
+      find, show: (at) => void show(at),
       clear: () => {
         host.cancel(finding.current);
         finding.current = 0;

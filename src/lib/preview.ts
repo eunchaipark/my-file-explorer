@@ -27,6 +27,12 @@ const BY_EXT = new Map(VIEWERS.flatMap(([viewer, exts]) => exts.split(' ').map((
 /** 처음 보는 종류는 글자로 읽어 보고, 글자가 아니면 그때 알린다. */
 export const viewerOf = (name: string): ViewerKind => BY_EXT.get(extOf(name)) ?? 'text';
 
+const FIND: Partial<Record<ViewerKind, string>> = {
+  pdf: '문서에서 찾기', markdown: '문서에서 찾기', text: '파일에서 찾기', table: '표에서 찾기', archive: '압축 파일에서 찾기',
+};
+/** 찾는 칸에 흐리게 적는 말. 찾을 글이 없는 종류에는 찾는 칸도 없다. */
+export const findLabel = (name: string): string | undefined => FIND[viewerOf(name)];
+
 /** 줄이 길면 다음 줄로 넘겨 보여 줄 글. 코드와 기록은 줄의 모양이 중요해 넘기지 않는다. */
 export const isProse = (name: string) => ['', 'txt', 'md', 'markdown'].includes(extOf(name));
 

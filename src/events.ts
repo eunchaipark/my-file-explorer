@@ -11,17 +11,20 @@ import { core, useCore } from './state/core';
 import { onDirsChanged, onListingPart, onMoved } from './state/dirs';
 import { onMeasured, refreshHome, refreshTrash } from './state/places';
 import { applyTextScale } from './state/scale';
-import { activePane, dropFound, folderOf, followMoved, forgetOrders, onFound, receiveTab, type SavedTab } from './state/tabs';
+import { activePane, dropFound, folderOf, followMoved, forgetOrders, onFound, pickCount, receiveTab, type SavedTab } from './state/tabs';
 import { notify, openDialog, useUi } from './state/ui';
 
 const handled = new Set<number>();
 const failed = new Set<number>();
+/** 일마다, 시작할 때까지 사용자가 고른 횟수 */
+const begun = new Map<number, number>();
 
 /** 이 창에서 시작한 일이 끝났다. 새로 생긴 항목을 골라 주고 알린 다음 목록에서 치운다. */
 function finishJobs(jobs: Job[]) {
-  for (const id of handled) if (!jobs.some((job) => job.id === id)) handled.delete(id);
+  for (const seen of [handled, begun]) for (const id of seen.keys()) if (!jobs.some((job) => job.id === id)) seen.delete(id);
   for (const job of jobs) {
     if (job.window !== core().window) continue;
+    if (!begun.has(job.id)) begun.set(job.id, pickCount());
     const over = job.phase === 'done' || job.phase === 'cancelled';
     if (!over) {
       failed.delete(job.id);
@@ -48,7 +51,7 @@ function finishJobs(jobs: Job[]) {
 function selectResults(job: Job) {
   const here = folderOf(activePane());
   const mine = job.results.filter((path) => here !== null && parentOf(path) === here);
-  if (here && mine.length && job.kind !== 'trash') selectWhenListed(here, mine);
+  if (here && mine.length && job.kind !== 'trash') selectWhenListed(here, mine, begun.get(job.id)!);
 }
 
 /** 찾은 결과는 폴더를 다시 읽어도 바뀌지 않으므로 없어진 것을 직접 뺀다. */
