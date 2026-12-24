@@ -1,6 +1,7 @@
 node_modules
 dist
 release
+test-results
 src-tauri/target
 src-tauri/gen
 src-tauri/release.conf.json
