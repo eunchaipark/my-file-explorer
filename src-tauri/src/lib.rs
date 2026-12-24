@@ -97,6 +97,9 @@ pub fn on_event<R: Runtime>(handle: &AppHandle<R>, event: &RunEvent) {
         }
         WindowEvent::Focused(true) if label != windows::GHOST => windows::focused(handle, label),
         WindowEvent::Moved(_) | WindowEvent::Resized(_) => windows::moved(handle, label),
+        WindowEvent::ScaleFactorChanged { .. } if label != windows::GHOST => {
+            handle.get_webview_window(label).iter().for_each(windows::set_icon);
+        }
         WindowEvent::Destroyed => windows::closed(handle, label),
         _ => {}
     }

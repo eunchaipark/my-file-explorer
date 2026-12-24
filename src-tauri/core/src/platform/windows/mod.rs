@@ -35,33 +35,39 @@ use crate::{
     model::KnownFolder,
     paths,
 };
+use parking_lot::Mutex;
 use std::{
     cell::OnceCell,
+    collections::HashMap,
     ffi::OsString,
     fs::Metadata,
     io,
     os::windows::{ffi::OsStringExt, fs::MetadataExt},
     path::{Component, Path, PathBuf},
+    sync::LazyLock,
 };
 use windows::{
-    core::{w, GUID, HRESULT, HSTRING, PWSTR},
+    core::{w, GUID, HRESULT, HSTRING, PCWSTR, PWSTR},
     Win32::{
-        Foundation::{ERROR_SUCCESS, HWND, POINT},
+        Foundation::{ERROR_SUCCESS, HWND, LPARAM, POINT, WPARAM},
         Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_SYSTEM},
         System::{
             Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE},
             Diagnostics::Debug::{SetErrorMode, SEM_FAILCRITICALERRORS},
             Environment::ExpandEnvironmentStringsW,
+            LibraryLoader::GetModuleHandleW,
             Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD},
         },
         UI::{
+            HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
             Shell::{
                 FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
                 FOLDERID_Videos, SHGetKnownFolderPath, KF_FLAG_DEFAULT,
             },
             WindowsAndMessaging::{
-                GetAncestor, MessageBoxW, SetWindowPos, ShowWindow, WindowFromPoint, GA_ROOT, MB_ICONERROR, MB_OK,
-                SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOWNA,
+                GetAncestor, LoadImageW, MessageBoxW, PostMessageW, SetWindowPos, ShowWindow, WindowFromPoint, GA_ROOT,
+                ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, MB_ICONERROR, MB_OK, SM_CXICON, SM_CXSMICON,
+                SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOWNA, WM_SETICON,
             },
         },
     },
@@ -128,6 +134,29 @@ pub fn show_window(window: isize, visible: bool) {
 pub fn place_window(window: isize, x: i32, y: i32, width: i32, height: i32) {
     let flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS;
     let _ = unsafe { SetWindowPos(HWND(window as *mut _), None, x, y, width, height, flags) };
+}
+
+/// 창과 작업 표시줄에 앱의 아이콘을 넣는다. 실행 파일에는 크기마다 따로 그린 것이 들어 있고, 그 가운데 모니터의 배율에
+/// 맞는 것을 고른다. 맡겨 두면 가장 큰 그림 하나를 그 자리에서 줄여 쓰느라 줄과 색이 뭉개진다.
+pub fn set_app_icon(window: isize) {
+    /// `tauri-build`가 아이콘을 넣어 두는 번호
+    const APP_ICON: usize = 32512;
+    /// 크기마다 한 번만 꺼내고 앱이 끝날 때까지 쓴다.
+    static ICONS: LazyLock<Mutex<HashMap<i32, isize>>> = LazyLock::new(Mutex::default);
+    let window = HWND(window as *mut _);
+    for (kind, width) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
+        let icon = unsafe {
+            let size = GetSystemMetricsForDpi(width, GetDpiForWindow(window));
+            *ICONS.lock().entry(size).or_insert_with(|| {
+                let program = GetModuleHandleW(None).ok().map(Into::into);
+                let name = PCWSTR(APP_ICON as *const u16);
+                LoadImageW(program, name, IMAGE_ICON, size, size, LR_DEFAULTCOLOR).map_or(0, |icon| icon.0 as isize)
+            })
+        };
+        if icon != 0 {
+            let _ = unsafe { PostMessageW(Some(window), WM_SETICON, WPARAM(kind as usize), LPARAM(icon)) };
+        }
+    }
 }
 
 /// 입력한 글자를 경로로 바꾼다. `%APPDATA%` 같은 변수를 풀고 `C:`는 `C:\`로 본다.

@@ -216,6 +216,7 @@ fn open<R: Runtime>(handle: &AppHandle<R>, saved: Saved) -> Result<()> {
             matches!(url.host_str(), Some("tauri.localhost" | "localhost")) || url.scheme() == "tauri"
         });
     let window = builder.build().map_err(error)?;
+    set_icon(&window);
     match saved.frame.filter(|frame| is_visible(&window, *frame)) {
         Some(frame) => {
             let _ = window.set_position(PhysicalPosition::new(frame.x, frame.y));
@@ -233,6 +234,14 @@ fn open<R: Runtime>(handle: &AppHandle<R>, saved: Saved) -> Result<()> {
         }
     });
     Ok(())
+}
+
+/// 모니터의 배율에 맞는 아이콘을 넣는다. 배율이 다른 모니터로 옮기면 다시 부른다.
+pub fn set_icon<R: Runtime>(window: &WebviewWindow<R>) {
+    #[cfg(windows)]
+    platform::set_app_icon(owner(window));
+    #[cfg(not(windows))]
+    let _ = window;
 }
 
 /// 모니터를 뺀 뒤에도 창을 잡을 수 있게, 탭 줄이 화면 안에 있는지 본다.
