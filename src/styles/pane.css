@@ -157,6 +157,8 @@
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
+/* 마지막 줄에 한두 글자만 남지 않게 한다. */
+.empty > p { text-wrap: balance; }
 .empty > div { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s-8); }
 
 /* 0.15초 안에 열리면 보이지 않는다. */

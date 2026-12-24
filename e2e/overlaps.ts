@@ -102,9 +102,10 @@ export function findProblems(): string[] {
     if (icon.closest('[aria-hidden="true"].skeleton')) continue;
     const box = visible(icon, boxOf(icon), false);
     if (box && !icon.matches('.typed')) items.push({ element: icon, box, layer: layerOf(icon) });
-    const wanted = Number(icon.getAttribute('width'));
     const { width, height } = icon.getBoundingClientRect();
-    if (box && icon.matches('svg') && (Math.abs(width - wanted) > 0.5 || Math.abs(height - Number(icon.getAttribute('height'))) > 0.5)) {
+    // 작은 미리보기의 그림은 일부러 줄인 것이라 가로와 세로가 같은지만 본다.
+    const wanted = icon.closest('.shot') ? [width, width] : [Number(icon.getAttribute('width')), Number(icon.getAttribute('height'))];
+    if (box && icon.matches('svg') && (Math.abs(width - wanted[0]!) > 0.5 || Math.abs(height - wanted[1]!) > 0.5)) {
       problems.push(`찌그러진 아이콘: ${nameOf(icon.closest('button') ?? icon.parentElement!)} ${width.toFixed(1)}×${height.toFixed(1)}`);
     }
   }
