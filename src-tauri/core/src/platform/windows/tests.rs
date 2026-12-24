@@ -464,6 +464,10 @@ fn pictures_are_turned_the_way_they_were_taken() {
 fn network_drives_are_told_apart_from_disks() {
     let (_tmp, root) = lab();
     assert!(!is_far(&root));
-    assert!(is_far(Path::new(r"\\nas\사진\제주")));
-    assert!(!is_far(Path::new(r"C:\")));
+    for path in [r"\\nas", r"\\nas\사진", r"\\nas\사진\제주\바다.jpg"] {
+        assert!(is_far(Path::new(path)), "{path}");
+    }
+    for path in [r"C:\", r"C:\사진\바다.jpg", r"\\wsl.localhost\Ubuntu\home"] {
+        assert!(!is_far(Path::new(path)), "{path}");
+    }
 }

@@ -366,6 +366,10 @@ mod tests {
 
     #[test]
     fn an_unfolded_tree_is_watched_from_its_root_only() {
+        // Wine은 지켜보기 전부터 있던 하위 폴더 안에서 바뀐 것을 알려 주지 않는다.
+        if crate::platform::on_wine() {
+            return;
+        }
         let tmp = tempfile::tempdir().unwrap();
         let dir = |name: &str| tmp.path().join(name);
         fs::create_dir_all(dir("가/나/다")).unwrap();
