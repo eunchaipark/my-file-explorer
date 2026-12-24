@@ -376,8 +376,8 @@ if (previous) {
     const { page } = app;
     const lines: string[] = [];
     if (app instanceof Installed) {
-      const painted = await page.evaluate(() => performance.timeOrigin + performance.getEntriesByName('first-contentful-paint')[0]!.startTime);
-      lines.push(`켜서 첫 화면이 보일 때까지: ${Math.round(painted - app.startedAt)}ms`);
+      const painted = await page.evaluate(() => performance.getEntriesByName('first-contentful-paint').map(({ startTime }) => performance.timeOrigin + startTime));
+      for (const at of painted) lines.push(`켜서 첫 화면이 보일 때까지: ${Math.round(at - app.startedAt)}ms`);
     }
     await page.evaluate(() => performance.setResourceTimingBufferSize(20_000));
 
@@ -389,8 +389,10 @@ if (previous) {
         const seen = { pressed: 0, before: 0, worst: 0, took: 0 };
         for (const type of ['pointermove', 'pointerdown', 'keydown', 'wheel']) addEventListener(type, (event) => (seen.pressed ||= event.timeStamp), { capture: true, once: true });
         Object.assign(window, {
-          __timed: new Promise<number[]>((done) => {
+          __timed: new Promise<number[]>((done, fail) => {
+            const since = performance.now();
             const look = (now: number) => {
+              if (now - since > 20_000) return fail(new Error('20초를 기다려도 보이지 않았습니다'));
               if (seen.pressed && seen.before) seen.worst = Math.max(seen.worst, now - seen.before);
               seen.before = now;
               if (seen.pressed && !seen.took && ready()) seen.took = performance.now() - seen.pressed;
@@ -402,7 +404,8 @@ if (previous) {
         });
       }, shown);
       await act();
-      const [took, worst] = await page.evaluate(() => (window as unknown as { __timed: Promise<number[]> }).__timed);
+      const [took, worst] = await page.evaluate(() => (window as unknown as { __timed: Promise<number[]> }).__timed)
+        .catch((error: Error) => { throw new Error(name, { cause: error }); });
       lines.push(`${name}: ${Math.round(took!)}ms, 가장 길게 멈춘 시간 ${Math.round(worst!)}ms`);
     };
     const press = (key: string) => () => page.keyboard.press(key);
@@ -417,7 +420,8 @@ if (previous) {
     await timed('모두 고르기', press('Control+a'), has('3,001개 선택'));
     await timed('하나 고르기', () => app.row('자료 0003.hwp').click(), `!(${has('3,001개 선택')})`);
     await timed('오른쪽 클릭 메뉴', () => app.row('자료 0003.hwp').click({ button: 'right' }), menus(1, '이름 변경'));
-    for (const [name, inside] of [['다른 프로그램', '열기'], ['다른 폴더로', ''], ['보내기', '']] as const) {
+    for (const [name, inside] of [['다른 프로그램', '고르기'], ['다른 폴더로', '이동']] as const) {
+      // ‘다른 프로그램’은 Windows에만 있다.
       if (await app.menu(name).count()) await timed(`옆 메뉴 ‘${name}’`, () => app.menu(name).hover(), menus(2, inside));
     }
     await press('Escape')();

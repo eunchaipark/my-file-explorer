@@ -916,9 +916,11 @@ test('보기를 바꾸거나 파일이 늘어도 보던 것은 그 자리에 있
     const box = await app.row(name(i)).boundingBox();
     return box ? Math.round(box.y + box.height / 2) : null;
   };
+  // 목록이 다 들어온 다음에 누른다. 움직이는 동안에 누르면 시험 도구가 목록을 이리저리 옮기며 다시 눌러서, 처음 자리가 달라진다.
+  await app.row(name(0)).waitFor();
+  await app.settled();
   await scroll(4000);
   await app.row(name(130)).click();
-  await app.settled();
   const at = (await middle(130))!;
 
   // 키보드로 바꾸면 고른 것이 그대로 있고, 되돌아오면 처음 그 자리다.
