@@ -140,6 +140,13 @@ test.beforeAll(() => {
 });
 
 if (previous) {
+  // 배포한 직후에는 GitHub가 잠깐 앞 버전을 최신이라고 답한다. 앱은 한 번 물어보면 여섯 시간 뒤에야 다시 묻는다.
+  test.beforeAll(async () => {
+    const latest = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/releases/latest/download/latest.json`;
+    const served = async () => ((await (await fetch(latest)).json()) as { version: string }).version;
+    await expect.poll(() => served().catch(() => null), { timeout: 120_000, intervals: [2000] }).toBe(version);
+  });
+
   test('버튼 하나로 새 버전이 되고, 하던 그대로 다시 켜진다', async ({ app, shoot }) => {
     app.files({ 'A/가.txt': '가' });
     await app.start();
