@@ -3,7 +3,7 @@
 import { expect, type Page } from '@playwright/test';
 import type { AppError, Boot, BuildProgress, Conflict, Job } from '../src/bindings/core';
 import {
-  APP, CONNECTIONS, entriesOf, HOME, KINDS, LONG, LONG_APP, LONGS, NEWER, NOW, PHOTOS, PICTURES, planOf, projectAt, SETTINGS, SITE, surveyOf,
+  APP, cleanOf, CONNECTIONS, entriesOf, HOME, KINDS, LONG, LONG_APP, LONGS, NEWER, NOW, PHOTOS, PICTURES, planOf, projectAt, SETTINGS, SITE, surveyOf, untidyOf,
 } from './sample';
 import { problem, row } from './windows';
 
@@ -12,7 +12,7 @@ const visit = (path: string | null, kind = 'folder', open: string[] = []) =>
 const tab = (...panes: ReturnType<typeof visit>[]) => ({ panes, focus: 0, pinned: false });
 export const job = (more: Partial<Job>): Job => ({
   id: 1, kind: 'copy', phase: 'running', window: 'w1', count: 4, firstName: '강의 1편.mp4', dest: 'D:\\', filesDone: 1, filesTotal: 4, progress: 0.62,
-  etaSecs: 20, verifying: false, conflicts: [], failures: [], results: [], build: null, ...more,
+  etaSecs: 20, verifying: false, conflicts: [], failures: [], results: [], build: null, cleaned: null, ...more,
 });
 /** 빌드. `made`는 만든 파일의 이름이고, `why`는 실패한 까닭이다. */
 export const buildJob = (more: Partial<Job>, build: Partial<BuildProgress> = {}, made: string[] = [], why?: string): Job => job({
@@ -111,6 +111,51 @@ const small = (ext: string): Scene => ({
     await expect(page.locator('.small-take[data-look="ready"]')).toBeVisible();
   },
 });
+
+/** 폴더를 정리하는 모습. 좁으면 그림이 먼저 보인다. */
+const tidy = (act?: (page: Page) => Promise<unknown>, more: Scene = {}): Scene => ({
+  boot: open(`${HOME}\\Downloads`), ...more,
+  act: async (page) => {
+    await page.getByRole('button', { name: '더보기' }).first().click();
+    await page.getByRole('menuitem', { name: '폴더 정리', exact: true }).click();
+    await act?.(page);
+  },
+});
+const tidied = (page: Page) => expect(page.getByRole('group', { name: '정리한 뒤의 폴더' })).toBeVisible();
+
+/** 디스크를 정리하는 모습 */
+const clean = (act?: (page: Page) => Promise<unknown>, more: Scene = {}): Scene => ({
+  boot: open('C:\\'), ...more,
+  act: async (page) => {
+    await page.getByRole('button', { name: '더보기' }).first().click();
+    await page.getByRole('menuitem', { name: '디스크 정리', exact: true }).click();
+    await expect(page.getByRole('region', { name: '비울 자리' })).toBeVisible();
+    await act?.(page);
+  },
+});
+/** 갈래를 펼친다. 자리가 좁으면 아래로 내려가서 누른다. */
+const unfold = (...titles: string[]) => async (page: Page) => {
+  const list = page.locator('.list[data-mode="clean"] > .scroller');
+  for (const title of titles) {
+    const head = page.getByRole('treeitem', { name: title, exact: true });
+    for (let i = 0; i < 40 && !(await head.isVisible()); i += 1) await list.evaluate((view) => view.scrollBy(0, 200));
+    await head.click({ position: { x: 200, y: 20 } });
+    await expect(head).toHaveAttribute('aria-expanded', 'true');
+  }
+};
+/** 좁을 때 그림 대신 이름이 보이게 한다. */
+const toNames = async (page: Page) => {
+  await tidied(page);
+  await page.setViewportSize({ width: 720, height: 760 });
+  await page.getByRole('group', { name: '볼 것' }).getByRole('button', { name: '이름' }).click();
+  await expect(page.locator('.tidy-row').first()).toBeVisible();
+};
+const say = (text: string, sends = false) => async (page: Page) => {
+  await tidied(page);
+  await page.getByLabel('말로 고치기').fill(text);
+  if (sends) await page.keyboard.press('Enter');
+  await expect(page.locator(sends ? '.tidy-asks button' : '.tidy-heard button').first()).toBeVisible();
+};
 
 export const SCENES: Record<string, Scene> = {
   '홈': {},
@@ -259,6 +304,63 @@ export const SCENES: Record<string, Scene> = {
   '큰 파일': { boot: weigh(weighing(LONGS, true)), act: (page) => page.keyboard.press('Control+a') },
   '큰 파일이 없음': { boot: weigh(weighing(`${SITE}\\사진 원본`, true)) },
   '나란히 본 용량': { boot: weigh(weighing('C:\\'), weighing(`${HOME}\\Documents`, true)), answers: halfway(false) },
+  '폴더 정리': tidy(tidied),
+  '정리하기 전의 모습': tidy(async (page) => {
+    await tidied(page);
+    await page.getByRole('group', { name: '그림' }).getByRole('button', { name: '지금' }).click();
+  }),
+  '정리할 이름': tidy(async (page) => {
+    await toNames(page);
+    await page.keyboard.press('Control+a');
+  }),
+  '정리할 이름을 고치는 중': tidy(async (page) => {
+    await toNames(page);
+    await page.locator('.tidy-row').nth(1).dblclick();
+    await page.locator('.tidy-field input').fill(`${LONG}: 사본`);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.tidy-field [role="alert"]')).toBeVisible();
+  }),
+  '정리할 폴더의 이름을 고치는 중': tidy(async (page) => {
+    await tidied(page);
+    await page.locator('.tidy-card').nth(1).getByRole('button').first().dblclick();
+    await page.locator('.tidy-field input').fill('a/b');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.tidy-field [role="alert"]')).toBeVisible();
+  }),
+  '정리해 달라고 적는 중': tidy(say(`영수증은 따로 모으고 ${LONG}을 보고서로 바꿔 줘`)),
+  '정리해 달라는 말을 모름': tidy(say(LONG)),
+  '부탁한 대로 한 정리': tidy(say(`영수증은 ${LONG.slice(0, 40)} 폴더로 모으고 회의를 미팅으로 바꾸고 엑셀은 그대로 둬`, true)),
+  '정리하는 이름 규칙': tidy(async (page) => {
+    await toNames(page);
+    await page.getByRole('button', { name: '이름 규칙' }).click();
+    await expect(page.getByRole('dialog', { name: '이름 규칙' })).toBeVisible();
+  }),
+  '정리하지 않는 폴더': tidy((page) => expect(page.locator('.tidy').getByRole('alert')).toBeVisible(), { answers: { tidy_look: () => untidyOf({ folders: [], files: [], refused: 'home' }) } }),
+  '정리할 것이 없음': tidy((page) => expect(page.locator('.tidy-foot')).toContainText('이미 가지런합니다'), { answers: { tidy_look: () => untidyOf({ files: [], folders: [{ path: '', kept: null, items: 0 }], cut: true }) } }),
+  '정리하는 동안의 진행 상황과 모아 둔 것': tidy(toNames, {
+    boot: { ...open(`${HOME}\\Downloads`), shelf: SHELF, jobs: [job({ count: 1, firstName: `${LONG}.xlsx` }), job({ id: 2, phase: 'diskFull' })] },
+  }),
+  '디스크 정리': clean(),
+  '디스크 정리의 갈래를 펼침': clean(unfold('브라우저 캐시', '임시 파일')),
+  '디스크 정리에서 내 파일을 고름': clean(async (page) => {
+    await unfold('똑같은 파일')(page);
+    await page.locator('.clean-line[aria-level="2"]').nth(0).locator('[data-check]').click();
+    await page.locator('.clean-line[aria-level="2"]').nth(0).locator('.clean-text').click();
+  }),
+  '디스크 정리의 끝': clean((page) => page.locator('.list[data-mode="clean"] > .scroller').evaluate((view) => view.scrollTo(0, 1e6))),
+  '디스크에서 찾는 중': clean(undefined, { answers: { clean_look: ({ since }: { since: number }) => cleanOf(since, { items: since ? [] : cleanOf().items.slice(0, 3), searching: ['app', 'tool', 'copy', 'installer', 'archive', 'large', 'received', 'project'], seen: 128_400 }) } }),
+  '디스크에서 찾은 것을 거름': clean(async (page) => {
+    await page.keyboard.press('Control+f');
+    await page.keyboard.type('계약');
+    await expect(page.locator('.clean-line[aria-level="2"]').first()).toBeVisible();
+  }),
+  '디스크에 지울 것이 없음': clean(undefined, { answers: { clean_look: () => cleanOf(0, { items: [] }) } }),
+  '디스크를 비우기 전에 물음': clean(async (page) => {
+    await page.getByRole('button', { name: '비우기' }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+  }),
+  '나란히 본 디스크 정리': clean(undefined, { boot: weigh(visit('C:\\'), visit(`${HOME}\\Documents`)) }),
+  '나란히 본 정리': tidy(tidied, { boot: weigh(visit(`${HOME}\\Downloads`), visit(`${HOME}\\Documents`)) }),
   '모아 둔 것': { boot: { ...open(`${HOME}\\Documents`), shelf: SHELF, jobs: [job({})] }, act: (page) => expect(page.locator('.shelved').first()).toBeVisible() },
   '아이콘으로 본 모아 둔 것': { boot: { ...open(`${HOME}\\Documents`), shelf: SHELF }, act: view(3) },
   '타일로 본 모아 둔 것': { boot: { ...open(`${HOME}\\Documents`), shelf: SHELF }, act: view(7) },

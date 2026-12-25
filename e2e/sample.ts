@@ -3,8 +3,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
-  Address, AppError, Archive, Boot, BuildGoal, BuildPlan, BundlePlan, Connection, Disk, Entry, FolderView, Location, Project, SearchProgress, Settings,
-  SheetInfo, SurveyView, TableInfo, TableRow, TextPart, UpdateState, VisitedFolder, WordsPart,
+  Address, AppError, Archive, Boot, BuildGoal, BuildPlan, BundlePlan, CleanItem, CleanKind, CleanView, Connection, Disk, Entry, FolderView, Location, Project,
+  SearchProgress, Settings, SheetInfo, SurveyView, TableInfo, TableRow, TextPart, TidyDetail, TidyLook, UpdateState, VisitedFolder, WordsPart,
 } from '../src/bindings/core';
 import { docx, hangul, pptx, xlsx, type SheetMade } from './documents';
 import { paper, pdf, png, scenery, video } from './made';
@@ -145,6 +145,52 @@ export function surveyOf(dir: string, more: Partial<SurveyView> = {}): SurveyVie
     items: (FILES[at] ?? []).filter((entry) => entry.isDir).map(({ name, path }) => ({ name, bytes: weigh(path), done: true })),
     largest: files.filter((entry) => entry.size >= MB).sort((a, b) => b.size - a.size), ...more,
   };
+}
+
+/** 정리할 폴더를 둘러본 것. 이름이 아주 긴 것과, 한 폴더에 다 그리지 못할 만큼 많은 사진을 섞어 둔다. */
+export function untidyOf(more: Partial<TidyLook> = {}): TidyLook {
+  const photos = Array.from({ length: 260 }, (_, i) => `IMG_202610${String(1 + (i % 28)).padStart(2, '0')}_${String(101500 + i * 7)}.jpg`);
+  const inside: [path: string, names: string[]][] = [
+    ['', [
+      `${LONG}.xlsx`, `${LONG} 최종.docx`, `${LONG.replaceAll(' ', '_')}_v2.pdf`, '카페 하루 메뉴판.hwp', '카페하루_견적서 20261103.xlsx', '카페 하루 계약서 - 복사본.pdf',
+      '회의록 최종.docx', '회의록 진짜최종.docx', '2026.11.10 회의록.docx', '문서1.docx', 'ChromeSetup.exe', '바로 가기.lnk', '받는 중.crdownload', ...photos,
+    ]],
+    [LONG, [`${LONG}.pptx`, '가계부.xlsx']], ['새 폴더 (2)', []], ['제주 여행', ['항공권.pdf']], ['budget-app', []], ['제주 여행/새 폴더', ['숙소 예약.pdf', 'IMG_2231.JPG']],
+  ];
+  return {
+    folders: inside.map(([path, names]) => ({
+      path, kept: path === 'budget-app' ? 'project' : null,
+      items: names.length + inside.filter(([other]) => other && other.split('/').slice(0, -1).join('/') === path).length,
+    })),
+    files: inside.flatMap(([, names], folder) => names.map((name, i) => ({ folder, name, size: 40 * KB + i, modified: day(i % 90, 9), hidden: false }))),
+    refused: null, cut: false, ...more,
+  };
+}
+
+/** 디스크 정리에서 찾은 것. 갈래마다 하나 넘게, 이름은 아주 길게 둔다. */
+export function cleanOf(since = 0, more: Partial<CleanView> = {}): CleanView {
+  const [temp, down] = [`${HOME}\\AppData\\Local\\Temp`, `${HOME}\\Downloads`];
+  const junk = (kind: CleanKind, name: string, bytes: number, files: number, rest: Partial<CleanItem> = {}): Partial<CleanItem> => ({
+    kind, name, bytes, files, path: `${HOME}\\AppData\\Local\\${name}`, isDir: true, suggested: kind !== 'tool', ...rest,
+  });
+  const own = (kind: CleanKind, path: string, bytes: number, rest: Partial<CleanItem> = {}): Partial<CleanItem> => ({
+    kind, name: path.slice(path.lastIndexOf('\\') + 1), bytes, path, modified: NOW - 2.2e10, ...rest,
+  });
+  const items: Partial<CleanItem>[] = [
+    junk('trash', '버린 지 30일이 지난 것', 6.4 * GB, 214, { path: null, isDir: false }),
+    junk('trash', '최근에 버린 것', 1.2 * GB, 18, { path: null, isDir: false, suggested: false }),
+    ...Array.from({ length: 40 }, (_, i) => junk('temp', i ? `tmp${(i * 7919).toString(16)}.tmp` : `${LONG}.tmp`, (40 - i) * 9e6, 1 + (i % 3) * 40, { path: `${temp}\\${i}.tmp`, isDir: i % 3 > 0 })),
+    junk('browser', 'Chrome', 1.8 * GB, 21400, { inUse: true }), junk('browser', 'Edge', 0.7 * GB, 9120), junk('browser', '웨일', 0.2 * GB, 1204),
+    junk('app', 'VS Code', 0.6 * GB, 4210, { inUse: true }), junk('app', 'Discord', 0.4 * GB, 2210, { inUse: true }), junk('app', 'Slack', 0.3 * GB, 812, { inUse: true }),
+    junk('tool', 'npm', 3.1 * GB, 80210), junk('tool', 'Gradle', 2.4 * GB, 12044, { inUse: true }),
+    ...Array.from({ length: 60 }, (_, i) => own('copy', i ? `${down}\\계약서 (${i}).pdf` : `${LONGS}\\${LONG}.pdf`, (60 - i) * 2e6, { keep: `${HOME}\\Documents\\${i ? '계약' : LONG}\\계약서.pdf` })),
+    own('installer', `${down}\\ChromeSetup.exe`, 1.4e8), own('installer', `${down}\\${LONG}.msi`, 4.2e8),
+    own('archive', `${down}\\겨울 여행.zip`, 0.9 * GB),
+    own('large', 'D:\\영상\\졸업 공연 원본.mov', 14.2 * GB), own('large', `${HOME}\\Videos\\${LONG}.mp4`, 3.3 * GB),
+    own('project', `${SITE}\\node_modules`, 0.6 * GB, { isDir: true, files: 38210 }),
+  ];
+  const blank: CleanItem = { id: 0, kind: 'temp', name: '', path: null, isDir: false, bytes: 0, files: 1, modified: NOW - 8e8, inUse: false, suggested: false, keep: null };
+  return { turn: 1, items: since ? [] : items.map((item, id) => ({ ...blank, ...item, id })), gone: [], searching: [], seen: 48213, ...more };
 }
 
 const DISKS: Disk[] = [
@@ -373,6 +419,10 @@ export function sample(change: Partial<Boot> = {}, answers: Answers = {}): Core 
     move_targets: () => ['D:\\백업', `${SITE}\\코드`],
     new_templates: () => [{ ext: '.txt', name: '텍스트 문서' }, { ext: '.hwp', name: '한글 문서' }, { ext: '.docx', name: 'Microsoft Word 문서' }],
     survey_look: ({ dir }: { dir: string }) => surveyOf(dir),
+    tidy_look: () => untidyOf(),
+    tidy_details: ({ paths }: { paths: string[] }): TidyDetail[] => paths.map((path) => ({ taken: null, filmed: null, title: path === '문서1.docx' ? LONG : null })),
+    tidy_same: () => [],
+    clean_look: ({ since }: { since: number }) => cleanOf(since),
     excluded_folders: () => [`${HOME}\\Documents\\비공개`],
     shortcut_target: () => null,
     project_at: ({ path }: { path: string }) => ([APP, LONG_APP].includes(path) ? projectAt(path) : null),

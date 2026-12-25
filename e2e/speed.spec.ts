@@ -4,7 +4,8 @@ import { type Page } from '@playwright/test';
 import type { Entry } from '../src/bindings/core';
 import { expect, test } from './app';
 import { pdf, png, scenery } from './made';
-import { NOW, surveyOf } from './sample';
+import { cleanOf, NOW, surveyOf } from './sample';
+import { settled } from './shim';
 import { at, open } from './windows';
 
 /** 시킨 때부터 화면에 나타나 그려질 때까지 걸린 시간 */
@@ -197,4 +198,93 @@ test('사진이 많은 폴더를 빠르게 굴려도 끊기지 않고, 지나간
   console.log(`사진 굴리기: ${JSON.stringify(frames)}, 멈춘 뒤 ${Date.now() - from}ms, 읽은 사진 ${asked}장`);
   expect(frames.worst).toBeLessThan(150);
   expect(asked).toBeLessThan(700);
+});
+
+test('파일이 천 개인 폴더도 바로 정리해 보이고, 규칙을 바꾸면 곧바로 다시 그린다', async ({ app }) => {
+  const words = ['카페 하루', '가계부', '제주 여행', '회의록', '블로그 글', '이력서'];
+  const names = (i: number) => {
+    const day = `2026${String(1 + (i % 12)).padStart(2, '0')}${String(1 + (i % 28)).padStart(2, '0')}`;
+    return [`IMG_${day}_${100000 + i}.jpg`, `${words[i % 6]}_${day}_v${i % 5}.docx`, `${words[i % 6]} 정리 최종 ${i}.xlsx`, `견적서${day} (${i}).pdf`, `KakaoTalk_${day}_${100000 + i}.png`][i % 5]!;
+  };
+  app.files(Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`많은 것/${i % 4 ? '' : `모음 ${i % 9}/`}${names(i)}`, `내용 ${i}`])));
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('많은 것'));
+  await page.evaluate(() => Object.assign(window, {
+    dispatchKey: (key: string, more: object) => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true, ...more })),
+    menuItem: (name: string) => [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find((item) => item.textContent!.startsWith(name)),
+  }));
+  /** 메뉴를 펴서 고를 것이 나온 때부터 잰다. */
+  const choose = async (button: string, item: string, shown: string) => {
+    await page.getByRole('button', { name: button }).first().click();
+    await expect(page.locator('[role^="menuitem"]', { hasText: item }).first()).toBeVisible();
+    await app.settled();
+    return timed(page, `menuItem(${JSON.stringify(item)}).click()`, shown);
+  };
+  const times: Record<string, number> = {};
+  // 바뀔 이름이 먼저 나오고, 그림은 ‘지금’을 잠깐 보인 다음 정리한 모습으로 움직여 간다.
+  times['바뀔 이름이 나오기까지'] = await choose('더보기', '폴더 정리', `document.querySelector('.tidy-row')`);
+  await expect.poll(() => page.locator('.tidy-card').count()).toBeGreaterThan(2);
+  await app.settled();
+  const card = (name: string) => `[...document.querySelectorAll('.tidy-card')].some((card) => card.textContent.includes(${JSON.stringify(name)}))`;
+  times['나누는 방법 바꾸기'] = await choose('폴더 나누는 방법', '해마다 나누기', card('2026새 폴더'));
+  await app.settled();
+  times['되돌리기'] = await timed(page, press('z', `code: 'KeyZ', ctrlKey: true`), `!(${card('2026새 폴더')})`);
+  await app.settled();
+  await page.getByRole('button', { name: '이름 규칙' }).click();
+  await app.settled();
+  times['날짜 모양 바꾸기'] = await timed(page, `[...document.querySelectorAll('[role="radio"]')].find((item) => item.textContent.includes('년')).click()`, `/\\d년 \\d/.test(document.querySelector('.tidy-row').textContent)`);
+  await page.keyboard.press('Escape');
+  await app.settled();
+  const frames = await watchFrames(page, `[...document.querySelectorAll('.tidy button[aria-pressed]')].find((item) => item.textContent === '지금').click()`, 700);
+  console.log(JSON.stringify({ ...times, '지금의 모습으로': frames }, null, 1));
+  expect(times['바뀔 이름이 나오기까지']).toBeLessThan(1000);
+  for (const name of ['나누는 방법 바꾸기', '되돌리기', '날짜 모양 바꾸기']) expect(times[name], name).toBeLessThan(250);
+  expect(frames.worst).toBeLessThan(150);
+});
+
+test('디스크에서 수만 개를 찾는 동안에도, 고르고 거를 때에도 화면이 끊기지 않는다', async ({ page }) => {
+  const kinds = ['temp', 'copy', 'large', 'received'] as const;
+  const total = 20_000;
+  let given = 0;
+  const [blank] = cleanOf().items;
+  await open(page, at('C:\\'), {
+    clean_look: async () => {
+      await new Promise((done) => setTimeout(done, 250));
+      const items = Array.from({ length: Math.min(1250, total - given) }, (_, i) => {
+        const id = given + i;
+        const [kind, name] = [kinds[id % 4]!, `자료 ${id}.pdf`];
+        return { ...blank!, id, kind, name, path: `C:\\Users\\minji\\Documents\\모음 ${id % 200}\\${name}`, bytes: ((id * 7919) % 100_003) * 1000, modified: NOW - id * 1e6, suggested: kind === 'temp' };
+      });
+      given += items.length;
+      return cleanOf(0, { turn: given, items, searching: given < total ? [...kinds] : [], seen: given * 9 });
+    },
+  });
+  await page.getByRole('button', { name: '더보기' }).first().click();
+  await page.locator('.menu-item', { hasText: '디스크 정리' }).click();
+  const kind = (title: string) => page.getByRole('treeitem', { name: title, exact: true });
+  await kind('임시 파일').click();
+  await expect(kind('임시 파일')).toHaveAttribute('aria-expanded', 'true');
+  const seen: Record<string, { worst: number }> = { '찾는 동안': await watchFrames(page, '', 3000) };
+  await expect(page.locator('.clean-over [role="status"]')).toHaveCount(0, { timeout: 15_000 });
+  await expect(kind('임시 파일')).toContainText('5,000개');
+  await page.evaluate(() => Object.assign(window, {
+    kindAt: (title: string) => document.querySelector(`.clean-line[aria-label="${title}"]`)!,
+    press: (row: Element, on = '.clean-text') => row.querySelector(on)!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })),
+    type: (text: string) => {
+      const input = document.querySelector<HTMLInputElement>('.toolbar .search input')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    },
+  }));
+  for (const [name, act] of [
+    ['갈래를 통째로 빼기', `press(kindAt('임시 파일'), '[data-check]')`], ['갈래를 통째로 고르기', `press(kindAt('임시 파일'), '[data-check]')`],
+    ['접기', `press(kindAt('임시 파일'))`], ['펼치기', `press(kindAt('똑같은 파일'))`],
+    ['맨 아래로 굴리기', `document.querySelector('.list > .scroller').scrollTop = 1e7`], ['찾는 말로 거르기', `type('자료 77')`], ['그만 거르기', `type('')`],
+  ] as const) {
+    seen[name] = await watchFrames(page, act, 500);
+    await settled(page);
+  }
+  console.log(Object.entries(seen).map(([name, value]) => `${name}: ${JSON.stringify(value)}`).join('\n'));
+  for (const [name, { worst }] of Object.entries(seen)) expect(worst, name).toBeLessThan(200);
 });

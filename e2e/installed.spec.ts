@@ -7,13 +7,16 @@
 
 import { chromium, expect, test as base, type Browser } from '@playwright/test';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import {
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, statSync, utimesSync, writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { App, look, shown } from './app';
 import {
-  captureWindow, closeExplorers, desktopFolder, effects, explorers, folderSettings, front, openFromProgram, openInDialog, openInExplorer, openOnDesktop, powershell,
-  shootDesktop, SHOTS, wheel, winE,
+  captureWindow, closeChrome, closeExplorers, desktopFolder, effects, explorers, folderSettings, front, openChrome, openFromProgram, openInDialog, openInExplorer,
+  openOnDesktop, powershell, shootDesktop, SHOTS, wheel, winE,
 } from './desktop';
 import { docx, hangul, pptx, xlsx } from './documents';
 import { pdf, png, scenery, video } from './made';
@@ -36,6 +39,20 @@ const run = (program: string, ...args: string[]) => execFileSync(program, args, 
 /** 지울 것이 없어도 괜찮을 때 */
 const attempt = (program: string, ...args: string[]) => void spawnSync(program, args);
 /** 방금 만든 설치 파일. 배포한 다음에는 바로 앞 버전의 것 */
+/** 만들고 바꾼 지 `days`일이 지난 것으로 적는다. Windows에는 만든 날짜가 따로 있다. */
+function aged(path: string, days: number) {
+  if (WINDOWS) {
+    powershell(`$at = (Get-Date).AddDays(-${days})
+      foreach ($one in @(Get-ChildItem -LiteralPath '${path}' -Recurse -Force) + @(Get-Item -LiteralPath '${path}')) {
+        $one.CreationTime = $at; $one.LastWriteTime = $at; $one.LastAccessTime = $at
+      }`);
+    return;
+  }
+  const at = Date.now() / 1000 - days * 86400;
+  const inside = statSync(path).isDirectory() ? (readdirSync(path, { recursive: true }) as string[]) : [];
+  for (const one of [...inside, '']) utimesSync(join(path, one), at, at);
+}
+
 function setup(): string {
   const built = join(ROOT, 'src-tauri/target/release/bundle/nsis');
   return previous ? resolve(previous) : join(built, readdirSync(built).find((file) => file.endsWith(`_${version}_x64-setup.exe`))!);
@@ -607,6 +624,127 @@ if (previous) {
     expect([app.has('가/하나.txt'), app.has('나/둘.txt')]).toEqual([false, false]);
     await page.keyboard.press('Control+z');
     await expect.poll(() => [app.read('가/하나.txt'), app.read('나/둘.txt')]).toEqual(['1', '2']);
+  });
+
+  test('어질러진 폴더를 보여 준 그대로 정리하고, 한 번에 되돌린다', async ({ app, shoot }) => {
+    app.files({
+      '받은 것/회의록 최종.docx': docx([{ heading: '회의록' }, '정한 것']), '받은 것/회의록 진짜최종.docx': docx([{ heading: '회의록' }, '다시 정한 것']),
+      '받은 것/2026-11-03 카페 하루 견적서.xlsx': 3200, '받은 것/카페하루_계약서.pdf': 3300, '받은 것/카페 하루 메뉴판.hwp': 3400,
+      '받은 것/IMG_20261018_142233.jpg': 3500, '받은 것/IMG_20261019_090000.jpg': 3600, '받은 것/제주도/항공권.pdf': 3700,
+    });
+    aged(app.path('받은 것'), 3);
+    await app.start();
+    const { page } = app;
+    const inside = () => (readdirSync(app.path('받은 것'), { recursive: true }) as string[]).map((name) => name.replaceAll('\\', '/')).sort();
+    const before = inside();
+    await app.go(app.path('받은 것'));
+    await page.getByRole('button', { name: '더보기' }).first().click();
+    await app.menu('폴더 정리').click();
+    await expect(page.locator('.tidy-foot button')).toBeEnabled();
+    const names = () => page.locator('.tidy-names > [data-tip]').evaluateAll((all) => all.map((one) => one.getAttribute('data-tip')));
+    await expect.poll(names).toContain('2026-10-18 142233.jpg');
+    await expect(page.getByRole('group', { name: '정리한 뒤의 폴더' })).toBeVisible();
+    await shoot('폴더를 정리한 뒤의 모습');
+    expect(inside()).toEqual(before);
+    await page.getByRole('button', { name: '이대로 정리하기' }).click();
+    await expect(app.toast()).toContainText('폴더를 정리했습니다');
+    expect(inside().filter((name) => name.includes('.'))).toEqual([
+      '문서/회의록 v1.docx', '문서/회의록 v2.docx', '사진/2026-10-18 142233.jpg', '사진/2026-10-19 090000.jpg', '제주도/항공권.pdf',
+      '카페 하루/2026-11-03 카페 하루 견적서.xlsx', '카페 하루/카페 하루 계약서.pdf', '카페 하루/카페 하루 메뉴판.hwp',
+    ]);
+    await page.keyboard.press('Control+z');
+    await expect.poll(inside).toEqual(before);
+  });
+
+  // 이 시험이 만든 것만 지운다. 이름으로 걸러서 고른다.
+  test('디스크에서 지울 것을 찾고, 고른 것만 지운 만큼 자리가 난다', async ({ app, shoot }) => {
+    const MARK = '비우기 시험';
+    const big = (WINDOWS ? 400 : 40) << 20;
+    const [temp, downloads] = WINDOWS ? [join(LOCALAPPDATA, 'Temp'), join(homedir(), 'Downloads')] : [app.path('Temp'), app.path('Downloads')];
+    const chrome = join(WINDOWS ? LOCALAPPDATA : app.path('Local'), 'Google/Chrome/User Data/Default');
+    const [leftover, setupFile] = [join(temp, `${MARK} 남은 것`), join(downloads, `${MARK} 설치.exe`)];
+    app.files({ 'Temp/': '', 'Local/': '' });
+    mkdirSync(join(leftover, '안'), { recursive: true });
+    mkdirSync(downloads, { recursive: true });
+    writeFileSync(join(leftover, '안/조각.bin'), randomBytes(big));
+    writeFileSync(setupFile, randomBytes(4 << 20));
+    for (const path of [leftover, setupFile]) aged(path, 40);
+    const real = WINDOWS && openChrome(join(chrome, 'Cache/Cache_Data/data_1'));
+    console.log(`Chrome: ${real ? '켬' : '없음'}`);
+    await app.start(WINDOWS ? undefined : { EXPLORER_DATA: app.home });
+    const { page } = app;
+    const disk = WINDOWS ? 'C:\\' : app.home;
+    const kind = (title: string) => page.getByRole('treeitem', { name: title, exact: true });
+    const over = page.locator('.clean-over');
+    const free = () => Number(statfsSync(disk).bavail) * Number(statfsSync(disk).bsize);
+
+    await app.go(disk);
+    await page.getByRole('button', { name: '더보기' }).first().click();
+    await app.menu('디스크 정리').click();
+    await expect(over).toBeVisible();
+    const [since, waits] = [Date.now(), [] as number[]];
+    while (await over.getByRole('status').count()) {
+      waits.push(await page.evaluate(() => new Promise<number>((done) => {
+        const start = performance.now();
+        const seen = { before: start, worst: 0 };
+        const look = (now: number) => {
+          [seen.worst, seen.before] = [Math.max(seen.worst, now - seen.before), now];
+          if (now - start < 1000) requestAnimationFrame(look);
+          else done(Math.round(seen.worst));
+        };
+        requestAnimationFrame(look);
+      })));
+      if (waits.length === 2) await shoot('디스크에서 찾는 중');
+      expect(waits.length, '찾는 데 걸린 시간').toBeLessThan(170);
+    }
+    console.log(`${Math.round((Date.now() - since) / 1000)}초 동안 찾음. 가장 길게 멈춘 시간 ${Math.max(0, ...waits)}ms\n${(await page.locator('.list[data-mode="clean"]').innerText()).replaceAll('\n', ' ')}`);
+    await shoot('디스크 정리');
+    if (real) {
+      await expect(kind('브라우저 캐시')).toContainText('Chrome을 닫으면 지울 수 있습니다');
+      closeChrome();
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect(kind('브라우저 캐시')).not.toContainText('Chrome');
+    }
+
+    // 저절로 골라 둔 것은 모두 빼고, 찾는 말로 거른 것만 고른다.
+    const picked = page.locator('.clean-line[aria-level="1"]:not([aria-checked="false"])');
+    for (const title of await picked.evaluateAll((all) => all.map((one) => one.getAttribute('aria-label')!))) await kind(title).locator('[data-check]').click();
+    await expect(over.locator('strong')).toHaveText('0KB');
+    const find = page.locator('.toolbar').getByRole('textbox');
+    await find.fill(MARK);
+    await expect(kind('임시 파일')).toContainText('1개');
+    await kind('임시 파일').locator('[data-check]').click();
+    await expect(over.locator('strong')).toHaveText(fileSize(big));
+    const before = free();
+    await over.getByRole('button', { name: '비우기' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '비우기' }).click();
+    await expect(app.toast()).toContainText(`${fileSize(big)}를 비웠습니다`);
+    expect([existsSync(leftover), existsSync(setupFile)]).toEqual([false, true]);
+    console.log(`남은 자리 ${fileSize(before)} → ${fileSize(free())}`);
+    // 다른 프로그램도 디스크를 쓰므로 딱 맞지는 않는다.
+    expect(free() - before).toBeGreaterThan(big * 0.7);
+
+    await kind('다 쓴 설치 파일').locator('[data-check]').click();
+    await over.getByRole('button', { name: '휴지통으로 옮기기' }).click();
+    await expect(app.toast()).toContainText('내 파일 1개를 휴지통으로 옮겼습니다');
+    expect(existsSync(setupFile)).toBe(false);
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => existsSync(setupFile)).toBe(true);
+    if (!real) return;
+
+    // 진짜 Chrome에서도 캐시만 지워지고 방문 기록과 설정은 그대로다.
+    const kept = readdirSync(chrome);
+    await find.fill('Chrome');
+    await kind('브라우저 캐시').click();
+    await page.getByRole('treeitem', { name: 'Chrome', exact: true }).locator('[data-check]').click();
+    await over.getByRole('button', { name: '비우기' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '비우기' }).click();
+    await expect(app.toast()).toContainText('를 비웠습니다');
+    const gone = kept.filter((name) => !existsSync(join(chrome, name)));
+    console.log(`Chrome에서 지운 것: ${gone.join(', ')} / 남은 것: ${readdirSync(chrome).join(', ')}`);
+    expect(gone.filter((name) => !/cache/i.test(name))).toEqual([]);
+    expect([existsSync(join(chrome, 'Cache/Cache_Data')), existsSync(join(chrome, 'History'))]).toEqual([false, true]);
+    await shoot('디스크를 비운 뒤');
   });
 
   test('용량을 세면 진짜 크기가 나오고, 디스크를 통째로 세는 동안에도 끊기지 않는다', async ({ app, shoot }) => {

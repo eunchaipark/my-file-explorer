@@ -108,6 +108,19 @@ export const wheel = () => powershell(`${HAND}
 /** 맨 앞의 창을 Alt+PrintScreen으로 찍는다. 찍은 것은 복사된다. */
 export const captureWindow = () => powershell(`${HAND} $hand::Press(0x12, 0x2C); Start-Sleep -Milliseconds 500`);
 
+/** 진짜 Chrome을 창 없이 켜고 캐시가 생길 때까지 기다린다. 이 컴퓨터에 없으면 켜지 않는다. */
+export const openChrome = (cache: string) => powershell(`
+  $chrome = "$env:ProgramFiles\\Google\\Chrome\\Application\\chrome.exe"
+  if (Test-Path $chrome) {
+    Start-Process $chrome '--headless=new', '--no-first-run', "--user-data-dir=\`"$env:LOCALAPPDATA\\Google\\Chrome\\User Data\`"", 'about:blank'
+    for ($i = 0; $i -lt 150 -and -not (Test-Path -LiteralPath '${cache}'); $i++) { Start-Sleep -Milliseconds 200 }
+    Start-Sleep 2
+    (Test-Path -LiteralPath '${cache}') -and [bool](Get-Process chrome -ErrorAction SilentlyContinue)
+  }`) === 'True';
+export const closeChrome = () => powershell(`
+  Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force
+  for ($i = 0; $i -lt 50 -and (Get-Process chrome -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 200 }`);
+
 /** Win+E */
 export const winE = () => powershell(`${HAND} $hand::Press(0x5B, 0x45)`);
 

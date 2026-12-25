@@ -134,6 +134,12 @@ test('보기 전용으로 연결한 곳은 허락해야 바뀐다', async ({ app
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
   };
+  // 정리는 통째로 바꾸는 일이라, 허락하기 전에는 메뉴에도 없다.
+  const more = page.getByRole('button', { name: '더보기' }).first();
+  await more.click();
+  await expect(page.getByRole('menuitem', { name: '용량 살펴보기' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: '폴더 정리' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await app.row('가.txt').click();
   for (const key of ['F2', 'Delete', 'Shift+Delete', 'Control+Shift+n']) await refuse(() => page.keyboard.press(key));
   await app.go(app.path('Work'));

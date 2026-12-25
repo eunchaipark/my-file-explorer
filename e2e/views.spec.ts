@@ -876,6 +876,28 @@ test('트리 안쪽으로 굴려 내려가도 펼친 폴더의 줄이 위에 붙
   expect(await top('마지막.txt')).toBe(line + 2 * height);
 });
 
+test('붙어 있는 폴더를 접자마자, 아래에서 올라올 줄이 그려져 있다', async ({ app }) => {
+  const many = (dir: string, n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${dir}/${String(i + 1).padStart(2, '0')}.txt`, '']));
+  app.files({ ...many('일/가', 80), ...many('일', 60), '일/나/': '' });
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('일'));
+  await showAs(page, '트리');
+  await app.row('가').click();
+  await page.keyboard.press('ArrowRight');
+  await expect(app.row('나')).toHaveCount(0);
+  await app.settled();
+  await page.locator('.pane .scroller').evaluate((view) => view.scrollTo(0, 2000));
+  await expect(app.row('60.txt')).toBeVisible();
+  // 스크롤했다는 알림은 한 장면 뒤에 온다. 그때까지 비어 있으면, 접히는 동안 흰 바탕이 올라온다.
+  const drawn = await page.evaluate(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', code: 'ArrowLeft', bubbles: true, cancelable: true }));
+    for (let i = 0; i < 5; i++) await null;
+    return [...document.querySelectorAll('.pane .row')].slice(0, 3).map((row) => row.querySelector('[data-tip]')!.getAttribute('data-tip'));
+  });
+  expect(drawn).toEqual(['가', '나', '01.txt']);
+});
+
 test('트리 안쪽을 보다가 모두 접으면 보던 폴더가 그 자리에 남는다', async ({ app }) => {
   const many = (dir: string, n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${dir}/${dir} ${String(i + 1).padStart(2, '0')}.txt`, '']));
   app.files({ ...many('가', 30), ...many('나', 30), ...many('다', 30), ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`밖 ${i + 10}.txt`, ''])) });
