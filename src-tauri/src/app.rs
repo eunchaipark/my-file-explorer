@@ -132,6 +132,7 @@ impl App {
         self.finds.lock().retain(|key, _| key.0 != window);
         self.tables.lock().retain(|key, _| key.0 != window);
         self.engine.surveys.forget_window(window);
+        self.engine.scans.forget_window(window);
         self.engine.watcher().set(window, Wanted::default());
     }
 }

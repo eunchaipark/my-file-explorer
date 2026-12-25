@@ -115,6 +115,18 @@ pub fn recognize(dir: &Path) -> Option<Project> {
     Some(describe(&folder, kind_of(&folder)?))
 }
 
+/// `dir`가 프로젝트의 맨 위인지. `names`는 바로 안에 든 것의 이름을 소문자로 적은 것이다.
+pub fn is_project(dir: &Path, names: BTreeSet<String>) -> bool {
+    kind_of(&Folder { dir: dir.to_path_buf(), names }).is_some()
+}
+
+/// `dir` 바로 안의 폴더 `inside` 가운데, 지워도 빌드하거나 내려받으면 다시 생기는 것. `names`는 [`is_project`]와 같다.
+pub fn rebuilt(dir: &Path, names: BTreeSet<String>, inside: Vec<PathBuf>) -> Vec<PathBuf> {
+    let folder = Folder { dir: dir.to_path_buf(), names };
+    let comes_back = |path: &PathBuf| bundle::is_rebuilt(&folder, &paths::file_name(path).to_lowercase(), true, path);
+    inside.into_iter().filter(comes_back).collect()
+}
+
 fn kind_of(folder: &Folder) -> Option<ProjectKind> {
     use ProjectKind::*;
     Some(if uses_flutter(&folder.text("pubspec.yaml")) {

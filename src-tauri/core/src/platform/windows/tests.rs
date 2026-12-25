@@ -443,7 +443,7 @@ fn only_what_is_on_this_disk_takes_up_room() {
     fs::write(&file, vec![b'a'; 4 << 20]).unwrap();
     let size = || {
         let item = fs::read_dir(&root).unwrap().next().unwrap().unwrap();
-        size_on_disk(&item, &item.metadata().unwrap())
+        size_on_disk(|| item.path(), &item.metadata().unwrap())
     };
     assert_eq!(size(), 4 << 20);
     // 압축하면 보이는 크기보다 적게 차지한다.

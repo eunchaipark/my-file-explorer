@@ -345,7 +345,7 @@ fn fill(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
     Ok(length)
 }
 
-fn is_rebuilt(folder: &Folder, name: &str, is_dir: bool, path: &Path) -> bool {
+pub(super) fn is_rebuilt(folder: &Folder, name: &str, is_dir: bool, path: &Path) -> bool {
     ANYWHERE.contains(&name)
         // 문서를 열어 둔 동안 오피스가 붙잡고 있는 파일. 읽을 수도 없다.
         || name.starts_with("~$")

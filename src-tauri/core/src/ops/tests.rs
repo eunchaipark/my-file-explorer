@@ -5,11 +5,17 @@
 
 use super::*;
 use crate::{
+    clean::{tests::age, Scan},
     error::ErrorCode,
-    model::{BuildTrouble, BundleExtras, ConflictChoice, CoreEvent, Decision, Job, JobPhase},
-    paths, platform,
+    model::{
+        BuildTrouble, BundleExtras, CleanKind, Cleaned, ConflictChoice, CoreEvent, Decision, Job, JobPhase,
+        KnownFolder, TidyCopy, TidyMove, TidyPlan,
+    },
+    paths,
+    platform::{self, DataPlaces, OffLimits},
     project::{Computer, Order},
     store::Store,
+    tidy::Steps,
     watch::DirWatcher,
 };
 use parking_lot::Mutex;
@@ -17,7 +23,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, OnceLock},
+    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
@@ -44,22 +50,9 @@ struct Lab {
     events: Arc<Mutex<Vec<CoreEvent>>>,
 }
 
-/// 테스트가 진짜 휴지통을 건드리지 않게 한다.
-fn private_trash() {
-    static ONCE: OnceLock<tempfile::TempDir> = OnceLock::new();
-    ONCE.get_or_init(|| {
-        let dir = tempfile::tempdir().unwrap();
-        if cfg!(not(windows)) {
-            // 이 프로세스의 다른 스레드가 환경 변수를 읽기 전에 한 번만 바꾼다.
-            unsafe { std::env::set_var("XDG_DATA_HOME", dir.path()) };
-        }
-        dir
-    });
-}
-
 impl Lab {
     fn new() -> Self {
-        private_trash();
+        platform::private_trash();
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
         let root = PathBuf::from(paths::display(&root));
@@ -133,6 +126,11 @@ impl Lab {
             assert!(started.elapsed() < Duration::from_secs(180), "{what}: {job:?}");
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// `C/정리`를 정리한다. 자리는 그 폴더에서부터 적는다.
+    fn tidy(&self, plan: &TidyPlan) -> u64 {
+        self.engine.tidy("main", Steps::check_anywhere(&self.path("C/정리"), plan).unwrap())
     }
 
     fn done(&self, id: u64) -> Job {
@@ -954,7 +952,7 @@ fn the_shelf_is_still_there_after_a_restart() {
 impl Lab {
     /// `C`를 세고, 그 안의 폴더가 얼마나 차지하는지 알려 준다.
     fn count(&self) -> impl Fn(&str) -> u64 + '_ {
-        self.engine.surveys.start("main", 1, self.path("C"));
+        self.engine.surveys.open("main", 1, crate::survey::Survey::start(self.path("C")));
         |dir| {
             let survey = self.engine.surveys.get("main", 1).unwrap();
             let view = survey.look(&self.path(dir), false, Duration::from_secs(30));
@@ -1159,4 +1157,379 @@ fn a_new_file_gets_its_name_only_when_it_is_whole() {
     assert_eq!(lab.read("C/a.zip").unwrap(), "하나");
     assert!(transfer::create_file(&dir, "b", |_| Err(crate::error::AppError::other("x"))).is_err());
     assert_eq!(lab.tree("C"), ["a (2).zip", "a.zip"]);
+}
+
+// ── 폴더 정리 ─────────────────────────────────────────────────
+
+fn routes(list: &[(&str, &str)]) -> Vec<TidyMove> {
+    list.iter().map(|(from, to)| TidyMove { from: (*from).into(), to: (*to).into() }).collect()
+}
+
+fn names(list: &[&str]) -> Vec<String> {
+    list.iter().map(|name| (*name).into()).collect()
+}
+
+/// 어질러진 `C/정리`와 그것을 정리하는 계획
+fn messy(lab: &Lab) -> TidyPlan {
+    for (name, text) in [
+        ("하나.txt", "하나"),
+        ("둘.txt", "둘"),
+        ("영수증 5월.pdf", "영수증"),
+        ("영수증 5월 (1).pdf", "영수증"),
+        ("새 폴더 (2)/견적서.pdf", "견적"),
+        ("새 폴더 (2)/Thumbs.db", ""),
+        ("다 옮길 폴더/사진.jpg", "사진"),
+        ("다 옮길 폴더/desktop.ini", ""),
+        ("압축 푼 것/압축 푼 것/안쪽/읽어 주세요.txt", "글"),
+        ("압축 푼 것/압축 푼 것/새 폴더/영수증 6월.pdf", "6월"),
+        ("이름 없음/뜻 있음/a.txt", "a"),
+    ] {
+        lab.write(&format!("C/정리/{name}"), text);
+    }
+    for name in ["빈 폴더", "압축 푼 것/비는 곳", "압축 푼 것/압축 푼 것/빈 것"] {
+        fs::create_dir(lab.path(&format!("C/정리/{name}"))).unwrap();
+    }
+    TidyPlan {
+        copies: vec![TidyCopy { path: "영수증 5월 (1).pdf".into(), same: "영수증 5월.pdf".into() }],
+        folders: names(&["영수증", "영수증/2026", "사진"]),
+        moves: routes(&[
+            ("영수증 5월.pdf", "영수증/2026/2026-05 영수증.pdf"),
+            // 둘이 이름을 바꾼다.
+            ("하나.txt", "둘.txt"),
+            ("둘.txt", "하나.txt"),
+            ("다 옮길 폴더/사진.jpg", "사진/사진.jpg"),
+            ("새 폴더 (2)/견적서.pdf", "새 폴더 (2)/카페 견적서.pdf"),
+        ]),
+        // 빈 폴더가 곁에 있으면, 그것을 없앤 다음에야 폴더 하나만 남는다.
+        emptied: names(&["압축 푼 것/압축 푼 것/빈 것", "압축 푼 것/비는 곳", "빈 폴더", "다 옮길 폴더"]),
+        lifted: routes(&[("압축 푼 것/압축 푼 것", "압축 푼 것"), ("이름 없음/뜻 있음", "이름 없음")]),
+        renames: routes(&[
+            // 하나로 줄인 폴더 안에서는 자리가 달라져 있다.
+            ("압축 푼 것/압축 푼 것/새 폴더", "압축 푼 것/압축 푼 것/6월"),
+            ("새 폴더 (2)", "카페 하루"),
+            ("이름 없음", "뜻 있음"),
+        ]),
+    }
+}
+
+const TIDIED: [&str; 16] = [
+    "둘.txt",
+    "뜻 있음/",
+    "뜻 있음/a.txt",
+    "사진/",
+    "사진/사진.jpg",
+    "압축 푼 것/",
+    "압축 푼 것/6월/",
+    "압축 푼 것/6월/영수증 6월.pdf",
+    "압축 푼 것/안쪽/",
+    "압축 푼 것/안쪽/읽어 주세요.txt",
+    "영수증/",
+    "영수증/2026/",
+    "영수증/2026/2026-05 영수증.pdf",
+    "카페 하루/",
+    "카페 하루/카페 견적서.pdf",
+    "하나.txt",
+];
+
+#[test]
+fn a_tidy_changes_everything_at_once_and_goes_back_at_once() {
+    if platform::on_wine() {
+        return;
+    }
+    let lab = Lab::new();
+    let plan = messy(&lab);
+    let before = lab.tree("C/정리");
+    lab.done(lab.tidy(&plan));
+    let tidied: Vec<String> = lab.tree("C/정리").into_iter().filter(|name| !name.ends_with("Thumbs.db")).collect();
+    assert_eq!(tidied, TIDIED);
+    assert_eq!(lab.read("C/정리/하나.txt").as_deref(), Some("둘"));
+    assert_eq!(lab.read("C/정리/둘.txt").as_deref(), Some("하나"));
+    assert_eq!(lab.engine.history().undo.as_deref(), Some("폴더 정리"));
+
+    // 한 번에 모두 돌아오고, 다시 하면 다시 정리된다. 돌아온 것을 모두 골라 두면 어지러워서 고를 것은 알리지 않는다.
+    for _ in 0..2 {
+        assert!(lab.done(lab.engine.undo("main").unwrap()).results.is_empty());
+        assert_eq!(lab.tree("C/정리"), before);
+        assert_eq!(lab.read("C/정리/하나.txt").as_deref(), Some("하나"));
+        assert!(lab.done(lab.engine.redo("main").unwrap()).results.is_empty());
+        assert_eq!(lab.read("C/정리/카페 하루/카페 견적서.pdf").as_deref(), Some("견적"));
+    }
+    assert_eq!(lab.tree("C/정리").iter().filter(|name| !name.ends_with("Thumbs.db")).count(), TIDIED.len());
+}
+
+#[test]
+fn what_is_in_the_way_of_a_tidy_is_never_overwritten() {
+    if platform::on_wine() {
+        return;
+    }
+    let lab = Lab::new();
+    let plan = messy(&lab);
+    let steps = Steps::check_anywhere(&lab.path("C/정리"), &plan).unwrap();
+    // 계획을 짠 다음에 생긴 것과 바뀐 것
+    lab.write("C/정리/새 폴더 (2)/카페 견적서.pdf", "남의 것");
+    lab.write("C/정리/영수증 5월 (1).pdf", "고쳐 쓴 것");
+    lab.write("C/정리/빈 폴더/막 넣은 것.txt", "새것");
+    let id = lab.engine.tidy("main", steps);
+    let job = lab.engine.wait(id);
+    assert_eq!(job.phase, JobPhase::Done);
+    let failed: Vec<_> = job.failures.iter().map(|one| (one.name.as_str(), one.error.code)).collect();
+    use ErrorCode::*;
+    assert_eq!(failed, [("영수증 5월 (1).pdf", VerifyFailed), ("견적서.pdf", AlreadyExists)]);
+    assert_eq!(lab.read("C/정리/영수증 5월 (1).pdf").as_deref(), Some("고쳐 쓴 것"));
+    assert_eq!(lab.read("C/정리/빈 폴더/막 넣은 것.txt").as_deref(), Some("새것"));
+    // 나머지는 끝까지 했다. 폴더의 이름은 이미 바뀌어 있다.
+    assert_eq!(lab.read("C/정리/카페 하루/카페 견적서.pdf").as_deref(), Some("남의 것"));
+    assert_eq!(lab.read("C/정리/카페 하루/견적서.pdf").as_deref(), Some("견적"));
+    assert!(lab.path("C/정리/사진/사진.jpg").is_file());
+
+    // 길을 비켜 주고 다시 하면 바뀐 자리에서 이어서 한다.
+    fs::remove_file(lab.path("C/정리/카페 하루/카페 견적서.pdf")).unwrap();
+    lab.write("C/정리/영수증 5월 (1).pdf", "영수증");
+    lab.done(lab.engine.retry(id).unwrap());
+    assert_eq!(lab.read("C/정리/카페 하루/카페 견적서.pdf").as_deref(), Some("견적"));
+    // 남기기로 한 짝이 새 이름으로 옮겨 갔어도 찾아서 견준다.
+    assert!(!lab.path("C/정리/영수증 5월 (1).pdf").exists());
+    assert_eq!(lab.read("C/정리/영수증/2026/2026-05 영수증.pdf").as_deref(), Some("영수증"));
+}
+
+#[test]
+fn undoing_a_tidy_keeps_what_was_added_since() {
+    if platform::on_wine() {
+        return;
+    }
+    let lab = Lab::new();
+    let plan = messy(&lab);
+    lab.done(lab.tidy(&plan));
+    lab.write("C/정리/영수증/2026/새로 받은 것.pdf", "새것");
+    lab.done(lab.engine.undo("main").unwrap());
+    assert_eq!(lab.read("C/정리/영수증/2026/새로 받은 것.pdf").as_deref(), Some("새것"));
+    assert_eq!(lab.read("C/정리/영수증 5월.pdf").as_deref(), Some("영수증"));
+    assert!(!lab.path("C/정리/사진").exists());
+}
+
+#[test]
+fn a_file_that_cannot_step_aside_leaves_the_swap_undone() {
+    let lab = Lab::new();
+    lab.write("C/정리/가.txt", "가");
+    lab.write("C/정리/나.txt", "나");
+    let plan = TidyPlan { moves: routes(&[("가.txt", "나.txt"), ("나.txt", "가.txt")]), ..Default::default() };
+    let steps = Steps::check_anywhere(&lab.path("C/정리"), &plan).unwrap();
+    fs::remove_file(lab.path("C/정리/가.txt")).unwrap();
+    let job = lab.engine.wait(lab.engine.tidy("main", steps));
+    assert_eq!(job.failures.len(), 1);
+    assert_eq!(lab.tree("C/정리"), ["가.txt"]);
+    assert_eq!(lab.read("C/정리/가.txt").as_deref(), Some("나"));
+}
+
+// ── 디스크 정리 ───────────────────────────────────────────────
+
+impl Lab {
+    /// `C`를 다운로드 폴더와 앱의 캐시가 있는 디스크로 보고 끝까지 찾는다.
+    fn scan(&self) -> Arc<Scan> {
+        let place = |name: &str| self.path(&format!("C/minji/{name}"));
+        let folder = |dir: &str, name: &str| KnownFolder { path: paths::display(&place(dir)), name: name.into() };
+        let data = DataPlaces {
+            temp: place("Temp"),
+            local: place("Local"),
+            roaming: place("Roaming"),
+            profile: self.path("C/minji"),
+        };
+        let off = OffLimits { closed: vec![place("Temp"), place("Local"), place("Roaming")], bare: Vec::new() };
+        let folders = vec![folder("Downloads", "다운로드"), folder("Documents", "문서")];
+        let scan = Scan::start_within(self.path("C"), Some(data), folders, off);
+        scan.finished();
+        Arc::new(scan)
+    }
+
+    /// 화면에 보이는 이름으로 골라 정리한다.
+    fn clean(&self, scan: &Arc<Scan>, names: &[&str]) -> Job {
+        let ids: Vec<u32> =
+            scan.finished().items.iter().filter(|item| names.contains(&&*item.name)).map(|item| item.id).collect();
+        assert_eq!(ids.len(), names.len());
+        self.engine.wait(self.engine.clean("main", scan.clone(), ids))
+    }
+}
+
+/// 캐시와 다 쓴 설치 파일이 있는 디스크
+fn cluttered(lab: &Lab) {
+    lab.write("C/minji/Local/Google/Chrome/User Data/Default/Cache/Cache_Data/data_1", "캐시");
+    lab.write("C/minji/Local/Google/Chrome/User Data/Default/Cache/Cache_Data/f_000001", "캐시");
+    lab.write("C/minji/Local/Google/Chrome/User Data/Default/History", "방문 기록");
+    lab.write("C/minji/Local/CrashDumps/a.dmp", "기록");
+    lab.write("C/minji/Temp/a.tmp", "임시");
+    lab.write("C/minji/Temp/b/c.tmp", "임시");
+    lab.write("C/minji/Downloads/setup.exe", "설치");
+    lab.write("C/minji/Downloads/프로그램.msi", "설치");
+    lab.write("C/minji/Documents/보고서.txt", "보고서");
+    age(&lab.path("C/minji"), 200);
+}
+
+#[test]
+fn cleaning_wipes_caches_and_puts_own_files_in_the_trash() {
+    if platform::on_wine() {
+        return;
+    }
+    let lab = Lab::new();
+    cluttered(&lab);
+    let scan = lab.scan();
+    let job = lab.clean(&scan, &["Chrome", "b", "setup.exe"]);
+    assert_eq!(job.phase, JobPhase::Done);
+    assert!(job.failures.is_empty(), "{:?}", job.failures);
+    let size = |text: &str| text.len() as u64;
+    let freed = size("캐시") * 2 + size("임시");
+    assert_eq!(job.cleaned, Some(Cleaned { freed, moved: 1, moved_bytes: size("설치"), left: 0 }));
+    let files = |lab: &Lab| {
+        let tree = lab.tree("C/minji").into_iter();
+        tree.filter(|name| !name.ends_with('/') && !name.ends_with("desktop.ini")).collect::<Vec<_>>()
+    };
+    let left = [
+        "Documents/보고서.txt",
+        "Downloads/프로그램.msi",
+        "Local/CrashDumps/a.dmp",
+        "Local/Google/Chrome/User Data/Default/History",
+        "Temp/a.tmp",
+    ];
+    assert_eq!(files(&lab), left);
+
+    // 화면은 새로 찾지 않아도 없어진 것을 안다.
+    let names = || {
+        let mut names: Vec<_> = scan.finished().items.into_iter().map(|item| item.name).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(), ["a.tmp", "멈춘 프로그램의 기록", "프로그램.msi"]);
+
+    // 되돌리면 내 파일만 돌아온다.
+    assert_eq!(lab.engine.history().undo.as_deref(), Some("디스크 정리"));
+    lab.done(lab.engine.undo("main").unwrap());
+    assert_eq!(lab.read("C/minji/Downloads/setup.exe").as_deref(), Some("설치"));
+    assert!(!lab.path("C/minji/Temp/b").exists());
+    scan.recheck();
+    assert_eq!(names(), ["a.tmp", "setup.exe", "멈춘 프로그램의 기록", "프로그램.msi"]);
+}
+
+#[test]
+fn only_what_was_shown_can_be_cleaned() {
+    let lab = Lab::new();
+    cluttered(&lab);
+    let before = lab.tree("C/minji");
+    let scan = lab.scan();
+    let job = lab.engine.wait(lab.engine.clean("main", scan.clone(), vec![999, u32::MAX]));
+    assert_eq!((job.phase, job.cleaned), (JobPhase::Done, Some(Cleaned::default())));
+    assert_eq!(lab.tree("C/minji"), before);
+    assert_eq!(lab.engine.history().undo, None);
+}
+
+#[test]
+fn own_files_that_changed_since_the_look_are_left() {
+    if platform::on_wine() {
+        return;
+    }
+    let lab = Lab::new();
+    cluttered(&lab);
+    let big = "똑같은 내용".repeat(100_000);
+    lab.write("C/minji/Documents/여행.txt", &big);
+    lab.write("C/minji/Downloads/여행.txt", &big);
+    lab.write("C/minji/Documents/바다.txt", &big.replace('똑', "콕"));
+    lab.write("C/minji/Downloads/바다.txt", &big.replace('똑', "콕"));
+    age(&lab.path("C/minji"), 200);
+    let scan = lab.scan();
+    let copies: Vec<_> = scan.finished().items.into_iter().filter(|item| item.kind == CleanKind::Copy).collect();
+    assert_eq!(copies.len(), 2);
+
+    // 하나는 그사이에 고쳐 썼고, 하나는 남겨 둘 짝이 달라졌다.
+    lab.write("C/minji/Downloads/setup.exe", "새로 받음");
+    lab.write("C/minji/Documents/바다.txt", &big.replace('내', "네"));
+    let job = lab.clean(&scan, &["setup.exe", "프로그램.msi", "여행.txt", "바다.txt"]);
+    let mut failed: Vec<_> = job.failures.iter().map(|one| (one.name.as_str(), one.error.code)).collect();
+    failed.sort_by_key(|one| one.0);
+    assert_eq!(failed, [("setup.exe", ErrorCode::VerifyFailed), ("바다.txt", ErrorCode::VerifyFailed)]);
+    assert_eq!(lab.read("C/minji/Downloads/setup.exe").as_deref(), Some("새로 받음"));
+    assert!(lab.path("C/minji/Downloads/바다.txt").is_file());
+    assert!(!lab.path("C/minji/Downloads/여행.txt").exists() && lab.path("C/minji/Documents/여행.txt").is_file());
+    assert_eq!(job.cleaned.unwrap().moved, 2);
+}
+
+/// 켜져 있는 프로그램의 것을 반쯤 지우면 그 프로그램이 망가진다. 하나라도 쓰고 있으면 통째로 둔다.
+#[test]
+fn a_cache_someone_uses_is_left_whole() {
+    #[cfg(windows)]
+    if platform::on_wine() {
+        return;
+    }
+    let lab = Lab::new();
+    cluttered(&lab);
+    let scan = lab.scan();
+    let cache = "C/minji/Local/Google/Chrome/User Data/Default/Cache";
+    // 앞의 것은 크롬이 늘 열어 두는 파일이라 알고, 뒤의 것은 Windows가 폴더의 이름을 바꿔 주지 않아서 안다.
+    let held = [("data_1", "a.tmp"), ("f_000001", "b")];
+    for (name, other) in &held[..if cfg!(windows) { 2 } else { 1 }] {
+        // Windows에서도 다른 프로그램이 지울 수 있게 열린다. 크롬이 그렇게 연다.
+        let open = fs::File::open(lab.path(&format!("{cache}/Cache_Data/{name}"))).unwrap();
+        let job = lab.clean(&scan, &["Chrome", other]);
+        let size = "임시".len() as u64;
+        assert_eq!(job.cleaned, Some(Cleaned { freed: size, left: 2, ..Cleaned::default() }), "{name}");
+        assert!(job.failures.is_empty());
+        assert_eq!(lab.tree(cache), ["Cache_Data/", "Cache_Data/data_1", "Cache_Data/f_000001"]);
+        drop(open);
+    }
+    assert_eq!(lab.clean(&scan, &["Chrome"]).cleaned.unwrap().left, 0);
+    assert!(!lab.path(cache).exists());
+}
+
+/// 멈추면 지운 데까지만 지워지고, 남은 것은 남은 만큼으로 다시 재어 보인다.
+#[test]
+fn cleaning_can_be_stopped_and_says_what_is_left() {
+    let lab = Lab::new();
+    cluttered(&lab);
+    for i in 0..3000 {
+        lab.write(&format!("C/minji/Temp/모음 {}/{i}.tmp", i % 3), "임시");
+    }
+    age(&lab.path("C/minji/Temp"), 200);
+    let scan = lab.scan();
+    let found = || {
+        let items = scan.finished().items.into_iter();
+        items.filter(|item| item.name.starts_with("모음")).map(|item| (item.id, item.files)).collect::<Vec<_>>()
+    };
+    let count = || found().iter().map(|(_, files)| files).sum::<u32>();
+    assert_eq!(count(), 3000);
+    let ids = found().into_iter().map(|(id, _)| id).collect();
+    let id = lab.engine.clean("main", scan.clone(), ids);
+    lab.until(id, "지우기 시작", |job| job.files_done > 0);
+    lab.engine.cancel(id);
+    let job = lab.engine.wait(id);
+    let left = lab.tree("C/minji/Temp").iter().filter(|path| path.contains("모음") && path.ends_with(".tmp")).count();
+    assert_eq!(count(), left as u32);
+    if job.phase == JobPhase::Cancelled {
+        assert_eq!(job.cleaned.unwrap().freed, (3000 - left as u64) * "임시".len() as u64);
+    } else {
+        assert_eq!(left, 0);
+    }
+    assert!(lab.path("C/minji/Documents/보고서.txt").exists());
+}
+
+/// Windows에서는 버린 때를 마음대로 적을 수 없다.
+#[cfg(not(windows))]
+#[test]
+fn what_was_thrown_away_long_ago_is_emptied_and_the_rest_stays() {
+    let lab = Lab::new();
+    let trash = platform::private_trash().join("Trash");
+    let throw = |name: &str, date: &str| {
+        fs::create_dir_all(trash.join("info")).unwrap();
+        fs::create_dir_all(trash.join("files").join(name)).unwrap();
+        fs::write(trash.join("files").join(name).join("안.txt"), "버린 것").unwrap();
+        let info = format!("[Trash Info]\nPath=/tmp/{name}\nDeletionDate={date}T10:00:00\n");
+        fs::write(trash.join("info").join(format!("{name}.trashinfo")), info).unwrap();
+    };
+    throw("오래된 폴더", "2020-01-02");
+    throw("요즘 폴더", "2099-01-02");
+    let scan =
+        Arc::new(Scan::start_within(platform::private_trash().to_path_buf(), None, Vec::new(), OffLimits::default()));
+    let old = scan.finished().items.into_iter().find(|item| item.name == "버린 지 30일이 지난 것").unwrap();
+    assert_eq!((old.kind, old.bytes, old.files, old.suggested), (CleanKind::Trash, 10, 1, true));
+    let job = lab.clean(&scan, &["버린 지 30일이 지난 것"]);
+    assert_eq!(job.cleaned, Some(Cleaned { freed: 10, ..Cleaned::default() }));
+    let is_there = |name: &str| trash.join("files").join(name).exists();
+    assert_eq!((is_there("오래된 폴더"), is_there("요즘 폴더")), (false, true));
+    assert!(scan.finished().items.iter().all(|item| item.name != "버린 지 30일이 지난 것"));
 }

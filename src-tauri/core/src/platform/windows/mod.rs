@@ -21,22 +21,22 @@ pub use clipboard::{
 };
 pub use disks::{disk_signature, disks, is_connected, is_ejectable, is_far, responds, volume_alive, volume_of};
 pub use files::{
-    copy_file, copy_link, copy_times, create_dir_like, flush, is_online, programs_using, remove_dir, remove_file,
-    rename, size_on_disk, UncachedReader,
+    arrived, copy_file, copy_link, copy_times, create_dir_like, flush, is_online, last_used, programs_using,
+    remove_dir, remove_file, rename, set_modified, size_on_disk, UncachedReader,
 };
 pub use locations::{locations, network};
 pub use pictures::{decode_picture, small_picture};
 pub use run::{is_downloaded, local_time, usual_places, vars_now, Group};
 pub use share::{connect, disconnect, forget_password, save_password, saved_password, share_of, space};
 pub use shell::{
-    change_program, choose_program, create_shortcut, elevated, empty_trash, icon, open, open_in_explorer,
-    open_terminal, open_website, open_with, programs, recent_files, run_as_admin, shortcut_target, show_menu,
-    show_properties, thumbnail, trash_info,
+    change_program, choose_program, create_shortcut, elevated, empty_trash, icon, open, open_drive_optimizer,
+    open_in_explorer, open_storage_settings, open_terminal, open_website, open_with, programs, recent_files,
+    run_as_admin, shortcut_target, show_menu, show_properties, thumbnail, trash_info, trash_place,
 };
 pub use takeover::{is_default_explorer, set_default_explorer};
 pub use templates::{create_from_template, new_shortcut, new_templates};
 
-use super::{Flags, ODD_NAME};
+use super::{DataPlaces, Flags, OffLimits, ODD_NAME};
 use crate::{
     error::{classify_code, AppError, ErrorCode, Result},
     model::KnownFolder,
@@ -200,6 +200,34 @@ pub fn known_folders() -> Vec<KnownFolder> {
     .filter_map(|(id, name)| Some(KnownFolder { path: paths::display(&known_folder(&id)?), name: name.into() }))
     .filter(|folder| Path::new(&folder.path).is_dir())
     .collect()
+}
+
+pub fn off_limits() -> OffLimits {
+    use windows::Win32::UI::Shell::{
+        FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_ProgramData, FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86,
+        FOLDERID_Public, FOLDERID_UserProfiles, FOLDERID_Windows,
+    };
+    let above = |dir: PathBuf| dir.parent().map(Path::to_path_buf);
+    let windows = known_folder(&FOLDERID_Windows);
+    let programs = [FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86, FOLDERID_ProgramData];
+    // `AppData`에는 앱마다의 설정과 기록이 들어 있다.
+    let data = known_folder(&FOLDERID_LocalAppData).and_then(above);
+    let people = [FOLDERID_UserProfiles, FOLDERID_Profile, FOLDERID_Public];
+    OffLimits {
+        bare: windows.clone().and_then(above).into_iter().chain(people.iter().filter_map(known_folder)).collect(),
+        closed: windows.into_iter().chain(programs.iter().filter_map(known_folder)).chain(data).collect(),
+    }
+}
+
+pub fn data_places() -> Option<DataPlaces> {
+    use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_RoamingAppData};
+    Some(DataPlaces {
+        // 짧은 이름(`MINJI~1`)으로 적혀 있기도 하다. 다른 경로와 견주려면 온전한 이름이어야 한다.
+        temp: std::fs::canonicalize(std::env::temp_dir()).map(|dir| paths::display(&dir).into()).ok()?,
+        local: known_folder(&FOLDERID_LocalAppData)?,
+        roaming: known_folder(&FOLDERID_RoamingAppData)?,
+        profile: known_folder(&FOLDERID_Profile)?,
+    })
 }
 
 fn known_folder(id: &GUID) -> Option<PathBuf> {

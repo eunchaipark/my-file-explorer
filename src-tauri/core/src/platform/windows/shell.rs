@@ -138,6 +138,16 @@ pub fn open_in_explorer(path: &Path) -> Result<()> {
     execute(PCWSTR::null(), h!("explorer.exe"), &parameters, None, false).map_err(|e| e.at(path))
 }
 
+/// Windows의 저장소 설정. 업데이트 파일과 이전 Windows는 거기에서 지운다.
+pub fn open_storage_settings() -> Result<()> {
+    execute(PCWSTR::null(), h!("ms-settings:storagesense"), "", None, false)
+}
+
+/// Windows의 드라이브 최적화
+pub fn open_drive_optimizer() -> Result<()> {
+    execute(PCWSTR::null(), h!("dfrgui.exe"), "", None, false)
+}
+
 // ── 프로그램 ──────────────────────────────────────────────────
 
 fn extension(path: &Path) -> Option<HSTRING> {
@@ -460,6 +470,11 @@ pub fn empty_trash() -> Result<()> {
 }
 
 /// 휴지통 항목이 폴더인지와 크기. 휴지통 안의 실제 파일을 본다.
+/// 버린 것이 실제로 놓여 있는 자리. 디스크마다 따로 있다.
+pub fn trash_place(item: &trash::TrashItem) -> PathBuf {
+    PathBuf::from(&item.id)
+}
+
 pub fn trash_info(item: &trash::TrashItem) -> (bool, u64) {
     if let Ok(meta) = Path::new(&item.id).symlink_metadata() {
         return (meta.is_dir(), if meta.is_dir() { 0 } else { meta.len() });

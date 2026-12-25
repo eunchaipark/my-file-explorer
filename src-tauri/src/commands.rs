@@ -2,7 +2,7 @@
 
 use crate::{
     app::{emit, no_window},
-    preview, project, update,
+    clean, preview, project, tidy, update,
     windows::{self, owner, Dropped},
     App,
 };
@@ -21,6 +21,7 @@ use explorer_core::{
     recent::{self, Reachable},
     search::{self, Finds, Query},
     store::now_ms,
+    survey::Survey,
     watch::Wanted,
 };
 use serde_json::Value;
@@ -272,7 +273,7 @@ fn folder_size<R: Runtime>(window: WebviewWindow<R>, app: Shared, id: u64, path:
 /// `root` 안에 든 것의 크기를 모두 세기 시작한다. 센 것은 `survey_look`으로 가져간다.
 #[tauri::command]
 fn survey<R: Runtime>(window: WebviewWindow<R>, app: Shared, id: u64, root: String) -> Result<()> {
-    app.engine.surveys.start(window.label(), id, reach(&app, &root)?);
+    app.engine.surveys.open(window.label(), id, Survey::start(reach(&app, &root)?));
     Ok(())
 }
 
@@ -899,7 +900,7 @@ fn apart<R: Runtime>(
     /// 나중에 부른 것이 이겨야 하는 일. 모두 금방 끝나므로 한 스레드에서 부른 차례대로 한다.
     const IN_TURN: [&str; 5] = ["save_tabs", "watch", "set_settings", "set_view", "set_every_view"];
     /// 되돌릴 수 있는 일. 부르는 대로 적어 두어서, 바로 이어서 되돌리면 이것이 끝나기를 기다린다.
-    const UNDOABLE: [&str; 13] = [
+    const UNDOABLE: [&str; 15] = [
         "transfer",
         "send_shelf",
         "paste",
@@ -912,6 +913,8 @@ fn apart<R: Runtime>(
         "new_folder_with",
         "new_file",
         "bundle",
+        "tidy",
+        "clean",
         "remove_favorite",
     ];
     let run = Arc::new(run);
@@ -1063,6 +1066,17 @@ fn all<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
         project::forget_builds,
         project::plan_bundle,
         project::bundle,
+        tidy::tidy_look,
+        tidy::tidy_details,
+        tidy::tidy_same,
+        tidy::tidy,
+        clean::clean_start,
+        clean::clean_look,
+        clean::clean_recheck,
+        clean::clean_forget,
+        clean::clean,
+        clean::open_storage_settings,
+        clean::open_drive_optimizer,
     ]
 }
 

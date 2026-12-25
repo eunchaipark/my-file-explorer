@@ -62,6 +62,26 @@ pub struct UsualPlaces {
     pub android_sdks: Vec<PathBuf>,
 }
 
+/// 폴더 정리를 하지 않는 자리
+#[derive(Debug, Clone, Default)]
+pub struct OffLimits {
+    /// Windows와 프로그램이 쓰는 폴더. 그 안쪽도 모두 하지 않는다
+    pub closed: Vec<PathBuf>,
+    /// 디스크의 맨 위와 사용자 폴더처럼, 정해진 폴더들이 놓인 자리. 그 안쪽 폴더에서는 해도 된다
+    pub bare: Vec<PathBuf>,
+}
+
+/// 프로그램들이 임시 파일과 받아 둔 것을 놓는 자리
+#[derive(Debug, Clone)]
+pub struct DataPlaces {
+    pub temp: PathBuf,
+    /// 이 컴퓨터에서만 쓰는 것. `AppData\Local`
+    pub local: PathBuf,
+    /// 다른 컴퓨터로도 따라가는 것. `AppData\Roaming`
+    pub roaming: PathBuf,
+    pub profile: PathBuf,
+}
+
 /// 끌어 놓는 동안 눌려 있는 키와 마우스 오른쪽 버튼
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
@@ -71,6 +91,21 @@ pub struct Modifiers {
     pub shift: bool,
     pub alt: bool,
     pub right_button: bool,
+}
+
+/// 시험이 진짜 휴지통을 건드리지 않게 한다. 시험에서 쓰는 휴지통이 있는 폴더를 돌려준다.
+#[cfg(test)]
+pub fn private_trash() -> &'static Path {
+    static ONCE: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    let dir = ONCE.get_or_init(|| {
+        let dir = tempfile::tempdir().unwrap();
+        if cfg!(not(windows)) {
+            // 이 프로세스의 다른 스레드가 환경 변수를 읽기 전에 한 번만 바꾼다.
+            unsafe { std::env::set_var("XDG_DATA_HOME", dir.path()) };
+        }
+        dir
+    });
+    dir.path()
 }
 
 pub fn trash(path: &Path) -> Result<()> {
@@ -107,6 +142,12 @@ pub fn trash_entries() -> Result<Vec<TrashEntry>> {
         .collect();
     entries.sort_by(|a, b| b.deleted.cmp(&a.deleted).then_with(|| a.name.cmp(&b.name)));
     Ok(entries)
+}
+
+/// 휴지통에 있는 것 가운데 `root` 디스크에 있는 것. 디스크마다 휴지통이 따로 있다.
+pub fn trash_on(root: &Path) -> Vec<trash::TrashItem> {
+    let items = trash_items().unwrap_or_default();
+    items.into_iter().filter(|item| paths::is_inside(&trash_place(item), root)).collect()
 }
 
 /// 휴지통에 있는 것 가운데 고른 것만 완전히 지운다.

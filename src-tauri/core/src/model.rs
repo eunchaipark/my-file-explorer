@@ -597,6 +597,10 @@ pub enum JobKind {
     Build,
     /// 프로젝트를 zip으로 묶기
     Bundle,
+    /// 폴더 정리
+    Tidy,
+    /// 디스크 정리
+    Clean,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -692,6 +696,8 @@ pub struct Job {
     pub results: Vec<String>,
     /// 빌드일 때만 있다
     pub build: Option<BuildProgress>,
+    /// 디스크 정리가 끝났을 때만 있다
+    pub cleaned: Option<Cleaned>,
 }
 
 // ── 프로젝트 ──────────────────────────────────────────────────
@@ -1051,6 +1057,89 @@ pub struct SizedItem {
     pub done: bool,
 }
 
+/// 디스크 정리에서 찾는 것의 갈래. 앞의 여섯은 지워도 되는 것이고, 뒤의 여섯은 살펴볼 내 파일이다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub enum CleanKind {
+    /// 휴지통에 있는 것
+    Trash,
+    /// 프로그램이 쓰고 남긴 임시 파일
+    Temp,
+    Browser,
+    /// 다른 앱이 빨리 열리려고 담아 둔 것
+    App,
+    /// 프로그램이 멈출 때 남긴 기록
+    Report,
+    /// 개발 도구가 내려받아 둔 것
+    Tool,
+    /// 똑같은 파일이 다른 곳에 또 있는 것
+    Copy,
+    Installer,
+    /// 이미 풀어 둔 압축 파일
+    Archive,
+    /// 크고 오래 안 쓴 것
+    Large,
+    /// 메신저로 받은 오래된 것
+    Received,
+    /// 오래 안 연 프로젝트에서 다시 내려받을 수 있는 폴더
+    Project,
+}
+
+/// 디스크 정리에서 지난번에 본 뒤로 달라진 것
+#[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct CleanView {
+    /// 다음에 볼 때 알려 줄 차례. 이 뒤로 달라진 것만 다시 준다
+    pub turn: u32,
+    /// 새로 찾았거나 달라진 것
+    pub items: Vec<CleanItem>,
+    /// 이제 없는 것의 번호
+    pub gone: Vec<u32>,
+    /// 아직 찾는 중인 갈래
+    pub searching: Vec<CleanKind>,
+    /// 지금까지 살펴본 내 파일의 수
+    pub seen: u32,
+}
+
+/// 지울 수 있는 것 하나. 지울 때는 번호만 보낸다
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct CleanItem {
+    pub id: u32,
+    pub kind: CleanKind,
+    pub name: String,
+    /// 있는 자리. 휴지통에 있는 것은 없다
+    pub path: Option<String>,
+    pub is_dir: bool,
+    pub bytes: u64,
+    pub files: u32,
+    /// 마지막으로 바뀐 때
+    pub modified: Option<i64>,
+    /// 그 프로그램이 켜져 있어서 지금은 지울 수 없는지
+    pub in_use: bool,
+    /// 처음부터 골라 둘지
+    pub suggested: bool,
+    /// 똑같은 파일 가운데 남겨 둘 것의 경로
+    pub keep: Option<String>,
+}
+
+/// 디스크 정리가 끝나고 알릴 것
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct Cleaned {
+    /// 바로 비운 크기
+    pub freed: u64,
+    /// 휴지통으로 옮긴 내 파일의 수와 크기
+    pub moved: u32,
+    pub moved_bytes: u64,
+    /// 다른 프로그램이 쓰고 있어서 두고 온 파일의 수
+    pub left: u32,
+}
+
 /// 폴더를 읽는 데 오래 걸릴 때 먼저 보내는 앞부분
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -1182,4 +1271,122 @@ pub enum CoreEvent {
     TabDrop(TabDrop),
     /// 끌고 있는 것의 이름. 포인터를 따라다니는 작은 창이 받는다
     Ghost(String),
+}
+
+// ── 폴더 정리 ─────────────────────────────────────────────────
+
+/// 정리하지 않는 곳
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub enum Untidy {
+    /// Windows와 프로그램이 쓰는 폴더
+    System,
+    /// 사용자 폴더의 바로 아래처럼, 정해진 폴더들이 놓인 자리
+    Home,
+    Project,
+    Program,
+}
+
+/// 둘러보다가 안을 보지 않고 그대로 두는 폴더
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub enum KeptFolder {
+    Project,
+    Program,
+    /// 웹 페이지와 거기에 딸린 파일
+    Web,
+    /// 바탕화면과 문서처럼 Windows가 자리를 정해 둔 폴더
+    Place,
+    Hidden,
+    Link,
+    /// 열 권한이 없거나, 파일이 너무 많아 거기까지 보지 않음
+    Unread,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct TidyFolder {
+    /// 정리하는 폴더에서 이어지는 자리. `/`로 나누고, 정리하는 폴더 자신은 빈 글자다
+    pub path: String,
+    pub kept: Option<KeptFolder>,
+    /// 바로 안에 든 것의 수. 숨긴 것까지 센다
+    pub items: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct TidyFile {
+    /// 들어 있는 폴더. `TidyLook::folders`에서의 번호다
+    pub folder: u32,
+    pub name: String,
+    pub size: u64,
+    pub modified: i64,
+    pub hidden: bool,
+}
+
+/// 정리하기 전에 둘러본 것
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct TidyLook {
+    /// 정리하는 폴더가 맨 앞이고, 바깥 폴더가 안쪽 폴더보다 먼저 온다
+    pub folders: Vec<TidyFolder>,
+    pub files: Vec<TidyFile>,
+    /// 여기가 정리하면 안 되는 곳이면 그 까닭. 그러면 아무것도 담지 않는다
+    pub refused: Option<Untidy>,
+    /// 파일이 너무 많아 다 담지 못했는지
+    pub cut: bool,
+}
+
+/// 이름을 짓는 데 쓰는, 파일 안에 적힌 것
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct TidyDetail {
+    /// 사진을 찍은 곳의 시각. `2024-05-03T14:13:20`
+    pub taken: Option<String>,
+    /// 동영상을 찍은 때
+    pub filmed: Option<i64>,
+    /// 문서의 첫 줄
+    pub title: Option<String>,
+}
+
+/// 자리는 모두 정리하는 폴더에서부터, 정리하기 전의 폴더 이름으로 적는다.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct TidyMove {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct TidyCopy {
+    /// 휴지통으로 보낼 것
+    pub path: String,
+    /// 내용이 똑같아서 남겨 두는 것
+    pub same: String,
+}
+
+/// 화면이 짠 정리 계획. 적힌 갈래의 차례대로 한다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct TidyPlan {
+    pub copies: Vec<TidyCopy>,
+    /// 새로 만들 폴더. 바깥 것부터 적는다
+    pub folders: Vec<String>,
+    pub moves: Vec<TidyMove>,
+    /// 비었으면 없앨 폴더. 안쪽 것부터 적는다
+    pub emptied: Vec<String>,
+    /// 폴더 안에 든 것이 폴더 하나뿐일 때 둘을 하나로. `from`이 안쪽, `to`가 바깥쪽이고 안쪽 것부터 적는다
+    pub lifted: Vec<TidyMove>,
+    /// 이름을 바꿀 폴더. 안쪽 것부터 적는다
+    pub renames: Vec<TidyMove>,
 }

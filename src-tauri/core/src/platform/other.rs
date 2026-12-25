@@ -1,9 +1,10 @@
 //! Windows가 아닌 곳에서 개발하고 테스트할 때 쓰는 최소한의 구현.
 //! Windows 메뉴처럼 대신할 것이 없는 기능은 `Unsupported`를 돌려준다.
 
-use super::{Elevated, Flags, Login, Modifiers, UsualPlaces};
+use super::{DataPlaces, Elevated, Flags, Login, Modifiers, OffLimits, UsualPlaces};
 use crate::{
     error::{AppError, ErrorCode, Result},
+    listing::millis,
     model::{Clipboard, Disk, DiskKind, KnownFolder, Location, NewTemplate, Program, Programs, ShortcutTarget, Space},
     ops::Volume,
     paths,
@@ -14,7 +15,7 @@ use parking_lot::Mutex;
 use std::{
     collections::HashMap,
     ffi::CString,
-    fs::{self, DirEntry, File, Metadata},
+    fs::{self, File, Metadata},
     io::{self, Read, Write},
     os::unix::{ffi::OsStrExt, fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
@@ -35,8 +36,17 @@ pub fn is_online(_meta: &Metadata) -> bool {
     false
 }
 
-pub fn size_on_disk(_item: &DirEntry, meta: &Metadata) -> u64 {
+pub fn size_on_disk(_path: impl FnOnce() -> PathBuf, meta: &Metadata) -> u64 {
     meta.len()
+}
+
+/// 만든 때와 연 때는 시험에서 정할 수 없어서 보지 않는다.
+pub fn arrived(meta: &Metadata) -> i64 {
+    millis(meta.modified())
+}
+
+pub fn last_used(meta: &Metadata) -> i64 {
+    arrived(meta)
 }
 
 pub fn expand(text: &str) -> PathBuf {
@@ -63,6 +73,22 @@ pub fn known_folders() -> Vec<KnownFolder> {
     .map(|(dir, name)| KnownFolder { path: paths::display(&home.join(dir)), name: name.into() })
     .filter(|folder| Path::new(&folder.path).is_dir())
     .collect()
+}
+
+pub fn off_limits() -> OffLimits {
+    let closed =
+        ["/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/opt", "/proc", "/run", "/sbin", "/sys", "/usr", "/var"];
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let bare = ["/", "/home", "/tmp"].into_iter().map(PathBuf::from).chain(home);
+    let data = data_places().into_iter().flat_map(|data| [data.temp, data.local, data.roaming]);
+    OffLimits { closed: closed.map(PathBuf::from).into_iter().chain(data).collect(), bare: bare.collect() }
+}
+
+/// 환경 변수 `EXPLORER_DATA`가 가리키는 폴더를 사용자 폴더로 보고, 그 안의 `Temp`, `Local`, `Roaming`을 쓴다.
+pub fn data_places() -> Option<DataPlaces> {
+    let profile = PathBuf::from(std::env::var_os("EXPLORER_DATA")?);
+    let [temp, local, roaming] = ["Temp", "Local", "Roaming"].map(|name| profile.join(name));
+    Some(DataPlaces { temp, local, roaming, profile })
 }
 
 /// 휴대폰, 네트워크, Linux는 Windows에만 있다.
@@ -180,8 +206,17 @@ pub fn forget_password(key: &str) {
 
 // ── 디스크 ────────────────────────────────────────────────────
 
+/// `EXPLORER_DATA`가 있으면 그 폴더도 디스크 하나로 친다.
 pub fn disks() -> Vec<Disk> {
     let Ok(disks) = sysinfo::Disks::new_with_refreshed_list() else { return Vec::new() };
+    let pretended = data_places().map(|data| Disk {
+        path: paths::display(&data.profile),
+        name: "로컬 디스크 (C:)".to_string(),
+        kind: DiskKind::Fixed,
+        total: 500 << 30,
+        free: 60 << 30,
+        ready: true,
+    });
     let mut out: Vec<Disk> = disks
         .iter()
         .filter(|d| d.total_space() > 0 && !d.mount_point().starts_with("/etc"))
@@ -196,6 +231,7 @@ pub fn disks() -> Vec<Disk> {
             free: d.available_space(),
             ready: true,
         })
+        .chain(pretended)
         .collect();
     out.sort_by(|a, b| a.path.cmp(&b.path));
     out.dedup_by(|a, b| a.path == b.path);
@@ -322,12 +358,23 @@ pub fn copy_times(from: &Path, to: &Path) -> io::Result<()> {
     File::open(to)?.set_modified(fs::metadata(from)?.modified()?)
 }
 
+/// 수정한 날짜를 적는다. 폴더도 된다.
+pub fn set_modified(path: &Path, at: SystemTime) -> io::Result<()> {
+    File::open(path)?.set_modified(at)
+}
+
 pub fn trash_code(_code: i32) -> ErrorCode {
     ErrorCode::Other
 }
 
-pub fn programs_using(_paths: &[&Path]) -> Vec<String> {
-    Vec::new()
+/// 이 파일들을 열어 둔 프로그램. 다른 사용자의 프로그램은 볼 수 없다.
+pub fn programs_using(files: &[&Path]) -> Vec<String> {
+    let list = |dir: &Path| fs::read_dir(dir).into_iter().flatten().flatten().map(|one| one.path());
+    let is_open = |at: PathBuf| fs::read_link(at).is_ok_and(|file| files.contains(&file.as_path()));
+    list(Path::new("/proc"))
+        .filter(|process| list(&process.join("fd")).any(is_open))
+        .filter_map(|process| Some(fs::read_to_string(process.join("comm")).ok()?.trim().to_string()))
+        .collect()
 }
 
 // ── 바로 가기와 새로 만들기 ───────────────────────────────────
@@ -463,6 +510,21 @@ pub fn elevated(_op: &Elevated, _owner: isize) -> Result<()> {
 
 pub fn empty_trash() -> Result<()> {
     super::purge(super::trash_items()?)
+}
+
+/// 버린 것이 실제로 놓여 있는 자리
+pub fn trash_place(item: &trash::TrashItem) -> PathBuf {
+    let info = Path::new(&item.id);
+    let name = info.file_stem().unwrap_or_default();
+    info.ancestors().nth(2).unwrap_or(info).join("files").join(name)
+}
+
+pub fn open_storage_settings() -> Result<()> {
+    windows_only()
+}
+
+pub fn open_drive_optimizer() -> Result<()> {
+    windows_only()
 }
 
 pub fn trash_info(item: &trash::TrashItem) -> (bool, u64) {

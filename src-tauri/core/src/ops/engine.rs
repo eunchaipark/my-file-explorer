@@ -9,6 +9,7 @@ use super::{
     transfer, who_uses,
 };
 use crate::{
+    clean::{Scan, Scans},
     error::{AppError, At, ErrorCode, Result},
     listing,
     model::{
@@ -20,6 +21,7 @@ use crate::{
     project::{self, Log, Order},
     store::{now_ms, Store},
     survey::{self, Surveys},
+    tidy::Steps,
     watch::{self, DirWatcher},
 };
 use parking_lot::{Condvar, Mutex, MutexGuard};
@@ -38,7 +40,7 @@ use std::{
 /// 모아 둔 것을 적어 두는 이름
 const SHELF: &str = "shelf";
 /// 작은 파일이 많을 때도 진행률이 고르게 가도록 파일마다 더하는 몫
-const PER_FILE: u64 = 64 * 1024;
+pub(super) const PER_FILE: u64 = 64 * 1024;
 const TICK: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,7 +68,7 @@ impl Volumes for SystemVolumes {
 }
 
 #[derive(Clone)]
-enum Spec {
+pub(super) enum Spec {
     Transfer(Mode, Vec<Pair>),
     Trash(Vec<PathBuf>),
     Delete(Vec<PathBuf>),
@@ -74,6 +76,8 @@ enum Spec {
     Apply(Step),
     Build(Box<Order>),
     Bundle { project: PathBuf, dest: PathBuf, extras: BundleExtras },
+    Tidy(Arc<Steps>),
+    Clean(Arc<Scan>, Vec<u32>),
 }
 
 impl Spec {
@@ -87,6 +91,8 @@ impl Spec {
             Spec::Apply(_) => JobKind::Undo,
             Spec::Build(_) => JobKind::Build,
             Spec::Bundle { .. } => JobKind::Bundle,
+            Spec::Tidy(_) => JobKind::Tidy,
+            Spec::Clean(..) => JobKind::Clean,
         }
     }
 
@@ -109,6 +115,8 @@ impl Spec {
             Spec::Apply(step) => step_paths(step),
             Spec::Build(order) => vec![order.folder.clone()],
             Spec::Bundle { dest, .. } => vec![dest.clone()],
+            Spec::Tidy(steps) => vec![steps.root.clone()],
+            Spec::Clean(scan, _) => vec![scan.root().to_path_buf()],
         }
     }
 }
@@ -132,28 +140,30 @@ struct Control {
     decisions: Option<Vec<Decision>>,
 }
 
-struct Meter {
+pub(super) struct Meter {
     total: u64,
-    done: u64,
+    pub done: u64,
     speed: f64,
     sample: (Instant, u64),
 }
 
-struct Job {
+pub(super) struct Job {
     id: u64,
     kind: JobKind,
     spec: Spec,
     volumes: Vec<Volume>,
     /// 결과를 보여 줄 창
     window: Mutex<String>,
-    view: Mutex<JobView>,
-    meter: Mutex<Meter>,
+    pub view: Mutex<JobView>,
+    pub meter: Mutex<Meter>,
     control: Mutex<Control>,
     changed: Condvar,
     /// 디스크를 쓰려고 줄을 선 순서. 0이면 아직 서지 않았다
     ticket: AtomicU64,
     /// 다시 시도할 것. 옮기기에서는 실패 목록과 차례가 같다
     retry: Mutex<Vec<Pair>>,
+    /// 폴더 정리에서 다시 시도할 것
+    pub again: Mutex<Option<Arc<Steps>>>,
     /// 모아 둔 것에서 꺼내 온 것. 다 가져가지 못하면 돌려준다
     shelved: Vec<Held>,
     /// 그만두었을 때 아직 가져오지 않은 것
@@ -173,7 +183,7 @@ impl Job {
 }
 
 /// 하던 일을 그만두는 두 가지 이유
-enum Flow {
+pub(super) enum Flow {
     Cancelled,
     Failed(AppError),
 }
@@ -202,6 +212,7 @@ pub struct Engine {
     shelf: Shelf,
     /// 폴더 크기를 세어 둔 곳
     pub surveys: Surveys,
+    pub scans: Scans,
     /// 되돌리기와 다시 하기는 한 번에 하나씩 시작한다
     undoing: Mutex<()>,
     store: Arc<Store>,
@@ -228,6 +239,7 @@ impl Engine {
             history: Mutex::default(),
             shelf: Shelf::new(kept.unwrap_or_default()),
             surveys: Surveys::default(),
+            scans: Scans::default(),
             undoing: Mutex::default(),
             store,
             volumes,
@@ -359,6 +371,9 @@ impl Engine {
             Spec::Trash(_) => Spec::Trash(failed),
             Spec::Delete(_) => Spec::Delete(failed),
             Spec::Bundle { .. } => job.spec.clone(),
+            Spec::Tidy(_) => Spec::Tidy(job.again.lock().take()?),
+            // 이미 지운 것은 번호가 있어도 듣지 않는다.
+            Spec::Clean(..) => job.spec.clone(),
             Spec::Restore(_) | Spec::Apply(_) | Spec::Build(_) => return None,
         };
         Some(self.launch(&window, spec.kind(), spec, taken))
@@ -393,9 +408,12 @@ impl Engine {
                 follow_up = self.elevate_transfer(*mode, &pairs, owner, &mut actions)?;
                 taken = self.take_again(&job, &pairs);
             }
-            Spec::Restore(_) | Spec::Apply(_) | Spec::Build(_) | Spec::Bundle { .. } => {
-                return Err(AppError::unsupported("다시 시도할 수 없는 일입니다"))
-            }
+            Spec::Restore(_)
+            | Spec::Apply(_)
+            | Spec::Build(_)
+            | Spec::Bundle { .. }
+            | Spec::Tidy(_)
+            | Spec::Clean(..) => return Err(AppError::unsupported("다시 시도할 수 없는 일입니다")),
         }
         remove_at(&mut job.retry.lock(), &picked);
         remove_at(&mut job.view.lock().failures, &picked);
@@ -454,7 +472,7 @@ impl Engine {
         Ok(across.into_iter().map(|(from, to)| Pair { from, to: Target::Exactly(to), finish: true }).collect())
     }
 
-    fn start(self: &Arc<Self>, window: &str, spec: Spec) -> u64 {
+    pub(super) fn start(self: &Arc<Self>, window: &str, spec: Spec) -> u64 {
         self.start_as(window, spec.kind(), spec)
     }
 
@@ -495,6 +513,14 @@ impl Engine {
                 volumes = vec![self.volumes.of(project), self.volumes.of(to)];
                 (1, Some(paths::file_name(project)))
             }
+            Spec::Tidy(steps) => {
+                volumes.push(self.volumes.of(&steps.root));
+                (1, Some(paths::file_name(&steps.root)))
+            }
+            Spec::Clean(scan, ids) => {
+                volumes.push(self.volumes.of(scan.root()));
+                (ids.len(), None)
+            }
         };
         let build = match &spec {
             Spec::Build(order) => Some(BuildProgress {
@@ -524,6 +550,7 @@ impl Engine {
             failures: Vec::new(),
             results: Vec::new(),
             build,
+            cleaned: None,
         };
         let left = Mutex::new(shelved.iter().map(|held| held.path().into()).collect());
         let job = Arc::new(Job {
@@ -538,6 +565,7 @@ impl Engine {
             changed: Condvar::new(),
             ticket: AtomicU64::new(0),
             retry: Mutex::default(),
+            again: Mutex::default(),
             shelved,
             left,
             interrupted: AtomicBool::new(false),
@@ -715,7 +743,7 @@ impl Engine {
     }
 
     /// 돌려준 것이 살아 있는 동안 그 폴더 안을 들여다보지 않는다. Windows는 누가 보고 있는 폴더를 옮기지 못하게 한다.
-    fn release(&self, dir: &Path) -> (watch::Released<'_>, Vec<survey::Released>) {
+    pub(super) fn release(&self, dir: &Path) -> (watch::Released<'_>, Vec<survey::Released>) {
         (self.watcher.release(dir), self.surveys.release(dir))
     }
 
@@ -766,7 +794,7 @@ impl Engine {
         (self.emit)(CoreEvent::History(self.history()));
     }
 
-    fn phase(&self, job: &Job, phase: JobPhase) {
+    pub(super) fn phase(&self, job: &Job, phase: JobPhase) {
         let changed = std::mem::replace(&mut job.view.lock().phase, phase) != phase;
         if changed {
             self.turn.1.notify_all();
@@ -774,7 +802,7 @@ impl Engine {
         }
     }
 
-    fn progress(&self, job: &Job, done: u64) {
+    pub(super) fn progress(&self, job: &Job, done: u64) {
         {
             let mut meter = job.meter.lock();
             meter.done = done.min(meter.total);
@@ -814,6 +842,8 @@ impl Engine {
             Spec::Apply(step) => self.run_apply(job, step, &mut actions),
             Spec::Build(order) => self.run_build(job, order),
             Spec::Bundle { project, dest, extras } => self.run_bundle(job, project, dest, *extras, &mut actions),
+            Spec::Tidy(steps) => self.run_tidy(job, steps, &mut actions),
+            Spec::Clean(scan, ids) => self.run_clean(job, scan, ids, &mut actions),
         };
         const MAX_RESULTS: usize = 200;
         let results = actions.iter().filter_map(|action| match action {
@@ -823,7 +853,9 @@ impl Engine {
             _ => None,
         });
         // 빌드가 만든 것은 빌드 도구가 한 일이라 되돌릴 일로 적지 않는다. 결과만 이미 적어 두었다.
-        if job.kind != JobKind::Build {
+        // 정리한 것은 폴더 전체라서 따로 가리킬 것이 없다. 그것을 되돌린 것도 마찬가지다.
+        let of_tidy = matches!(&job.spec, Spec::Apply(step) if step.label == label(JobKind::Tidy));
+        if !of_tidy && !matches!(job.kind, JobKind::Build | JobKind::Tidy) {
             job.view.lock().results = results.take(MAX_RESULTS).collect();
         }
         self.after(&actions);
@@ -896,7 +928,7 @@ impl Engine {
         self.tell_changed(dirs);
     }
 
-    fn tell_changed(&self, dirs: BTreeSet<&Path>) {
+    pub(super) fn tell_changed(&self, dirs: BTreeSet<&Path>) {
         if !dirs.is_empty() {
             self.surveys.changed(&dirs);
             (self.emit)(CoreEvent::Dirs(dirs.into_iter().map(paths::display).collect()));
@@ -921,20 +953,21 @@ impl Engine {
             _ => BTreeSet::new(),
         };
         self.tell_changed(dirs);
-        if matches!(job.kind, JobKind::Trash | JobKind::Restore | JobKind::Undo | JobKind::Redo) {
+        use JobKind::{Clean, Redo, Restore, Tidy, Trash, Undo};
+        if matches!(job.kind, Trash | Restore | Undo | Redo | Tidy | Clean) {
             self.surveys.trash_changed();
             (self.emit)(CoreEvent::Trash);
         }
     }
 
-    fn fail(&self, job: &Job, path: &Path, error: AppError) {
+    pub(super) fn fail(&self, job: &Job, path: &Path, error: AppError) {
         let error = who_uses(path, error);
         job.view.lock().failures.push(Failure { path: paths::display(path), name: paths::file_name(path), error });
         self.publish_soon();
     }
 
     /// 일시 정지면 기다린다. 취소했으면 멈춘다.
-    fn checkpoint(&self, job: &Job) -> Result<(), Flow> {
+    pub(super) fn checkpoint(&self, job: &Job) -> Result<(), Flow> {
         let mut control = job.control.lock();
         if control.paused && !control.cancelled {
             let before = job.view.lock().phase;
@@ -961,7 +994,7 @@ impl Engine {
     }
 
     /// 끊김과 공간 부족은 기다렸다가 같은 일을 다시 한다. 나머지 오류는 돌려준다.
-    fn persist<T>(&self, job: &Job, mut op: impl FnMut() -> Result<T>) -> Result<T, Flow> {
+    pub(super) fn persist<T>(&self, job: &Job, mut op: impl FnMut() -> Result<T>) -> Result<T, Flow> {
         loop {
             self.checkpoint(job)?;
             let error = match op() {
@@ -1090,7 +1123,7 @@ impl Engine {
     }
 
     /// 할 일의 양을 적어 둔다. `files`는 화면에 보이고 `total`로는 진행률을 센다.
-    fn expect(&self, job: &Job, files: u64, total: u64) {
+    pub(super) fn expect(&self, job: &Job, files: u64, total: u64) {
         job.view.lock().files_total = files;
         let mut meter = job.meter.lock();
         meter.total = total;
@@ -1376,13 +1409,14 @@ impl Engine {
     /// 적어 둔 일을 거꾸로 되돌리고, 그것을 다시 되돌릴 일을 적는다.
     fn run_apply(&self, job: &Arc<Job>, step: &Step, actions: &mut Vec<Action>) -> Result<(), Flow> {
         self.begin(job, step.actions.len() as u64);
+        let alone = step.actions.len() == 1;
         for action in step.actions.iter().rev() {
             self.checkpoint(job)?;
             // 바꾸기를 되돌릴 때는 같은 자리의 새 파일과 예전 파일이 함께 휴지통을 지난다.
             let twice = |path: &Path| {
                 step.actions.iter().any(|a| matches!(a, Action::Trashed { path: other, .. } if other == path))
             };
-            match self.revert(job, action, &twice, actions) {
+            match self.revert(job, action, alone, &twice, actions) {
                 Ok(()) => {}
                 Err(Flow::Failed(error)) => {
                     let path = error.path.clone().unwrap_or_default();
@@ -1399,6 +1433,7 @@ impl Engine {
         &self,
         job: &Arc<Job>,
         action: &Action,
+        alone: bool,
         twice: &dyn Fn(&Path) -> bool,
         actions: &mut Vec<Action>,
     ) -> Result<(), Flow> {
@@ -1443,10 +1478,11 @@ impl Engine {
             }
             Action::FolderMade(path) => {
                 let _released = self.release(path);
-                // 그사이에 다른 프로그램이 넣은 것이 있으면 폴더째 휴지통으로 보낸다.
+                // 폴더만 새로 만든 일이면, 그사이에 넣은 것이 있어도 폴더째 휴지통으로 보낸다.
+                // 파일을 옮겨 담느라 만든 것이면, 되돌리지 못했거나 나중에 넣은 파일이 남아 있을 때 폴더도 남긴다.
                 if platform::remove_dir(path).is_ok() {
                     actions.push(Action::FolderRemoved(path.clone()));
-                } else if paths::exists(path) {
+                } else if alone && paths::exists(path) {
                     actions.push(transfer::trash(path).map_err(Flow::Failed)?);
                 }
                 Ok(())
@@ -1617,5 +1653,7 @@ fn label(kind: JobKind) -> &'static str {
         JobKind::Redo => "다시 실행",
         JobKind::Build => "앱 만들기",
         JobKind::Bundle => "묶기",
+        JobKind::Tidy => "폴더 정리",
+        JobKind::Clean => "디스크 정리",
     }
 }

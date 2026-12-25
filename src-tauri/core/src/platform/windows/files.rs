@@ -1,16 +1,18 @@
 //! 파일 하나하나를 다루는 Windows 기능.
 
 use super::{from_wide, io_error};
+use crate::listing::millis;
 use std::{
     ffi::{c_void, OsString},
-    fs::{self, DirEntry, FileTimes, Metadata, OpenOptions},
+    fs::{self, FileTimes, Metadata, OpenOptions},
     io,
     os::windows::{
         ffi::OsStrExt,
         fs::{FileTimesExt, MetadataExt, OpenOptionsExt},
         io::AsRawHandle,
     },
-    path::Path,
+    path::{Path, PathBuf},
+    time::SystemTime,
 };
 use windows::{
     core::{HSTRING, PCWSTR, PWSTR},
@@ -148,7 +150,7 @@ pub fn is_online(meta: &Metadata) -> bool {
 }
 
 /// 디스크에서 실제로 차지하는 크기
-pub fn size_on_disk(item: &DirEntry, meta: &Metadata) -> u64 {
+pub fn size_on_disk(path: impl FnOnce() -> PathBuf, meta: &Metadata) -> u64 {
     const LESS: u32 = FILE_ATTRIBUTE_COMPRESSED.0 | FILE_ATTRIBUTE_SPARSE_FILE.0;
     if is_online(meta) {
         return 0;
@@ -156,12 +158,22 @@ pub fn size_on_disk(item: &DirEntry, meta: &Metadata) -> u64 {
     // 압축했거나 군데군데 비워 둔 파일만 따로 묻는다. 파일마다 물으면 몇 배는 오래 걸린다.
     if meta.file_attributes() & LESS != 0 {
         let mut high = 0;
-        let low = unsafe { GetCompressedFileSizeW(&exact(&item.path()), Some(&mut high)) };
+        let low = unsafe { GetCompressedFileSizeW(&exact(&path()), Some(&mut high)) };
         if low != INVALID_FILE_SIZE {
             return u64::from(high) << 32 | u64::from(low);
         }
     }
     meta.len()
+}
+
+/// 이 컴퓨터에 생겼거나 마지막으로 바뀐 때. 압축을 풀거나 설치하면서 생긴 파일에는 만든 곳의 날짜가 적혀 있다.
+pub fn arrived(meta: &Metadata) -> i64 {
+    millis(meta.modified()).max(millis(meta.created()))
+}
+
+/// 마지막으로 쓴 때. 연 때를 적지 않는 디스크도 있어서, 그때는 [`arrived`]와 같다.
+pub fn last_used(meta: &Metadata) -> i64 {
+    arrived(meta).max(millis(meta.accessed()))
 }
 
 fn attributes(path: &Path) -> io::Result<u32> {
@@ -268,20 +280,24 @@ pub fn create_dir_like(from: &Path, to: &Path) -> io::Result<()> {
 pub fn copy_times(from: &Path, to: &Path) -> io::Result<()> {
     let meta = fs::metadata(exact(from).to_os_string())?;
     let times = FileTimes::new().set_modified(meta.modified()?).set_created(meta.created()?);
-    let set = || {
-        OpenOptions::new()
-            .access_mode(FILE_WRITE_ATTRIBUTES.0)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
-            .open(exact(to).to_os_string())?
-            .set_times(times)
-    };
     let before = meta.file_attributes() & FILE_ATTRIBUTE_READONLY.0;
-    let (was_locked, result) = unlocked(to, set);
+    let (was_locked, result) = unlocked(to, || set_times(to, times));
     if was_locked && result.is_ok() && before != 0 {
         let value = attributes(to)? | FILE_ATTRIBUTE_READONLY.0;
         unsafe { SetFileAttributesW(&exact(to), FILE_FLAGS_AND_ATTRIBUTES(value)) }.map_err(io_error)?;
     }
     result
+}
+
+/// 수정한 날짜를 적는다. 폴더도 된다.
+pub fn set_modified(path: &Path, at: SystemTime) -> io::Result<()> {
+    set_times(path, FileTimes::new().set_modified(at))
+}
+
+fn set_times(path: &Path, times: FileTimes) -> io::Result<()> {
+    let mut open = OpenOptions::new();
+    open.access_mode(FILE_WRITE_ATTRIBUTES.0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0);
+    open.open(exact(path).to_os_string())?.set_times(times)
 }
 
 /// 파일을 열어 두고 있는 프로그램의 이름

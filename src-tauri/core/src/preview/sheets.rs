@@ -127,6 +127,35 @@ pub fn list(path: &Path, cancelled: Cancelled) -> Result<Vec<SheetInfo>> {
     Ok(out)
 }
 
+/// 보이는 첫 시트에서 처음 나오는 글. 숫자만 있는 칸은 건너뛴다.
+pub fn first_text(path: &Path) -> Result<Option<String>> {
+    let mut book = open(path)?;
+    let Some((name, _)) = book.sheets().into_iter().find(|(_, hidden)| !hidden) else { return Ok(None) };
+    let text = |value: &Data| match value {
+        Data::String(text) if !text.trim().is_empty() => Some(text.clone()),
+        _ => None,
+    };
+    Ok(match &mut book {
+        Book::Xlsx(book) => {
+            let mut cells = book.worksheet_cells_reader(&name).map_err(broken).at(path)?;
+            std::iter::from_fn(|| cells.next_cell().ok()?).find_map(|cell| text(&cell.get_value().clone().into()))
+        }
+        Book::Xlsb(book) => {
+            let mut cells = book.worksheet_cells_reader(&name).map_err(broken).at(path)?;
+            std::iter::from_fn(|| cells.next_cell().ok()?).find_map(|cell| text(&cell.get_value().clone().into()))
+        }
+        Book::Xls(book) => {
+            let range = book.worksheet_range(&name).map_err(broken).at(path)?;
+            let found = range.used_cells().find_map(|(_, _, value)| text(value));
+            found
+        }
+        Book::Markup(sheets) => {
+            let mut cells = sheets.iter().flat_map(|sheet| &sheet.rows).flatten().map(|(_, text)| text);
+            cells.find(|text| text.parse::<f64>().is_err() && !text.trim().is_empty()).cloned()
+        }
+    })
+}
+
 /// `sheet`번째 시트의 값을 CSV로
 pub fn values(path: &Path, sheet: u32, cancelled: Cancelled) -> Result<Vec<u8>> {
     let mut book = open(path)?;

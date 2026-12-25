@@ -188,6 +188,78 @@ git: Amount,
  */
 secrets: Array<string>, secret: Amount, };
 
+/**
+ * 지울 수 있는 것 하나. 지울 때는 번호만 보낸다
+ */
+export type CleanItem = { id: number, kind: CleanKind, name: string, 
+/**
+ * 있는 자리. 휴지통에 있는 것은 없다
+ */
+path: string | null, isDir: boolean, bytes: number, files: number, 
+/**
+ * 마지막으로 바뀐 때
+ */
+modified: number | null, 
+/**
+ * 그 프로그램이 켜져 있어서 지금은 지울 수 없는지
+ */
+inUse: boolean, 
+/**
+ * 처음부터 골라 둘지
+ */
+suggested: boolean, 
+/**
+ * 똑같은 파일 가운데 남겨 둘 것의 경로
+ */
+keep: string | null, };
+
+/**
+ * 디스크 정리에서 찾는 것의 갈래. 앞의 여섯은 지워도 되는 것이고, 뒤의 여섯은 살펴볼 내 파일이다.
+ */
+export type CleanKind = "trash" | "temp" | "browser" | "app" | "report" | "tool" | "copy" | "installer" | "archive" | "large" | "received" | "project";
+
+/**
+ * 디스크 정리에서 지난번에 본 뒤로 달라진 것
+ */
+export type CleanView = { 
+/**
+ * 다음에 볼 때 알려 줄 차례. 이 뒤로 달라진 것만 다시 준다
+ */
+turn: number, 
+/**
+ * 새로 찾았거나 달라진 것
+ */
+items: Array<CleanItem>, 
+/**
+ * 이제 없는 것의 번호
+ */
+gone: Array<number>, 
+/**
+ * 아직 찾는 중인 갈래
+ */
+searching: Array<CleanKind>, 
+/**
+ * 지금까지 살펴본 내 파일의 수
+ */
+seen: number, };
+
+/**
+ * 디스크 정리가 끝나고 알릴 것
+ */
+export type Cleaned = { 
+/**
+ * 바로 비운 크기
+ */
+freed: number, 
+/**
+ * 휴지통으로 옮긴 내 파일의 수와 크기
+ */
+moved: number, movedBytes: number, 
+/**
+ * 다른 프로그램이 쓰고 있어서 두고 온 파일의 수
+ */
+left: number, };
+
 export type Clipboard = { 
 /**
  * 파일을 복사해 두지 않았으면 비어 있다
@@ -344,11 +416,20 @@ results: Array<string>,
 /**
  * 빌드일 때만 있다
  */
-build: BuildProgress | null, };
+build: BuildProgress | null, 
+/**
+ * 디스크 정리가 끝났을 때만 있다
+ */
+cleaned: Cleaned | null, };
 
-export type JobKind = "copy" | "move" | "trash" | "delete" | "restore" | "undo" | "redo" | "build" | "bundle";
+export type JobKind = "copy" | "move" | "trash" | "delete" | "restore" | "undo" | "redo" | "build" | "bundle" | "tidy" | "clean";
 
 export type JobPhase = "preparing" | "needsDecision" | "waiting" | "running" | "paused" | "disconnected" | "diskFull" | "done" | "cancelled";
+
+/**
+ * 둘러보다가 안을 보지 않고 그대로 두는 폴더
+ */
+export type KeptFolder = "project" | "program" | "web" | "place" | "hidden" | "link" | "unread";
 
 /**
  * 바탕화면, 문서처럼 이름이 정해진 폴더
@@ -633,6 +714,92 @@ export type TextPart = { text: string, encoding: Encoding,
  */
 next: number | null, };
 
+export type TidyCopy = { 
+/**
+ * 휴지통으로 보낼 것
+ */
+path: string, 
+/**
+ * 내용이 똑같아서 남겨 두는 것
+ */
+same: string, };
+
+/**
+ * 이름을 짓는 데 쓰는, 파일 안에 적힌 것
+ */
+export type TidyDetail = { 
+/**
+ * 사진을 찍은 곳의 시각. `2024-05-03T14:13:20`
+ */
+taken: string | null, 
+/**
+ * 동영상을 찍은 때
+ */
+filmed: number | null, 
+/**
+ * 문서의 첫 줄
+ */
+title: string | null, };
+
+export type TidyFile = { 
+/**
+ * 들어 있는 폴더. `TidyLook::folders`에서의 번호다
+ */
+folder: number, name: string, size: number, modified: number, hidden: boolean, };
+
+export type TidyFolder = { 
+/**
+ * 정리하는 폴더에서 이어지는 자리. `/`로 나누고, 정리하는 폴더 자신은 빈 글자다
+ */
+path: string, kept: KeptFolder | null, 
+/**
+ * 바로 안에 든 것의 수. 숨긴 것까지 센다
+ */
+items: number, };
+
+/**
+ * 정리하기 전에 둘러본 것
+ */
+export type TidyLook = { 
+/**
+ * 정리하는 폴더가 맨 앞이고, 바깥 폴더가 안쪽 폴더보다 먼저 온다
+ */
+folders: Array<TidyFolder>, files: Array<TidyFile>, 
+/**
+ * 여기가 정리하면 안 되는 곳이면 그 까닭. 그러면 아무것도 담지 않는다
+ */
+refused: Untidy | null, 
+/**
+ * 파일이 너무 많아 다 담지 못했는지
+ */
+cut: boolean, };
+
+/**
+ * 자리는 모두 정리하는 폴더에서부터, 정리하기 전의 폴더 이름으로 적는다.
+ */
+export type TidyMove = { from: string, to: string, };
+
+/**
+ * 화면이 짠 정리 계획. 적힌 갈래의 차례대로 한다.
+ */
+export type TidyPlan = { copies: Array<TidyCopy>, 
+/**
+ * 새로 만들 폴더. 바깥 것부터 적는다
+ */
+folders: Array<string>, moves: Array<TidyMove>, 
+/**
+ * 비었으면 없앨 폴더. 안쪽 것부터 적는다
+ */
+emptied: Array<string>, 
+/**
+ * 폴더 안에 든 것이 폴더 하나뿐일 때 둘을 하나로. `from`이 안쪽, `to`가 바깥쪽이고 안쪽 것부터 적는다
+ */
+lifted: Array<TidyMove>, 
+/**
+ * 이름을 바꿀 폴더. 안쪽 것부터 적는다
+ */
+renames: Array<TidyMove>, };
+
 export type TransferMode = "copy" | "move";
 
 export type TrashEntry = { id: string, name: string, originalFolder: string, deleted: number, isDir: boolean, size: number, };
@@ -641,6 +808,11 @@ export type TrashEntry = { id: string, name: string, originalFolder: string, del
  * 앱 프로젝트인데도 만들 수 없는 까닭
  */
 export type Unbuildable = "noAndroid" | "noWrapper" | "far";
+
+/**
+ * 정리하지 않는 곳
+ */
+export type Untidy = "system" | "home" | "project" | "program";
 
 export type UpdatePhase = "idle" | "checking" | "downloading" | "waiting" | "installing";
 

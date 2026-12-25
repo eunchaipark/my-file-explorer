@@ -1,10 +1,12 @@
 //! 파일을 바꾸는 모든 일. 화면은 여기를 거치지 않고 파일을 바꾸지 못한다.
 
+mod clean;
 mod engine;
 mod history;
 mod plan;
 mod rename;
 mod shelf;
+mod tidy;
 mod transfer;
 
 #[cfg(test)]

@@ -7,15 +7,17 @@ use crate::{
     model::{Entry, SizedItem, SurveyView},
     ops::is_partial_name,
     paths,
+    per_window::PerWindow,
     platform::{self, Flags},
 };
 use parking_lot::{Condvar, Mutex};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, VecDeque},
     ffi::OsStr,
     fs,
     io::ErrorKind,
     iter,
+    ops::Deref,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -337,7 +339,7 @@ fn read(dir: &Path, quit: &AtomicBool) -> Found {
             }
             continue;
         }
-        let size = platform::size_on_disk(&item, &meta);
+        let size = platform::size_on_disk(|| item.path(), &meta);
         found.own.files += 1;
         found.own.bytes += size;
         if size != meta.len() {
@@ -491,37 +493,24 @@ impl Drop for Released {
     }
 }
 
-/// 창마다 세어 둔 곳. (창, 번호)
-#[derive(Default)]
-pub struct Surveys(Mutex<BTreeMap<(String, u64), Arc<Survey>>>);
+/// 창마다 세어 둔 곳
+pub struct Surveys(PerWindow<Survey>);
+
+impl Default for Surveys {
+    fn default() -> Self {
+        Self(PerWindow::new(AT_ONCE))
+    }
+}
+
+impl Deref for Surveys {
+    type Target = PerWindow<Survey>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
 
 impl Surveys {
-    /// 많이 세어 두면 메모리를 많이 쓰므로, 창마다 먼저 센 것부터 버린다.
-    pub fn start(&self, window: &str, id: u64, root: PathBuf) {
-        let mut all = self.0.lock();
-        let mine: Vec<_> = all.keys().filter(|key| key.0 == window).cloned().collect();
-        for key in mine.iter().rev().skip(AT_ONCE - 1) {
-            all.remove(key);
-        }
-        all.insert((window.to_string(), id), Arc::new(Survey::start(root)));
-    }
-
-    pub fn get(&self, window: &str, id: u64) -> Option<Arc<Survey>> {
-        self.0.lock().get(&(window.to_string(), id)).cloned()
-    }
-
-    pub fn forget(&self, window: &str, id: u64) {
-        self.0.lock().remove(&(window.to_string(), id));
-    }
-
-    pub fn forget_window(&self, window: &str) {
-        self.0.lock().retain(|key, _| key.0 != window);
-    }
-
-    fn all(&self) -> Vec<Arc<Survey>> {
-        self.0.lock().values().cloned().collect()
-    }
-
     pub fn changed(&self, dirs: &BTreeSet<&Path>) {
         self.all().iter().for_each(|survey| survey.changed(dirs.iter().copied()));
     }
@@ -740,9 +729,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let surveys = Surveys::default();
         for id in 0..5 {
-            surveys.start("main", id, tmp.path().to_path_buf());
+            surveys.open("main", id, Survey::start(tmp.path().to_path_buf()));
         }
-        surveys.start("w2", 1, tmp.path().to_path_buf());
+        surveys.open("w2", 1, Survey::start(tmp.path().to_path_buf()));
         let kept = |window: &str| (0..5).filter(|&id| surveys.get(window, id).is_some()).collect::<Vec<_>>();
         assert_eq!(kept("main"), [2, 3, 4]);
         surveys.forget("main", 3);
