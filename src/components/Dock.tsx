@@ -1,5 +1,5 @@
 import { Copy, Download, FolderInput, FolderOpen, Inbox, Pause, Pencil, Play, RotateCcw, Scissors, Trash2, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties } from 'react';
 import * as act from '../actions';
 import type { BuildProgress, Job } from '../bindings/core';
 import { showResults } from '../build';
@@ -43,22 +43,32 @@ export function useDockRoom(): number {
   return pills ? 24 + pills * grow(28, 20, scale) : 0;
 }
 
-/** 크게 미리 보는 중에 그 형식의 도구막대가 들어올 자리 */
-export const useDockSlot = create<{ element: HTMLElement | null }>()(() => ({ element: null }));
+/** 크게 미리 보는 중에 그 형식의 도구막대가 들어올 자리와, 맨 아래에 있는 것을 가리지 않게 띄우는 높이 */
+export const useDockSlot = create<{ element: HTMLElement | null; lift: number }>()(() => ({ element: null, lift: 0 }));
 const setSlot = (element: HTMLElement | null) => useDockSlot.setState({ element });
+
+/** 시트 탭이나 발표자 노트처럼 맨 아래에 붙은 것이 있는 동안, 막대를 그 높이(`by`)만큼 띄운다. */
+export function useLift(by: number) {
+  useEffect(() => {
+    if (!by) return;
+    useDockSlot.setState({ lift: by });
+    return () => useDockSlot.setState({ lift: 0 });
+  }, [by]);
+}
 
 export function Dock() {
   const jobs = useJobs();
   const many = useMany();
   const previewing = useTabs((state) => previewed(state) !== null);
   const holds = useCore((state) => state.shelf.length > 0);
+  const lift = useDockSlot((state) => state.lift);
   // 끄는 동안에는 버튼을 누를 수 없으므로 담을 자리가 대신 나온다.
   const dragging = useDrag(({ payload, outside }) => payload?.kind === 'files' && !payload.shelf && !outside);
   // 아래에 새 막대가 나오면 위에 있던 것들이 자리를 비켜 올라간다.
   const dock = useRef<HTMLDivElement>(null);
   useSlide(dock, '.pill, .toast', [jobs.length > 0, previewing, dragging, holds, many !== null].join());
   return (
-    <div ref={dock} className="dock" data-low={previewing || undefined}>
+    <div ref={dock} className="dock" data-low={previewing || undefined} style={{ '--lift': `${lift}px` } as CSSProperties}>
       <ToastView />
       {jobs.length > 0 && <Jobs jobs={jobs} />}
       <div ref={setSlot} className="dock-slot" />

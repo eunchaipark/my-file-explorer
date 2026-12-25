@@ -4,6 +4,7 @@ import type { Entry } from '../bindings/core';
 import { host } from '../lib/host';
 import { hasOwnIcon } from '../lib/kinds';
 import { extOf, pathKey } from '../lib/paths';
+import { drawFirst, isPaper } from '../lib/papers';
 import { isTooBig, viewerOf } from '../lib/preview';
 import { inline, readPng, ThumbShelf, type Thumb } from '../lib/thumbs';
 import { isRemote } from './core';
@@ -41,7 +42,11 @@ async function make(entry: Entry, side: number): Promise<Thumb | null> {
   // Windows가 만들지 못하는 것은 미리보기와 같은 방법으로 직접 그린다.
   const kind = viewerOf(entry.name);
   if (isTooBig(kind, entry.size, isRemote(entry.path))) return null;
-  if (kind === 'pdf') return firstPage(entry, side);
+  if (isPaper(kind)) return drawn((signal) => drawFirst(kind, entry, (width, height) => side / Math.max(width, height), signal));
+  if (kind === 'sheets') {
+    const corner = { width: side, height: Math.round(side * 0.72), scale: side / 480, dense: 1 };
+    return drawn(async (signal) => (await import('../lib/book')).drawCorner(entry, corner, signal));
+  }
   if (kind !== 'picture' || entry.size > DRAWN) return null;
   const file = await host.previewBytes(entry.path, 0, entry.size);
   return (extOf(entry.name) === 'svg' ? vector(file, side) : shrunk(file, side)).catch(() => null);
@@ -71,25 +76,16 @@ async function shrunk(file: ArrayBuffer, side: number): Promise<Thumb> {
   return pack(await made.arrayBuffer(), made.type, { width: canvas.width, height: canvas.height, clear });
 }
 
-/** 쪽을 그리는 일은 화면이 하므로, 목록을 굴리는 데 걸리지 않게 한가할 때 하나씩 한다. */
+/** 문서를 그리는 일은 무거우므로, 목록을 굴리는 데 걸리지 않게 한가할 때 하나씩 한다. */
 let line: Promise<unknown> = Promise.resolve();
-function firstPage(entry: Entry, side: number): Promise<Thumb | null> {
-  const drawn = line.then(async () => {
+function drawn(draw: (signal: AbortSignal) => Promise<HTMLCanvasElement>): Promise<Thumb | null> {
+  const made = line.then(async () => {
     await new Promise<void>((done) => requestIdleCallback(() => done(), { timeout: 500 }));
-    const { openPdf } = await import('../lib/pdf');
-    const never = new AbortController().signal;
-    const doc = await openPdf(entry.path, entry.size, never, () => {});
-    try {
-      const { width, height } = await doc.size(0);
-      const canvas = document.createElement('canvas');
-      await doc.draw(0, canvas, side / Math.max(width, height), never);
-      const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/webp', 0.85));
-      return blob && pack(await blob.arrayBuffer(), blob.type, { width: canvas.width, height: canvas.height, clear: false });
-    } finally {
-      doc.close();
-    }
+    const canvas = await draw(new AbortController().signal);
+    const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/webp', 0.85));
+    return blob && pack(await blob.arrayBuffer(), blob.type, { width: canvas.width, height: canvas.height, clear: false });
   });
-  line = drawn.catch(() => {});
+  line = made.catch(() => {});
   // 암호가 걸렸거나 깨진 문서는 아이콘으로 둔다.
-  return drawn.catch(() => null);
+  return made.catch(() => null);
 }

@@ -5,8 +5,9 @@ import {
   type PDFDocumentProxy, type PDFPageProxy,
 } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
+import { isInstalled } from './fonts';
 import { host } from './host';
-import type { Heading, Letters, Paged } from './paged';
+import { LockedError, type Heading, type Letters, type Paged, type Progress } from './paged';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -15,8 +16,6 @@ const PIXELS = 96 / 72;
 /** 이보다 작으면 한 번에 다 읽는다. */
 const WHOLE = 2 * 1024 * 1024;
 const PIECE = 256 * 1024;
-
-export class LockedError extends Error {}
 
 /** 엔진은 처음 볼 때 띄워 계속 쓴다. */
 let engine: PDFWorker | null = null;
@@ -56,12 +55,13 @@ export async function openPdf(path: string, size: number, signal: AbortSignal, f
 }
 
 class Pdf implements Paged {
-  readonly count: number;
+  readonly progress: Progress;
+  readonly watch = () => () => {};
   private readonly texts = new Map<number, Promise<Letters>>();
   private readonly fonts = new Set<string>();
 
   constructor(private readonly document: PDFDocumentProxy, readonly close: () => void) {
-    this.count = document.numPages;
+    this.progress = { count: document.numPages, done: true, edition: 0 };
   }
 
   private page = (index: number): Promise<PDFPageProxy> => this.document.getPage(index + 1);
@@ -166,12 +166,3 @@ interface FontData {
 
 /** PDF를 보는 프로그램이면 늘 갖추고 있는 글꼴. 비슷한 것으로 바꾸어도 모양이 거의 같다. */
 const STANDARD = /^(Helvetica|Arial|Times|TimesNewRoman|Courier|CourierNew|Symbol|ZapfDingbats)/i;
-
-async function isInstalled(name: string): Promise<boolean> {
-  try {
-    await new FontFace('있는지 보기', `local("${name.replace(/["\\]/g, '')}")`).load();
-    return true;
-  } catch {
-    return false;
-  }
-}

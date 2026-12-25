@@ -4,12 +4,16 @@ import type { Entry } from '../bindings/core';
 import { extOf } from './paths';
 import { isShortcut } from './kinds';
 
-export type ViewerKind = 'pdf' | 'markdown' | 'picture' | 'video' | 'audio' | 'table' | 'text' | 'archive' | 'none';
+export type ViewerKind = 'pdf' | 'hwp' | 'word' | 'slides' | 'sheets' | 'markdown' | 'picture' | 'video' | 'audio' | 'table' | 'text' | 'archive' | 'none';
 
 const MB = 1024 * 1024;
 
 const VIEWERS: [ViewerKind, string][] = [
   ['pdf', 'pdf'],
+  ['hwp', 'hwp hwpx'],
+  ['word', 'docx docm dotx dotm doc dot'],
+  ['slides', 'pptx pptm ppsx ppsm potx potm ppt pps pot'],
+  ['sheets', 'xlsx xlsm xltx xltm xlsb xls xlt'],
   ['markdown', 'md markdown'],
   ['picture', 'jpg jpeg jfif png apng gif webp avif svg bmp ico heic heif'],
   ['video', 'mp4 m4v mov webm'],
@@ -17,7 +21,7 @@ const VIEWERS: [ViewerKind, string][] = [
   ['table', 'csv tsv'],
   ['archive', 'zip'],
   // 글자가 아닌 것이 뻔한 파일은 읽어 보지 않는다.
-  ['none', 'hwp hwpx doc docx docm dotx rtf odt xls xlsx xlsm xlsb ods cell ppt pptx pptm ppsx odp show key'],
+  ['none', 'rtf odt ods odp cell show key'],
   ['none', 'tif tiff raw psd ai eps indd fig sketch mkv avi wmv mpg mpeg wma 7z rar tar gz tgz bz2 xz egg alz iso img vhd vhdx'],
   ['none', 'exe msi msix appx dll sys lnk ttf otf woff woff2 ttc bin dat db sqlite pdb obj o a lib class jar pyc'],
 ];
@@ -28,7 +32,8 @@ const BY_EXT = new Map(VIEWERS.flatMap(([viewer, exts]) => exts.split(' ').map((
 export const viewerOf = (name: string): ViewerKind => BY_EXT.get(extOf(name)) ?? 'text';
 
 const FIND: Partial<Record<ViewerKind, string>> = {
-  pdf: '문서에서 찾기', markdown: '문서에서 찾기', text: '파일에서 찾기', table: '표에서 찾기', archive: '압축 파일에서 찾기',
+  pdf: '문서에서 찾기', hwp: '문서에서 찾기', word: '문서에서 찾기', slides: '슬라이드에서 찾기', sheets: '시트에서 찾기',
+  markdown: '문서에서 찾기', text: '파일에서 찾기', table: '표에서 찾기', archive: '압축 파일에서 찾기',
 };
 /** 찾는 칸에 흐리게 적는 말. 찾을 글이 없는 종류에는 찾는 칸도 없다. */
 export const findLabel = (name: string): string | undefined => FIND[viewerOf(name)];
@@ -37,7 +42,9 @@ export const findLabel = (name: string): string | undefined => FIND[viewerOf(nam
 export const isProse = (name: string) => ['', 'txt', 'md', 'markdown'].includes(extOf(name));
 
 /** 이보다 크면 스스로 읽지 않고 물어본다. 영상과 음악은 보는 만큼만 읽어서 정해 두지 않는다. */
-const LIMITS: Partial<Record<ViewerKind, number>> = { pdf: 100 * MB, table: 100 * MB, picture: 50 * MB, markdown: 5 * MB, text: 5 * MB };
+const LIMITS: Partial<Record<ViewerKind, number>> = {
+  pdf: 100 * MB, hwp: 100 * MB, word: 100 * MB, slides: 100 * MB, sheets: 100 * MB, table: 100 * MB, picture: 50 * MB, markdown: 5 * MB, text: 5 * MB,
+};
 /** 다른 컴퓨터에 있는 것은 내려받아야 볼 수 있다. */
 const REMOTE_LIMIT = 20 * MB;
 

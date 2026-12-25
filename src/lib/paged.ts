@@ -22,8 +22,23 @@ export interface Heading {
   page: number | null;
 }
 
-export interface Paged {
+/** 문서를 어디까지 놓았는지 */
+export interface Progress {
   readonly count: number;
+  /** 쪽이 더 늘지 않는지 */
+  readonly done: boolean;
+  /** 이미 보여 준 쪽까지 달라졌을 수 있을 때마다 늘어난다. */
+  readonly edition: number;
+  /** 뒤쪽을 마저 읽지 못하고 끝났는지 */
+  readonly cut?: boolean;
+}
+
+export interface Paged {
+  readonly progress: Progress;
+  /** `progress`가 바뀔 때마다 부른다. 돌려준 함수를 부르면 그만둔다. */
+  readonly watch: (changed: () => void) => () => void;
+  /** 첫 쪽만 놓아 두는 문서이면, 나머지도 뒤에서 놓게 한다. */
+  rest?(): void;
   size(page: number): Promise<PageSize>;
   /** 100%일 때를 1로 한 배율로 그린다. 캔버스의 크기도 정한다. */
   draw(page: number, canvas: HTMLCanvasElement, scale: number, signal: AbortSignal): Promise<void>;
@@ -33,7 +48,44 @@ export interface Paged {
   outline(): Promise<Heading[]>;
   /** 이 컴퓨터에 없어 다른 것으로 바꾸어 보여 주는 글꼴. 그린 쪽에서 나온 것만 알 수 있다. */
   missingFonts(page: number): Promise<string[]>;
+  /** 발표자 노트. 노트가 하나도 없는 문서에는 이 함수도 없다. */
+  notes?(page: number): string;
+  /** 발표할 때 건너뛰는 슬라이드인지 */
+  hidden?(page: number): boolean;
   close(): void;
+}
+
+/** 암호가 걸려 열 수 없는 문서 */
+export class LockedError extends Error {}
+
+/** 뒤에서 마저 놓는 문서. 쪽이 늘 때마다 보는 화면에 알린다. */
+export abstract class Growing {
+  progress: Progress = { count: 0, done: false, edition: 0 };
+  private readonly watchers = new Set<() => void>();
+
+  readonly watch = (changed: () => void) => {
+    this.watchers.add(changed);
+    return () => void this.watchers.delete(changed);
+  };
+
+  protected grow(next: Partial<Progress>) {
+    this.progress = { ...this.progress, ...next };
+    for (const changed of this.watchers) changed();
+  }
+}
+
+/** `page`까지 놓일 때까지 기다린다. 그 전에 끝나는 짧은 문서이면 다 놓인 때까지다. */
+export function reaching(doc: Paged, page: number): Promise<void> {
+  const reached = () => doc.progress.done || doc.progress.count > page;
+  if (reached()) return Promise.resolve();
+  doc.rest?.();
+  return new Promise((resolve) => {
+    const stop = doc.watch(() => {
+      if (!reached()) return;
+      stop();
+      resolve();
+    });
+  });
 }
 
 /** 한 쪽에서 찾은 곳. 줄이 바뀌며 나뉜 낱말도 찾는다. */

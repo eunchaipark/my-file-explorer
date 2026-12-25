@@ -15,6 +15,7 @@ import { Cancel, Dialog, Scrim } from './Dialog';
 import { Failures } from './Failures';
 import { checkFolder, FolderPicker } from './FolderPicker';
 import { LoginDialog } from './LoginDialog';
+import { Notices } from './Notices';
 import { SettingsDialog } from './SettingsDialog';
 import { Fold } from '../Fold';
 import { Installing } from '../Update';
@@ -75,6 +76,8 @@ function One({ dialog }: { dialog: Open }) {
       return <AskBuild {...dialog} />;
     case 'obstacle':
       return <ObstacleDialog {...dialog} />;
+    case 'notices':
+      return <Notices />;
     case 'record':
       return <BuildRecord id={dialog.job} />;
     case 'bundle':

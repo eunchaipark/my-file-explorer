@@ -304,6 +304,8 @@ body:has(.ghost) { background: none; }
 .reason { max-height: 24vh; margin-top: var(--s-8); overflow: hidden auto; padding: var(--s-8) var(--s-12); }
 .log { height: min(36vh, 40rem); overflow: hidden auto; padding: var(--s-8) var(--s-12); color: var(--text-secondary); font-size: var(--f-11); }
 .log:focus-visible { outline: none; }
+.notices { height: min(56vh, 60rem); white-space: break-spaces; }
+.notices > div { padding-bottom: var(--s-24); content-visibility: auto; contain-intrinsic-size: auto 24rem; }
 .dialog .turn { margin: var(--s-8) 0 4px -6px; }
 .left-out { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .left-out > li { max-width: 100%; padding: 2px var(--s-8); border-radius: var(--radius-sm); background: var(--bg-subtle); font-size: var(--f-12); overflow-wrap: anywhere; }

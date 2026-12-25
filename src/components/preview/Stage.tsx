@@ -22,7 +22,11 @@ const LATER: Record<Exclude<Shown, 'picture'>, () => Promise<{ default: Componen
   text: () => import('./TextFile'),
   markdown: () => import('./Markdown'),
   table: () => import('./Table'),
-  pdf: () => import('./Pdf'),
+  pdf: () => import('./Paged'),
+  hwp: () => import('./Paged'),
+  word: () => import('./Paged'),
+  slides: () => import('./Paged'),
+  sheets: () => import('./Book'),
   archive: () => import('./Archive'),
 };
 const VIEWERS: Partial<Record<Shown, ComponentType<ViewerProps>>> = { picture: Picture };

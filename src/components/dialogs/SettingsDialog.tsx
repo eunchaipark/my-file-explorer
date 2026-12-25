@@ -153,6 +153,12 @@ export function SettingsDialog() {
 
       <h3>업데이트</h3>
       <UpdateSettings />
+
+      <h3>앱 정보</h3>
+      <div className="setting">
+        <div>오픈 소스 고지<small>이 앱에 들어 있는 공개 프로그램과 글꼴의 사용 조건입니다.</small></div>
+        <Button onClick={() => openDialog({ kind: 'notices' })}>보기</Button>
+      </div>
     </Dialog>
   );
 }

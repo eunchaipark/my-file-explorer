@@ -70,17 +70,22 @@ interface Opened {
 /** 한 번에 읽는 줄 수. 열이 많으면 줄인다. */
 const blockSize = (info: TableInfo) => Math.min(Math.max(Math.floor(20_000 / Math.max(info.columns.length, 1)), 20), 200);
 
-function Grid({ entry, on, onReady, onTrouble }: ViewerProps) {
+interface GridProps extends ViewerProps {
+  /** 엑셀 파일에서 값만 보여 줄 때, 몇 번째 시트인지와 왜 값만 보이는지 */
+  sheet?: { index: number; note: string; turn: (key: string) => boolean };
+}
+
+export function Grid({ entry, sheet, on, onReady, onTrouble }: GridProps) {
   const { path } = entry;
-  const [place] = useState(() => placeIn<Place>(path));
-  const [options, setOptions] = useState<TableOptions>({ encoding: place.encoding ?? null, delimiter: place.delimiter ?? null, header: place.header ?? null });
+  const [place] = useState(() => placeIn<Place>(sheet ? `${path}|${sheet.index}` : path));
+  const [options, setOptions] = useState<Omit<TableOptions, 'sheet'>>({ encoding: place.encoding ?? null, delimiter: place.delimiter ?? null, header: place.header ?? null });
   const [opened, setOpened] = useState<Opened | null>(null);
 
   useEffect(() => {
     const id = nextId();
     let live = true;
     const open = async (): Promise<Opened> => {
-      const info = await host.openTable(id, path, options);
+      const info = await host.openTable(id, path, { ...options, sheet: sheet?.index ?? null });
       if (place.sort && place.sort.column < info.columns.length) await host.sortTable(id, nextId(), place.sort.column, place.sort.descending);
       const size = blockSize(info);
       const first = Math.floor(Math.min(place.row ?? 0, Math.max(0, info.rows - 1)) / size);
@@ -103,7 +108,7 @@ function Grid({ entry, on, onReady, onTrouble }: ViewerProps) {
   }, [opened !== null]);
 
   /** 읽는 방법을 바꾼다. 한 번 정한 것은 스스로 알아낸 것으로 돌아가지 않는다. */
-  const change = (next: Partial<TableOptions>) => {
+  const change = (next: Partial<typeof options>) => {
     const { encoding, delimiter, header } = opened!.info;
     const wanted = { encoding, delimiter, header, ...next };
     Object.assign(place, wanted, { sort: null, widths: null });
@@ -114,16 +119,20 @@ function Grid({ entry, on, onReady, onTrouble }: ViewerProps) {
   return (
     <>
       <Facts>
-        <Fact
-          label={DELIMITERS[delimiter]} tip="칸을 나누는 글자"
-          items={(Object.keys(DELIMITERS) as Delimiter[]).map((one) => ({ label: DELIMITERS[one], checked: one === delimiter, run: () => change({ delimiter: one }) }))}
-        />
-        <EncodingFact value={encoding} onChange={(one) => change({ encoding: one })} />
+        {sheet ? <span className="cut">{sheet.note}</span> : (
+          <>
+            <Fact
+              label={DELIMITERS[delimiter]} tip="칸을 나누는 글자"
+              items={(Object.keys(DELIMITERS) as Delimiter[]).map((one) => ({ label: DELIMITERS[one], checked: one === delimiter, run: () => change({ delimiter: one }) }))}
+            />
+            <EncodingFact value={encoding} onChange={(one) => change({ encoding: one })} />
+          </>
+        )}
         <Fact label={header ? '첫 줄을 제목으로' : '제목 줄 없음'} tip="첫 줄이 제목인지" run={() => change({ header: !header })} />
         <span className="facts-end">{`${count(rows)}행 × ${count(columns.length)}열`}</span>
       </Facts>
-      {columns.length ? <Sheet key={opened.id} {...opened} name={entry.name} place={place} on={on} onTrouble={onTrouble} />
-        : <div className="empty"><p>빈 파일입니다</p></div>}
+      {columns.length ? <Sheet key={opened.id} {...opened} name={entry.name} place={place} on={on} turn={sheet?.turn} onTrouble={onTrouble} />
+        : <div className="empty"><p>{sheet ? '빈 시트입니다' : '빈 파일입니다'}</p></div>}
     </>
   );
 }
@@ -181,11 +190,13 @@ interface SheetProps extends Opened {
   name: string;
   place: Partial<Place>;
   on: boolean;
+  /** 엑셀 파일이면, 시트를 넘기는 단축키일 때 넘기고 참을 돌려준다. */
+  turn?: (key: string) => boolean;
   onTrouble: (error: unknown) => void;
 }
 
 /** 줄과 열을 보이는 만큼만 그리는 표 */
-function Sheet({ id, info, rows: ready, name, place, on, onTrouble }: SheetProps) {
+function Sheet({ id, info, rows: ready, name, place, on, turn, onTrouble }: SheetProps) {
   const scale = useScale((state) => state.value);
   const { rows, columns } = info;
   const size = blockSize(info);
@@ -388,6 +399,7 @@ function Sheet({ id, info, rows: ready, name, place, on, onTrouble }: SheetProps
 
   /** 칸을 고른 다음에는 화살표로 칸을 옮긴다. Shift를 누르면 이어서 고른다. */
   const key = (pressed: string, event: KeyboardEvent): boolean => {
+    if (turn?.(pressed)) return true;
     if (!chosen) return false;
     if (pressed === 'Escape') {
       setChosen(null);

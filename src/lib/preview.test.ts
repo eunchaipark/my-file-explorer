@@ -11,15 +11,19 @@ describe('미리보기', () => {
     expect(['보고서.PDF', '사진.HEIC', '산책.mov', '연주.flac', '설문.tsv', '읽어보기.md', '묶음.zip'].map(viewerOf))
       .toEqual(['pdf', 'picture', 'video', 'audio', 'table', 'markdown', 'archive']);
     expect(['메모.txt', 'main.rs', 'Dockerfile', '.gitignore', '기록.처음보는것'].map(viewerOf)).toEqual(Array(5).fill('text'));
-    expect(['계획.hwp', '묶음.7z', '설치.exe'].map(viewerOf)).toEqual(Array(3).fill('none'));
+    expect(['계획.hwp', '계획.HWPX', '기획안.docx', '기획안.doc', '발표.pptx', '발표.ppt', '매출.xlsx', '매출.xls', '매출.xlsb'].map(viewerOf))
+      .toEqual(['hwp', 'hwp', 'word', 'word', 'slides', 'slides', 'sheets', 'sheets', 'sheets']);
+    expect(['편지.rtf', '묶음.7z', '설치.exe'].map(viewerOf)).toEqual(Array(3).fill('none'));
     expect(hasPreview({ name: '자료.pdf', isDir: true })).toBe(false);
     expect(hasPreview({ name: '계산기.lnk', isDir: false })).toBe(false);
     expect(hasPreview({ name: '메모.txt', isDir: false })).toBe(true);
-    expect([findLabel('설문.csv'), findLabel('사진.png'), findLabel('계획.hwp')]).toEqual(['표에서 찾기', undefined, undefined]);
+    expect(['설문.csv', '사진.png', '계획.hwp', '발표.pptx', '매출.xlsx'].map(findLabel)).toEqual(['표에서 찾기', undefined, '문서에서 찾기', '슬라이드에서 찾기', '시트에서 찾기']);
   });
 
   it('크면 묻는다. 다른 컴퓨터에 있는 것은 더 작아도 묻는다', () => {
-    expect([isTooBig('pdf', 100 * MB, false), isTooBig('pdf', 100 * MB + 1, false)]).toEqual([false, true]);
+    for (const kind of ['pdf', 'hwp', 'word', 'slides', 'sheets'] as const) {
+      expect([isTooBig(kind, 100 * MB, false), isTooBig(kind, 100 * MB + 1, false), isTooBig(kind, 21 * MB, true)], kind).toEqual([false, true, true]);
+    }
     expect([isTooBig('picture', 51 * MB, false), isTooBig('text', 6 * MB, false), isTooBig('table', 90 * MB, false)]).toEqual([true, true, false]);
     expect([isTooBig('video', 4000 * MB, false), isTooBig('video', 21 * MB, true), isTooBig('picture', 19 * MB, true)]).toEqual([false, true, false]);
     // 끝에 있는 목록만 읽거나, 아예 읽지 않는다.

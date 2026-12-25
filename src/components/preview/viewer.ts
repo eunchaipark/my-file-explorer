@@ -1,8 +1,10 @@
 /** 형식마다 따로 만든 보기가 함께 지키는 약속 */
 
 import type { AppError, Entry } from '../../bindings/core';
-import { isAppError, toAppError } from '../../lib/host';
+import { toAppError } from '../../lib/host';
 import { explainPreview } from '../../lib/messages';
+import { LockedError } from '../../lib/paged';
+import { notify } from '../../state/ui';
 
 export interface ViewerProps {
   entry: Entry;
@@ -20,7 +22,6 @@ export interface Trouble {
   next: 'open' | 'retry' | 'leave';
 }
 
-export const LOCKED: Trouble = { text: '암호가 걸린 문서입니다', next: 'open' };
 export const BROKEN: Trouble = { text: '파일을 읽을 수 없습니다', next: 'open' };
 export const UNSUPPORTED: Trouble = { text: '미리보기를 지원하지 않는 형식입니다', next: 'open' };
 
@@ -28,7 +29,11 @@ const LOST: AppError['code'][] = ['disconnected', 'notConnected', 'loginNeeded',
 
 export function troubleOf(error: unknown): Trouble {
   if (typeof error === 'object' && error !== null && 'next' in error) return error as Trouble;
-  const problem = isAppError(error) ? error : toAppError(error);
+  const problem = error instanceof LockedError ? { ...toAppError(error), code: 'locked' as const } : toAppError(error);
   const next = problem.code === 'notFound' ? 'leave' : LOST.includes(problem.code) ? 'retry' : 'open';
   return { text: explainPreview(problem), next };
 }
+
+/** 이 컴퓨터에 없는 글꼴이 쓰였다고 한 번 알린다. 돌려준 함수를 부르면 거둔다. */
+export const tellMissing = (names: string[]) =>
+  notify(`‘${names[0]}’${names.length > 1 ? ` 외 ${names.length - 1}개` : ''} 글꼴이 없어 모양이 다를 수 있습니다`);

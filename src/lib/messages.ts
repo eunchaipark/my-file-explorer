@@ -43,6 +43,8 @@ export function explainPreview(error: AppError): string {
       return '이 파일을 열 권한이 없습니다';
     case 'unsupported':
       return '미리보기를 지원하지 않는 형식입니다';
+    case 'locked':
+      return '암호가 걸린 문서입니다';
     case 'inUse':
       return `${error.program ? `${error.program}에서` : '다른 프로그램이'} 사용하고 있어 볼 수 없습니다`;
     case 'disconnected':

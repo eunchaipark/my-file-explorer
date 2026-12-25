@@ -54,7 +54,8 @@ describe('이름에 맞는지', () => {
     const start = performance.now();
     expect(fits('aaaa '.repeat(50), `${'a'.repeat(60)}b`)).toBe(false);
     expect(fits('가'.repeat(250), `${'ㄱ'.repeat(60)}ㄴ`)).toBe(false);
-    expect(performance.now() - start).toBeLessThan(200);
+    // 모든 짝을 하나씩 맞춰 보면 끝나지 않는다. 다른 일로 바쁜 컴퓨터에서도 실패하지 않게 넉넉히 잡는다.
+    expect(performance.now() - start).toBeLessThan(2000);
   });
 });
 

@@ -2,9 +2,11 @@ import { Play } from 'lucide-react';
 import { useEffect, useRef, useState, type ComponentType } from 'react';
 import type { Entry } from '../../bindings/core';
 import type { Leaf } from '../../lib/archive';
-import { host, previewUrl } from '../../lib/host';
+import { host, nextId, previewUrl } from '../../lib/host';
 import { MOVE } from '../../lib/motion';
+import { LockedError } from '../../lib/paged';
 import { parentOf } from '../../lib/paths';
+import { drawFirst, mayHaveWords, type PaperKind } from '../../lib/papers';
 import { isProse, isTooBig, viewerOf, type ViewerKind } from '../../lib/preview';
 import { decodeStart, firstRows } from '../../lib/start';
 import { isRemote } from '../../state/core';
@@ -88,9 +90,11 @@ interface ShotProps {
   done: (ok: boolean) => void;
 }
 
-const LARGE: ViewerKind[] = ['picture', 'pdf', 'video'];
+/** 통째로 읽어야 보여 줄 수 있는 것 */
+const LARGE: ViewerKind[] = ['picture', 'pdf', 'hwp', 'word', 'slides', 'sheets', 'video'];
 const SHOTS: Partial<Record<ViewerKind, ComponentType<ShotProps>>> = {
-  picture: PictureShot, video: VideoShot, pdf: PdfShot, text: TextShot, markdown: MarkdownShot, table: TableShot, archive: ArchiveShot,
+  picture: PictureShot, video: VideoShot, pdf: PaperShot, hwp: PaperShot, word: PaperShot, slides: PaperShot, sheets: BookShot,
+  text: TextShot, markdown: MarkdownShot, table: TableShot, archive: ArchiveShot,
 };
 
 /** 처음 한 번 읽는다. 그사이 다른 파일을 골랐으면 버린다. */
@@ -125,25 +129,62 @@ function VideoShot({ entry, done }: ShotProps) {
   );
 }
 
-function PdfShot({ entry, done }: ShotProps) {
+/** 쪽으로 나뉜 문서의 첫 쪽. 모양을 그릴 수 없으면 글의 앞부분 */
+function PaperShot({ entry, done }: ShotProps) {
   const paper = useRef<HTMLDivElement>(null);
+  const [words, setWords] = useState('');
   useOnce(async (stop) => {
-    const { openPdf } = await import('../../lib/pdf');
-    const doc = await openPdf(entry.path, entry.size, stop, () => {});
+    const { clientWidth, clientHeight } = paper.current!;
+    const kind = viewerOf(entry.name) as PaperKind;
     try {
-      const { width, height } = await doc.size(0);
-      const { clientWidth, clientHeight } = paper.current!;
-      const scale = Math.min(clientWidth / width, clientHeight / height);
-      const canvas = document.createElement('canvas');
-      await doc.draw(0, canvas, scale * window.devicePixelRatio, stop);
-      Object.assign(canvas.style, { width: `${width * scale}px`, height: `${height * scale}px` });
+      const canvas = await drawFirst(kind, entry, (width, height) => {
+        const scale = Math.min(clientWidth / width, clientHeight / height);
+        paper.current?.style.setProperty('--w', `${width * scale}px`);
+        paper.current?.style.setProperty('--h', `${height * scale}px`);
+        return scale * window.devicePixelRatio;
+      }, stop);
       paper.current?.replaceChildren(canvas);
       return true;
-    } finally {
-      doc.close();
+    } catch (error) {
+      if (stop.aborted || !mayHaveWords(kind, error)) return false;
+      const lines = (await host.readWords(entry.path)).flatMap((part) => part.lines);
+      setWords(lines.slice(0, 40).join('\n').trimStart());
+      return lines.length > 0;
     }
   }, done);
-  return <div ref={paper} className="shot-paper" />;
+  return words ? <pre className="shot-sheet" data-prose="">{words}</pre> : <div ref={paper} className="shot-paper" />;
+}
+
+/** 엑셀에서 처음 보이는 시트. 모양을 그릴 수 없으면 값만 */
+function BookShot({ entry, done }: ShotProps) {
+  const box = useRef<HTMLDivElement>(null);
+  const [rows, setRows] = useState<string[][] | null>(null);
+  useOnce(async (stop) => {
+    const { clientWidth: width, clientHeight: height } = box.current!;
+    try {
+      const { drawCorner } = await import('../../lib/book');
+      box.current?.replaceChildren(await drawCorner(entry, { width, height, scale: 0.65, dense: window.devicePixelRatio }, stop));
+      return true;
+    } catch (error) {
+      if (stop.aborted || error instanceof LockedError) return false;
+      const values = await firstValues(entry.path);
+      setRows(values);
+      return values.length > 0;
+    }
+  }, done);
+  return rows ? <Rows rows={rows} /> : <div ref={box} className="shot-sheet shot-book" />;
+}
+
+async function firstValues(path: string): Promise<string[][]> {
+  const id = nextId();
+  const sheets = await host.listSheets(id, path);
+  const sheet = Math.max(0, sheets.findIndex((one) => !one.hidden));
+  await host.openTable(id, path, { encoding: null, delimiter: null, header: false, sheet });
+  try {
+    return (await host.tableRows(id, 0, 20)).map(({ cells }) => cells.slice(0, 8));
+  } finally {
+    void host.closeTable(id);
+  }
 }
 
 function TextShot({ entry, done }: ShotProps) {
@@ -174,6 +215,10 @@ function TableShot({ entry, done }: ShotProps) {
     setRows(found);
     return found.length > 0;
   }, done);
+  return <Rows rows={rows} />;
+}
+
+function Rows({ rows }: { rows: string[][] }) {
   return (
     <div className="shot-sheet shot-table">
       <table><tbody>{rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>)}</tbody></table>

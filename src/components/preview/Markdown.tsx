@@ -2,29 +2,24 @@ import { LanguageDescription } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import { highlightCode } from '@lezer/highlight';
 import { Copy, ExternalLink, FolderOpen } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Encoding } from '../../bindings/core';
 import { copyText, revealIn } from '../../actions';
 import { host, nextId } from '../../lib/host';
-import { clearFound, paintFound, TextMap } from '../../lib/highlight';
 import { picturesBeside, render } from '../../lib/markdown';
 import { menu } from '../../lib/menu';
 import { still } from '../../lib/motion';
 import { parentOf, resolveRelative } from '../../lib/paths';
-import { nextZoom } from '../../lib/preview';
-import { fold, forms, occurrences } from '../../lib/search';
-import { placeIn, useAsViewer } from '../../state/preview';
+import { placeIn } from '../../state/preview';
 import { activePane } from '../../state/tabs';
-import { notify, openMenu, report } from '../../state/ui';
+import { openMenu, report } from '../../state/ui';
 import { EncodingFact, Facts, TwoViews } from './Facts';
+import { useReading } from './reading';
 import { CODE_STYLE, Source } from './Source';
 import type { ViewerProps } from './viewer';
 
 /** 이보다 긴 문서는 여기까지만 꾸며서 보여 준다. 나머지는 원문에서 본다. */
 const MOST = 8 * 1024 * 1024;
-
-/** 글자 크기는 다음에 볼 때도 그대로다. */
-let zoomed = 1;
 
 interface Place {
   raw: boolean;
@@ -55,11 +50,9 @@ function Rendered({ entry, on, onReady, onTrouble }: ViewerProps) {
   const { path } = entry;
   const folder = parentOf(path) ?? path;
   const [place] = useState(() => placeIn<Place>(path));
-  const box = useRef<HTMLDivElement>(null);
-  const page = useRef<HTMLElement>(null);
   const [wanted, setWanted] = useState(place.encoding ?? null);
   const [read, setRead] = useState<{ encoding: Encoding; whole: boolean } | null>(null);
-  const [zoom, setZoom] = useState(zoomed);
+  const { box, page, zoom, onScroll } = useReading(on, read !== null, place);
 
   useEffect(() => {
     const id = nextId();
@@ -86,33 +79,6 @@ function Rendered({ entry, on, onReady, onTrouble }: ViewerProps) {
     };
   }, [wanted]);
 
-  const change = (next: number) => {
-    zoomed = next;
-    setZoom(next);
-  };
-  // 크기를 바꾸어도 읽던 곳이 그대로 보인다.
-  const kept = useRef(0);
-  kept.current = place.at ?? 0;
-  useLayoutEffect(() => {
-    if (read) box.current!.scrollTop = kept.current * box.current!.scrollHeight;
-  }, [zoom]);
-
-  // ── 찾기
-  const found = useRef<{ map: TextMap; ranges: Range[] } | null>(null);
-  const show = (at: number) => {
-    const now = found.current?.ranges[at];
-    if (!now) return;
-    paintFound(found.current!.ranges, now);
-    const [inner, outer] = [now.getBoundingClientRect(), box.current!.getBoundingClientRect()];
-    if (inner.top < outer.top + 40 || inner.bottom > outer.bottom - 100) {
-      box.current!.scrollBy({ top: inner.top - outer.top - outer.height / 2.5 });
-    }
-  };
-  useEffect(() => () => {
-    if (found.current) clearFound();
-  }, []);
-
-  const spin = useRef(0);
   const link = (target: Element, at: { x: number; y: number }) => {
     const href = target.closest<HTMLElement>('[data-href]')?.dataset.href;
     if (href === undefined) return false;
@@ -135,43 +101,6 @@ function Rendered({ entry, on, onReady, onTrouble }: ViewerProps) {
     return true;
   };
 
-  useAsViewer(on && read !== null, {
-    scroller: () => box.current,
-    zoom: (by) => change(by ? nextZoom(zoom, by, 3, 0.5) : 1),
-    wheel: (event) => {
-      spin.current += event.deltaY * (event.deltaMode ? 40 : 1);
-      if (Math.abs(spin.current) < 50) return;
-      change(nextZoom(zoom, spin.current < 0 ? 1 : -1, 3, 0.5));
-      spin.current = 0;
-    },
-    finder: {
-      find: (text, tell) => {
-        const map = new TextMap(page.current!);
-        const folded = fold(map.text);
-        const hits = forms(text).flatMap((word) => occurrences(folded, word).map((at) => [at, at + word.length] as const)).sort((a, b) => a[0] - b[0]);
-        const ranges = hits.map(([from, to]) => map.range(from, to));
-        found.current = { map, ranges };
-        const top = box.current!.getBoundingClientRect().top;
-        const nearest = Math.max(0, ranges.findIndex((range) => range.getBoundingClientRect().bottom > top));
-        paintFound(ranges, null);
-        show(nearest);
-        tell({ count: ranges.length, at: nearest });
-      },
-      show,
-      clear: () => {
-        found.current = null;
-        clearFound();
-      },
-    },
-    copy: () => {
-      const selection = getSelection();
-      // 꾸민 모양까지 함께 복사해, 워드나 한글에 붙여 넣어도 제목과 목록이 남는다.
-      return selection && !selection.isCollapsed && page.current!.contains(selection.anchorNode)
-        ? () => document.execCommand('copy') && notify('복사했습니다') : null;
-    },
-    selectAll: () => getSelection()!.selectAllChildren(page.current!),
-  });
-
   return (
     <>
       <Facts>
@@ -179,8 +108,7 @@ function Rendered({ entry, on, onReady, onTrouble }: ViewerProps) {
         {read && !read.whole && <span className="cut">긴 문서라 앞부분만 보입니다. 전체는 원문에서 볼 수 있습니다</span>}
       </Facts>
       <div
-        ref={box} className="doc"
-        onScroll={({ currentTarget: { scrollTop, scrollHeight } }) => (place.at = scrollTop / scrollHeight)}
+        ref={box} className="doc" onScroll={onScroll}
         onClick={(event) => {
           if (link(event.target as Element, { x: event.clientX, y: event.clientY })) event.preventDefault();
         }}

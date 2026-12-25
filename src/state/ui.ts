@@ -45,6 +45,7 @@ export type Dialog =
   /** 아직 살펴보는 중이면 `plan`이 없다. `task`는 그 일을 그만둘 때 쓰는 번호다. */
   | { kind: 'bundle'; task: number; name: string; plan: BundlePlan | null; extras: BundleExtras }
   | { kind: 'settings' }
+  | { kind: 'notices' }
   | { kind: 'closing' };
 
 /** 하던 일을 이어 가려면 사용자가 답해야 하는 것 */

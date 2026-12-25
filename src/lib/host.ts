@@ -30,6 +30,7 @@ import type {
   Resolved,
   SearchProgress,
   Settings,
+  SheetInfo,
   ShortcutTarget,
   SurveyView,
   TableBlock,
@@ -44,6 +45,7 @@ import type {
   TrashEntry,
   ViewChange,
   VisitedFolder,
+  WordsPart,
 } from '../bindings/core';
 
 export type Dropped = 'left' | 'windowMoved';
@@ -124,6 +126,10 @@ export const host = {
   /** 가장 긴 변이 `side`인 축소판(PNG). 만들 수 없는 파일이면 비어 있다. */
   thumbnail: (path: string, side: number) => invoke<ArrayBuffer>('thumbnail', { path, side }),
   listArchive: (path: string) => invoke<Archive>('list_archive', { path }),
+  /** 모양을 그릴 수 없는 워드와 PPT 문서에서 글만 */
+  readWords: (path: string) => invoke<WordsPart[]>('read_words', { path }),
+  /** 엑셀 파일의 시트. `id`는 그만둘 때 `cancel`에 넘기는 번호다. */
+  listSheets: (id: number, path: string) => invoke<SheetInfo[]>('list_sheets', { id, path }),
   /** 다 본 표는 `closeTable`로 덮는다. 나머지는 모두 여기서 준 번호로 부른다. */
   openTable: (id: number, path: string, options: TableOptions) => invoke<TableInfo>('open_table', { id, path, options }),
   tableRows: (id: number, from: number, count: number) => invoke<TableRow[]>('table_rows', { id, from, count }),
@@ -257,12 +263,27 @@ export const iconUrl = (path: string, modified: number) => `${convertFileSrc(pat
 /** 그림과 영상의 주소. 파일이 바뀌면 새로 읽도록 시각을 붙인다. */
 export const previewUrl = (path: string, modified = 0) => `${convertFileSrc(path, 'preview')}?v=${modified}`;
 
+/** 핵심이 한 번에 주는 양 */
+const PIECE = 16 * 1024 * 1024;
+
+/** 파일을 통째로 읽는다. 엔진이 문서 전체를 달라고 할 때 쓴다. */
+export async function wholeFile(path: string, size: number, signal: AbortSignal): Promise<ArrayBuffer> {
+  if (size <= PIECE) return host.previewBytes(path, 0, size);
+  const whole = new Uint8Array(size);
+  for (let from = 0; from < size; from += PIECE) {
+    signal.throwIfAborted();
+    whole.set(new Uint8Array(await host.previewBytes(path, from, Math.min(from + PIECE, size))), from);
+  }
+  return whole.buffer;
+}
+
 let lastId = 0;
 /** 읽거나 찾는 일에 붙이는 번호. 그만둘 때 쓴다. */
 export const nextId = () => ++lastId;
 
+/** 핵심이 준 오류인지. 화면에서 난 오류에도 `code`가 붙은 것이 있는데, 그것은 모두 `Error`이다. */
 export const isAppError = (error: unknown): error is AppError =>
-  typeof error === 'object' && error !== null && 'code' in error && 'message' in error;
+  typeof error === 'object' && error !== null && !(error instanceof Error) && 'code' in error && 'message' in error;
 
 export const toAppError = (error: unknown): AppError =>
   isAppError(error) ? error : { code: 'other', message: String(error), path: null, program: null };
