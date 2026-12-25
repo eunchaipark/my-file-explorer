@@ -10,12 +10,12 @@ const WIN_E = 'CLSID\\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}';
 
 const encode = (script: string) => Buffer.from(script, 'utf16le').toString('base64');
 
-/** 안 되면 까닭을 알리고 멈춘다. */
+/** 안 되면 까닭을 알리고 멈춘다. 찾은 것이 없는 것은 안 된 것이 아니므로, 끝까지 왔으면 `exit 0`으로 알린다. */
 export function powershell(script: string): string {
   const all = `$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
     [Console]::OutputEncoding = [Text.Encoding]::UTF8
     try { ${script}
-    } catch { [Console]::Error.WriteLine(($_ | Out-String)); exit 1 }`;
+    exit 0 } catch { [Console]::Error.WriteLine(($_ | Out-String)); exit 1 }`;
   const { status, stdout, stderr } = spawnSync('powershell', ['-NoProfile', '-Sta', '-EncodedCommand', encode(all)], { encoding: 'utf8' });
   if (status !== 0) throw new Error(stderr || stdout || 'PowerShell이 대답하지 않았습니다');
   return stdout.trim();
