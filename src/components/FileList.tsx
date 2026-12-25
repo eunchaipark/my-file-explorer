@@ -575,8 +575,8 @@ export function FileList(props: FileListProps) {
 
   // ── 그리기 ───────────────────────────────────────────────────
 
-  const cols = `minmax(0, 1fr)${shownColumns.map((column) => ` ${column.width / 10}rem`).join('')}`;
-  const style = { '--row': `${layout.row}px`, '--cols': cols, '--deepest': tree?.deepest || undefined } as CSSProperties;
+  const widths = shownColumns.map((column) => `${column.width / 10}rem`).join(' ');
+  const style = { '--row': `${layout.row}px`, '--values': widths || undefined, '--deepest': tree?.deepest || undefined } as CSSProperties;
 
   return (
     <div

@@ -7,7 +7,7 @@
 }
 .shell {
   display: grid;
-  grid-template: var(--h-title) minmax(0, 1fr) / var(--w-side) minmax(0, 1fr) auto;
+  grid-template: var(--h-title) minmax(0, 1fr) / auto minmax(0, 1fr) auto;
   height: 100%;
 }
 
@@ -99,6 +99,7 @@
 /* ── 작업 영역 ───────────────────────────────────────────── */
 
 .main {
+  isolation: isolate;
   grid-area: 2 / 2;
   container: main / inline-size;
   position: relative;
@@ -135,46 +136,125 @@
 }
 .split-zone[data-over] { background: linear-gradient(var(--accent-soft), var(--accent-soft)), color-mix(in srgb, var(--bg-surface) 70%, transparent) !important; }
 
+/* ── 양옆 패널의 너비를 바꾸는 선 ───────────────────────── */
+
+/* 스크롤 막대의 손잡이와는 겹치지 않게 패널의 바깥쪽으로 치우쳐 놓는다. */
+.edge { position: relative; z-index: 4; width: 9px; cursor: col-resize; touch-action: none; }
+.edge[data-side="left"] { grid-area: 2 / 2; margin: 0 0 8px -3px; }
+.edge[data-side="right"] { position: absolute; inset: 0 auto 8px -2px; }
+.edge::after {
+  content: "";
+  position: absolute;
+  inset: var(--radius-lg) auto var(--radius-lg) 2px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--text-tertiary);
+  opacity: 0;
+  transition: opacity var(--t-hover), background var(--t-hover);
+}
+.edge:is(:hover, :focus-visible, [data-held])::after { opacity: 1; }
+.edge:is(:focus-visible, [data-held])::after { background: var(--accent); }
+.edge:focus-visible { outline: none; }
+
 /* ── 오른쪽 패널 ─────────────────────────────────────────── */
 
-.panel-slot {
-  grid-area: 2 / 3;
-  width: 8px;
-  overflow: hidden;
-  transition: width var(--t-panel) var(--ease);
-}
-/* 나오는 동안에는 눌리지 않는다. 목록을 누르려던 것이 패널의 버튼에 떨어질 수 있다. */
-.shell[data-panel] .panel-slot { width: var(--w-panel); animation: out-of-reach var(--t-panel); }
-@keyframes out-of-reach { from, to { pointer-events: none; } }
-.panel {
+/* 패널은 목록 옆에 비운 자리 위에 따로 떠 있다. 자리는 바로 비우고 메우며, 패널은 그 위를 미끄러진다. lib/passage.ts */
+.panel-slot { grid-area: 2 / 3; width: 8px; }
+.slab {
+  position: absolute;
+  z-index: 3;
+  inset: var(--h-title) 0 0 auto;
   width: var(--w-panel);
-  height: 100%;
-  padding: 16px 12px;
-  overflow: hidden auto;
-  transition: opacity var(--t-panel) var(--ease), visibility var(--t-panel), translate var(--t-panel) var(--ease);
+  background: var(--bg-app);
+  visibility: hidden;
 }
-.shell:not([data-panel]) .panel { opacity: 0; visibility: hidden; }
+.panel { height: 100%; padding: 16px 12px; overflow: hidden auto; }
+
+@container app (width >= 108rem) {
+  .shell[data-panel] > .panel-slot { width: var(--w-panel); }
+  .shell:not([data-panel]) > .slab { translate: var(--w-tuck); }
+  .shell:is([data-panel], [data-moving]) > .slab { visibility: visible; }
+  /* 움직이는 동안에는 눌리지 않는다. 목록을 누르려던 것이 패널의 버튼에 떨어질 수 있다. */
+  .shell[data-moving] > .slab { pointer-events: none; }
+  /* 목록의 둥근 모서리는 아직 패널 밑에 있어서, 움직이는 동안에는 패널이 대신 그린다. */
+  .shell[data-moving] > .slab::before, .shell[data-moving] > .slab::after {
+    --round: transparent calc(var(--radius-lg) - 0.5px), var(--bg-app) calc(var(--radius-lg) + 0.5px);
+    content: "";
+    position: absolute;
+    right: 100%;
+    width: var(--radius-lg);
+    height: var(--radius-lg);
+  }
+  .shell[data-moving] > .slab::before { top: 0; background: radial-gradient(circle at 0 100%, var(--round)); }
+  .shell[data-moving] > .slab::after { bottom: 8px; background: radial-gradient(circle at 0 0, var(--round)); }
+
+  /* 목록 오른쪽의 여백도 패널과 함께 움직이며, 고른 줄의 바탕이 패널에 닿기 전에 끝나 보이게 한다. */
+  .shell[data-moving] .pane-body::after {
+    content: "";
+    position: absolute;
+    z-index: 4;
+    inset: var(--lid, var(--h-bar)) 0 0 auto;
+    width: 16px;
+    background: var(--bg-surface);
+    pointer-events: none;
+  }
+  /* 스크롤 막대의 손잡이. 길이와 자리는 lib/passage.ts가 잰다. */
+  .shell[data-moving] .pane-body::before {
+    content: "";
+    position: absolute;
+    z-index: 6;
+    top: var(--thumb-top);
+    right: 3px;
+    width: 6px;
+    height: var(--thumb);
+    border-radius: var(--radius-full);
+    background: var(--bg-active);
+    pointer-events: none;
+  }
+  /* 옆으로 이어지는 보기는 패널에 닿는 데까지 보인다. */
+  .shell[data-moving] .pane-body:has(> .steps, > [data-mode="list"])::after { content: none; }
+  /* 경로는 앞쪽 버튼 밑에서 밀려 나오지 않고, 제 칸의 왼쪽 끝에서 나온다. */
+  .shell[data-moving] .path { clip-path: inset(-100vh -100vw -100vh 0); }
+  /* 들어가는 동안 긴 이름은 비켜나는 열 밑에서 드러난다. */
+  .shell[data-moving="out"] :is(.values, .aside) { --tint: transparent; background: linear-gradient(var(--tint), var(--tint)), var(--bg-surface); }
+  .shell[data-moving="out"] .row:hover > :is(.values, .aside) { --tint: var(--bg-hover); }
+  .shell[data-moving="out"] .row[aria-selected="true"] > :is(.values, .aside) { --tint: var(--accent-soft); }
+
+  /* 나오는 동안. 안에 든 것은 벌써 좁게 놓였고, 바탕은 아직 넓게 남아 패널이 그 위를 덮어 간다. */
+  .shell[data-moving="in"] {
+    > .main { margin-right: calc(-1 * var(--w-tuck)); padding-right: var(--w-tuck); }
+    :is(.dock, .pane-body > .empty) { right: var(--w-tuck); }
+    .pane > :is(.toolbar, .survey) { right: calc(-1 * var(--w-tuck)); padding-right: calc(8px + var(--w-tuck)); }
+    .pane > .pane-body { margin-right: calc(-1 * var(--w-tuck)); }
+    .pane-body::before { right: calc(3px + var(--w-tuck)); }
+    .pane-body::after { right: var(--w-tuck); }
+    .pane-body > :is(.steps, .scroller), .pane-body > .list > .scroller { padding-right: var(--w-tuck); }
+    .pane-body > .list > .scroller > .columns { margin-right: calc(16px - var(--w-tuck)); padding-right: calc(8px + var(--w-tuck)); }
+    .pane-body > .list:is([data-mode="details"], [data-mode="tree"], [data-mode="content"]) .rows > :is(.strip, .hold) { right: calc(16px - var(--w-tuck)); }
+    .pane-body > .list:is([data-mode="details"], [data-mode="tree"]) .row { padding-right: var(--w-tuck); }
+    .pane-body > .list[data-mode="content"] .row { padding-right: calc(8px + var(--w-tuck)); }
+    .home .recent { width: calc(100% + 16px + var(--w-tuck)); margin-right: calc(-8px - var(--w-tuck)); padding-right: calc(8px + var(--w-tuck)); }
+  }
+}
+
+/* 너비가 바뀌면서 없어진 것이 흐려지는 자리. lib/motion.ts의 `fadeOut` */
+.leftovers { position: absolute; z-index: 10; inset: 0; pointer-events: none; }
 
 /* 창이 좁으면 접고, 버튼을 누르면 목록 위에 띄운다. */
 @container app (width < 108rem) {
-  .shell[data-panel] .panel-slot { width: 8px; }
-  .panel-slot { overflow: visible; }
-  .shell .panel {
-    position: absolute;
+  .slab {
     z-index: 20;
-    top: var(--h-title);
     right: 8px;
     bottom: 8px;
-    height: auto;
     max-width: calc(100% - 16px);
+    overflow: hidden;
     border-radius: var(--radius-lg);
-    background: var(--bg-app);
     box-shadow: var(--shadow-lg);
     opacity: 0;
-    visibility: hidden;
     translate: 32px 0;
+    transition: opacity var(--t-panel) var(--ease), visibility var(--t-panel), translate var(--t-panel) var(--ease);
   }
-  .shell[data-over-panel] .panel { opacity: 1; visibility: visible; translate: none; }
+  .shell[data-over-panel] > .slab { opacity: 1; visibility: visible; translate: none; }
 }
 
 .panel > h2 { padding: 0 4px; font-size: var(--f-16); font-weight: 600; line-height: 1; letter-spacing: -0.01em; }

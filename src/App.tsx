@@ -2,11 +2,13 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { Dialogs } from './components/dialogs/Dialogs';
 import { Dock } from './components/Dock';
 import { DragLayer } from './components/DragLayer';
+import { Edge } from './components/Edge';
 import { Jump } from './components/Jump';
 import { Menu } from './components/Menu';
 import { PaneView } from './components/Pane';
 import { Preview } from './components/preview/Preview';
 import { RightPanel } from './components/RightPanel';
+import { Shell } from './components/Shell';
 import { Sidebar } from './components/Sidebar';
 import { TitleBar, titleOf } from './components/TitleBar';
 import { Tooltip } from './components/Tooltip';
@@ -39,25 +41,22 @@ export function App({ onReady }: { onReady: () => void }) {
   if (!tab) return null;
   return (
     <div className="app">
-      <div
-        className="shell" data-panel={(beside && alone) || undefined} data-over-panel={(panelOver && alone) || undefined}
-        data-keeps-panel={(beside && !split) || undefined}
-      >
+      <Shell open={beside && alone} over={panelOver && alone} keeps={beside && !split} panes={tab.panes.join()}>
         <TitleBar />
         <Sidebar />
+        <Edge side="left" />
         <main ref={main} className="main" data-drop-main="">
           {tab.panes.map((id) => <PaneView key={id} id={id} split={split} covered={previewing} />)}
           <Preview />
           {draggingTab && !split && <SplitZone />}
           <Dock />
         </main>
-        <div
-          className="panel-slot"
-          onPointerDown={(event) => event.stopPropagation()}
-        >
+        <div className="panel-slot" />
+        <div className="slab" onPointerDown={(event) => event.stopPropagation()}>
+          <Edge side="right" />
           <RightPanel />
         </div>
-      </div>
+      </Shell>
       <DragLayer />
       <Jump />
       <Menu />

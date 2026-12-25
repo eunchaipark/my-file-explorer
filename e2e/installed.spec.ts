@@ -254,8 +254,17 @@ if (previous) {
     // 다른 프로그램이 만든 것도 저절로 보인다.
     app.files({ 'A/밖에서 만든 것.txt': '' });
     await expect(app.row('밖에서 만든 것.txt')).toBeVisible();
+
+    const width = async () => Math.round((await app.page.locator('.sidebar').boundingBox())!.width);
+    const [before, line] = [await width(), (await page.getByRole('separator', { name: '왼쪽 패널의 너비' }).boundingBox())!];
+    await page.mouse.move(line.x + 4, 400);
+    await page.mouse.down();
+    await page.mouse.move(line.x + 64, 400, { steps: 6 });
+    await page.mouse.up();
+    expect(await width(), '선을 끈 만큼 넓어진다').toBe(before + 60);
     await app.restart();
     await expect(app.row('밖에서 만든 것.txt')).toBeVisible();
+    expect(await width(), '다시 켜도 그 너비다').toBe(before + 60);
   });
 
   test('Windows의 애니메이션 효과를 꺼 두어도 메뉴와 스크롤이 부드럽게 움직인다', async ({ app }) => {

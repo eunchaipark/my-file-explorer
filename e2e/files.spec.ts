@@ -31,7 +31,7 @@ test('복사해 붙여넣으면 같은 이름은 묻고, 묻지 않고 덮어쓰
   await dialog.getByRole('button', { name: '바꾸기' }).click();
   await expect.poll(() => app.read('B/보고서.txt')).toBe('새 내용입니다');
   await page.keyboard.press('Control+z');
-  await expect.poll(() => readFileSync(app.path('B/보고서.txt'), 'utf8')).toBe('원래');
+  await expect.poll(() => app.read('B/보고서.txt')).toBe('원래');
 });
 
 test('복사와 붙여넣기를 연달아 눌러도 방금 복사한 것을 붙여넣는다', async ({ app }) => {

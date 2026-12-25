@@ -33,7 +33,7 @@
   z-index: 5;
   top: 0;
   display: grid;
-  grid-template-columns: var(--cols);
+  grid-template-columns: minmax(0, 1fr) var(--values,);
   height: calc(var(--h-control) + 8px);
   margin: 0 16px;
   padding: 8px 8px 0;
@@ -101,13 +101,15 @@
 .row:hover .check, .row[aria-selected="true"] .check { opacity: 1; }
 
 .list:is([data-mode="details"], [data-mode="tree"]) .row {
-  display: grid;
-  grid-template-columns: var(--cols);
+  display: flex;
   align-items: center;
   height: var(--row);
-  padding: 0 8px;
+  padding: 0 0 0 8px;
 }
+.list:is([data-mode="details"], [data-mode="tree"]) .first { flex: 1 1 0; }
 .first { display: flex; align-items: center; gap: var(--s-8); min-width: 0; padding-right: var(--s-12); }
+/* 이름 옆의 열을 한데 묶은 것. 패널이 오갈 때 줄마다 하나씩만 움직이면 된다. */
+.values { display: grid; flex: none; grid-template-columns: var(--values); align-items: center; align-self: stretch; padding-right: 8px; }
 
 /* 트리. 한 단계 들어갈 때마다 `--step`만큼 밀린다. 아주 깊이 펼쳐도 이름이 들어갈 자리는 남긴다. */
 .list[data-mode="tree"] { --step: min(2rem, 45cqi / var(--deepest, 1)); }

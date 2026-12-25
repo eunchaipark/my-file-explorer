@@ -25,6 +25,7 @@ import { watchPanel } from './state/panel';
 import { applyTextScale } from './state/scale';
 import { restoreTabs } from './state/tabs';
 import { notify } from './state/ui';
+import { watchWidths } from './state/widths';
 
 const root = createRoot(document.getElementById('root')!);
 
@@ -52,6 +53,7 @@ async function start() {
   followMotion();
   useCore.subscribe(followMotion);
   await applyTextScale(boot.textScale);
+  watchWidths();
   restoreTabs(boot.tabs);
   catchUp();
   listenToKeys();

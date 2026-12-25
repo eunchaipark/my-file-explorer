@@ -1,5 +1,6 @@
 .sidebar {
   grid-area: 1 / 1 / -1 / auto;
+  width: var(--w-side);
   display: flex;
   flex-direction: column;
   min-width: 0;

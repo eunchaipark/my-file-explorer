@@ -3,7 +3,7 @@
 import { expect, type Page } from '@playwright/test';
 import type { AppError, Boot, BuildProgress, Conflict, Job } from '../src/bindings/core';
 import {
-  APP, CONNECTIONS, entriesOf, HOME, KINDS, LONG, LONG_APP, LONGS, NEWER, NOW, PHOTOS, PICTURES, planOf, projectAt, SITE, surveyOf,
+  APP, CONNECTIONS, entriesOf, HOME, KINDS, LONG, LONG_APP, LONGS, NEWER, NOW, PHOTOS, PICTURES, planOf, projectAt, SETTINGS, SITE, surveyOf,
 } from './sample';
 import { problem, row } from './windows';
 
@@ -37,6 +37,8 @@ export interface Scene {
 }
 
 const open = (path: string): Partial<Boot> => ({ tabs: { folder: path } });
+/** 양옆 패널의 너비를 바꾸어 둔 것 */
+const sized = (sideWidth: number, panelWidth: number): Partial<Boot> => ({ settings: { ...SETTINGS, sideWidth, panelWidth } });
 /** 용량을 살펴보는 칸. `largest`면 큰 파일만 본다. */
 const weighing = (root: string, largest = false) => {
   const pane = visit(root);
@@ -120,6 +122,10 @@ export const SCENES: Record<string, Scene> = {
     await page.locator('.row').nth(2).click();
     await page.locator('.row').nth(1).click({ modifiers: ['Shift'] });
   } },
+  '가장 넓힌 패널': { boot: { ...open(`${HOME}\\Documents`), ...sized(480, 640) }, act: (page) => row(page, `${LONG}.xlsx`).click() },
+  '가장 좁힌 패널': { boot: { ...open(`${HOME}\\Documents`), ...sized(160, 260) }, act: (page) => row(page, `${LONG}.xlsx`).click() },
+  '가장 넓힌 패널과 홈': { boot: sized(480, 640), act: (page) => page.getByRole('button', { name: '오른쪽 패널', exact: true }).click() },
+  '가장 좁힌 패널과 홈': { boot: sized(160, 260), act: (page) => page.getByRole('button', { name: '오른쪽 패널', exact: true }).click() },
   '긴 이름 하나': { boot: open(`${HOME}\\Documents`), act: (page) => page.locator('.row', { hasText: '고객' }).nth(1).click() },
   '아주 큰 아이콘': { boot: open(`${HOME}\\Documents`), act: view(1) },
   '큰 아이콘': { boot: open(`${HOME}\\Documents`), act: view(2) },

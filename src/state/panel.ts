@@ -7,9 +7,9 @@
 
 import { create } from 'zustand';
 import { core, useCore } from './core';
-import { grow, textScale, useScale } from './scale';
-import { activePane, activeTab, lineOf, placeOf, previewed, useTabs } from './tabs';
+import { activePane, activeTab, lineOf, placeOf, useTabs } from './tabs';
 import { useUi } from './ui';
+import { isNarrow, useWidths } from './widths';
 
 interface Panel {
   /** 고른 것을 보여 주러 나와 있는지 */
@@ -40,16 +40,14 @@ export const useBeside = () => {
 };
 export const isBeside = () => usePanel.getState().held || (core().settings.rightPanel && usePanel.getState().out);
 
-/** 창이 좁으면 패널을 목록 옆이 아니라 위에 띄운다. styles/shell.css와 같다. */
-export const isNarrow = () => window.innerWidth < 1080 * textScale();
-
-/** 패널의 자리가 다 움직인 다음에 차지하는 너비. 나란히 보거나 크게 미리 보는 동안에는 접는다. styles/shell.css와 같다. */
-export function useSlotWidth(): number {
-  const beside = useBeside();
-  const scale = useScale((state) => state.value);
-  const alone = useTabs((state) => state.tabs.length > 0 && activeTab(state).panes.length < 2 && previewed(state) === null);
-  return beside && alone && !isNarrow() ? grow(120, 200, scale) : 8;
-}
+/**
+ * 목록 옆에 비워 둔 너비. 다 움직인 다음의 것이다. 나란히 보는 동안에는 접는다. styles/shell.css와 같다.
+ * 크게 미리 보는 동안에는 패널이 접혀도 덮인 목록은 그 자리에 있으므로, 비워 둔 그대로다. styles/preview.css
+ */
+const slotOf = (beside: boolean, panes: number, width: number) => (beside && panes < 2 && !isNarrow() ? width : 8);
+const panesIn = (tabs: ReturnType<typeof useTabs.getState>) => (tabs.tabs.length ? activeTab(tabs).panes.length : 1);
+export const slotWidth = () => slotOf(isBeside(), panesIn(useTabs.getState()), useWidths.getState().right);
+export const useSlotWidth = () => slotOf(useBeside(), useTabs(panesIn), useWidths((state) => state.right));
 
 export function watchPanel() {
   let place = '';

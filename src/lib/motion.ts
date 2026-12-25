@@ -15,13 +15,14 @@ const LEAVE = 180;
 /** 메뉴가 닫히는 시간 */
 const CLOSE = 130;
 /** 앞뒤의 목록이 겹쳐 보이는 시간 */
-const PASS = 120;
+export const PASS = 120;
 
 /** 설정에서 ‘부드럽게 움직이기’를 껐는지 */
 export const still = () => document.documentElement.hasAttribute('data-still');
 
-export function play(element: Element | null | undefined, frames: Keyframe[], duration = MOVE): Animation | null {
-  return !element || still() ? null : element.animate(frames, { duration, easing: EASE });
+/** `part`를 적으면 `::after`처럼 그 요소에 딸린 것이 움직인다. */
+export function play(element: Element | null | undefined, frames: Keyframe[], duration = MOVE, part?: string): Animation | null {
+  return !element || still() ? null : element.animate(frames, { duration, easing: EASE, ...(part && { pseudoElement: part }) });
 }
 
 // ── 사라지기 ──────────────────────────────────────────────────
@@ -181,6 +182,38 @@ export function usePassing(view: RefObject<HTMLElement | null>, content: RefObje
   useLayoutEffect(() => () => {
     if (view.current && content.current && stays()) passAway(view.current, content.current);
   }, []);
+}
+
+/** 화면에서 빠진 것. `bed`는 들어 있던 곳으로, 거기에 있을 때의 모양을 그대로 쓴다. */
+export interface Gone {
+  element: Element;
+  bed: Element;
+  box: DOMRect;
+  /** 흐려지면서 움직일 거리 */
+  x: number;
+  y: number;
+  time: number;
+}
+
+/** 이미 빠진 것들이 `pane` 안의 있던 자리에서 흐려진다. `clip`은 이것들이 보이는 곳이다. */
+export function fadeOut(pane: Element, all: Gone[], clip: string) {
+  if (still() || !all.length) return;
+  const { host, root } = shade('leftovers');
+  const { left, top } = pane.getBoundingClientRect();
+  const fades = all.map(({ element, bed, box, x, y, time }) => {
+    const place = bed.cloneNode(false) as HTMLElement;
+    Object.assign(place.style, {
+      position: 'absolute', inset: 'auto', left: `${box.left - left}px`, top: `${box.top - top}px`, width: `${box.width}px`, height: `${box.height}px`,
+      display: 'grid', gridTemplate: 'none', margin: '0', padding: '0', background: 'none',
+    });
+    place.append(element);
+    root.append(place);
+    if (x || y) play(place, [{ transform: 'none' }, { transform: `translate(${x}px, ${y}px)` }], PANEL);
+    return place.animate([{ opacity: 1 }, { opacity: 0 }], { duration: time, easing: time > PASS ? EASE : 'ease-out', fill: 'forwards' }).finished;
+  });
+  host.style.clipPath = clip;
+  pane.append(host);
+  void Promise.allSettled(fades).then(() => host.remove());
 }
 
 /** 방금 자리를 비운 것들. 이름이 같은 것이 바로 이어서 오면 거둔다. */

@@ -10,7 +10,7 @@ import { arrange, groupEntries, isVisible } from './lib/sort';
 import { askLogin, mayChange, needsLogin } from './state/connections';
 import { changeSettings, connectionOf, core, diskOf, isFavorite, isRemote, useCore, viewOf } from './state/core';
 import { onRenamed, readDir, useDirs } from './state/dirs';
-import { chosenOne, isBeside, isNarrow, usePanel } from './state/panel';
+import { chosenOne, isBeside, usePanel } from './state/panel';
 import { startMeasuring } from './state/places';
 import { closePreview, isPreviewing } from './state/preview';
 import { shownList } from './state/shown';
@@ -20,6 +20,7 @@ import {
   type Opening, type Pane, type Place,
 } from './state/tabs';
 import { confirm, notify, openDialog, report, useUi } from './state/ui';
+import { isNarrow } from './state/widths';
 
 const paneById = (id: string) => useTabs.getState().panes[id];
 

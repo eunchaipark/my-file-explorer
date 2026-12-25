@@ -40,7 +40,7 @@ export function ColumnHeader({ view, columns, folds, onSort, onResize }: Props) 
     const at = columns.indexOf(column) + 1;
     const move = (e: Event) => {
       const parts = columns.map((other, i) => `${(i + 1 === at ? width(e as MouseEvent) : other.width) / 10}rem`);
-      list.style.setProperty('--cols', `minmax(0, 1fr) ${parts.join(' ')}`);
+      list.style.setProperty('--values', parts.join(' '));
     };
     const up = (e: Event) => {
       grip.removeEventListener('pointermove', move);

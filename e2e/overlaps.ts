@@ -13,7 +13,7 @@ export function findProblems(): string[] {
   });
   const real = (box: Box) => box.right - box.left > 0.5 && box.bottom - box.top > 0.5;
   /** 위에 떠서 뒤를 가리는 것이 정상인 부분 */
-  const LAYERS = '.menu, .dialog, .jump, .dock, .tip, .drag-label, .suggest, .toolbar, .survey, .columns, .panel-slot, .split-zone, .rename-note, .scrim, .preview, .sheet-head, .sheet-number, .seek';
+  const LAYERS = '.menu, .dialog, .jump, .dock, .tip, .drag-label, .suggest, .toolbar, .survey, .columns, .slab, .split-zone, .rename-note, .scrim, .preview, .sheet-head, .sheet-number, .seek';
   const layerOf = (element: Element) => element.closest(LAYERS);
   /** 옆으로도 스크롤하는 것이 정상인 곳 */
   const SIDEWAYS = '.tabs, .steps, [data-mode="list"] .scroller, .preview :is(.sheet, .cm-scroller, .picture, .paper-room, .doc-table, pre, .book-tabs, .cells *)';

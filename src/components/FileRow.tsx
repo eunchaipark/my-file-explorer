@@ -98,15 +98,19 @@ export const FileRow = memo(function FileRow(props: Props) {
               {check}{grip(<>{icon}{name}</>)}
               {node?.note && <small className="twist-note" data-note={node.note} data-tip={node.note === 'failed' ? whyClosed(entry.path) : undefined}>{NOTES[node.note]}</small>}
             </span>
-            {columns.map((column) => (
-              <span
-                key={column.key} className="cell" data-end={column.end || undefined} data-share={column.share && ''}
-                data-tip={column.tip?.(entry)} data-tip-short={column.tip && ''}
-              >
-                {column.share && <Share value={column.share(entry)} />}
-                {column.text(entry)}
+            {columns.length > 0 && (
+              <span className="values">
+                {columns.map((column) => (
+                  <span
+                    key={column.key} className="cell" data-end={column.end || undefined} data-share={column.share && ''}
+                    data-tip={column.tip?.(entry)} data-tip-short={column.tip && ''}
+                  >
+                    {column.share && <Share value={column.share(entry)} />}
+                    {column.text(entry)}
+                  </span>
+                ))}
               </span>
-            ))}
+            )}
           </>
         );
       case 'list':

@@ -20,7 +20,7 @@ import { FileList } from './FileList';
 import type { ListColumn } from './FileRow';
 import { Fold } from './Fold';
 import { Nothing, Problem, Status, useArrange, useLost } from './Pane';
-import { useSize } from './useSize';
+import { roomOf, useRoom } from './useSize';
 
 const NONE: Entry[] = [];
 const NO_COLUMNS: ListColumn[] = [];
@@ -149,14 +149,13 @@ function usePeek(pane: Pane, path: string, entries: Entry[]): string | null {
 function useFollow(paths: string[], current: number) {
   const shelf = useRef<HTMLDivElement>(null);
   const room = useRef<HTMLDivElement>(null);
-  const { width } = useSize(shelf);
+  const { width } = useRoom(shelf, true);
   /** 단마다 놓였던 자리와, 그때의 너비 */
   const last = useRef<{ places: Map<string, number>; width: number } | null>(null);
 
   // 지금 보이는 데까지는 단이 없어져도 자리를 비워 둔다.
   const hold = useCallback(() => {
-    const { scrollLeft, clientWidth } = shelf.current!;
-    room.current!.style.minWidth = `${Math.floor(scrollLeft + clientWidth)}px`;
+    room.current!.style.minWidth = `${Math.floor(shelf.current!.scrollLeft + roomOf(shelf.current!))}px`;
   }, []);
 
   useLayoutEffect(() => {
@@ -170,9 +169,9 @@ function useFollow(paths: string[], current: number) {
     const kept = before && [...places].find(([key]) => before.places.has(key));
     if (kept) view.scrollLeft += kept[1] - before.places.get(kept[0])!;
     const [now, end] = [all[current]!, all.at(-1)!];
-    const [from, right] = [view.scrollLeft, end.offsetLeft + end.offsetWidth];
-    const to = from > now.offsetLeft ? now.offsetLeft : right > from + view.clientWidth ? Math.min(right - view.clientWidth, now.offsetLeft) : from;
-    // 오른쪽 패널이 나오거나 창이 좁아지는 동안에는 그 움직임을 그대로 따라간다.
+    const [from, right, inner] = [view.scrollLeft, end.offsetLeft + end.offsetWidth, roomOf(view)];
+    const to = from > now.offsetLeft ? now.offsetLeft : right > from + inner ? Math.min(right - inner, now.offsetLeft) : from;
+    // 오른쪽 패널이 나오거나 창이 좁아진 것이면 바로 옮긴다. 패널과 함께 미끄러지는 모습은 lib/passage.ts가 보여 준다.
     if (Math.abs(to - from) >= 1) view.scrollTo({ left: to, behavior: before?.width === width && !still() ? 'smooth' : 'instant' });
   }, [paths.join('\n'), current, width]);
 

@@ -1,5 +1,5 @@
 import { Play } from 'lucide-react';
-import { useEffect, useRef, useState, type ComponentType } from 'react';
+import { useEffect, useRef, useState, type ComponentType, type RefObject } from 'react';
 import type { Entry } from '../../bindings/core';
 import type { Leaf } from '../../lib/archive';
 import { host, nextId, previewUrl } from '../../lib/host';
@@ -12,6 +12,7 @@ import { decodeStart, firstRows } from '../../lib/start';
 import { isRemote } from '../../state/core';
 import { previewFile } from '../../state/preview';
 import { Button, FileIcon } from '../parts';
+import { useSize } from '../useSize';
 
 /** 목록을 지나가기만 하는 파일은 읽지 않는다. */
 const RESTS = 120;
@@ -106,6 +107,27 @@ function useOnce(work: (stop: AbortSignal) => Promise<boolean>, done: (ok: boole
   }, []);
 }
 
+/** 크기에 맞춰 그리는 것. 패널을 넓히는 동안에는 그려 둔 것을 늘려 보여 주고, 다 넓히면 그 크기로 다시 그린다. */
+function useDrawn(box: RefObject<HTMLElement | null>, draw: (stop: AbortSignal) => Promise<boolean>, done: (ok: boolean) => void) {
+  useOnce(draw, done);
+  const { width } = useSize(box);
+  const drawn = useRef(0);
+  useEffect(() => {
+    drawn.current ||= width;
+    if (width < drawn.current * 1.05) return;
+    const stop = new AbortController();
+    const timer = setTimeout(() => {
+      drawn.current = width;
+      // 그사이 지워졌거나 해서 다시 그리지 못하면, 있던 것을 그대로 둔다.
+      draw(stop.signal).catch(() => {});
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+      stop.abort();
+    };
+  }, [width]);
+}
+
 const readStart = async (path: string) => decodeStart(new Uint8Array(await host.previewBytes(path, 0, 16 * 1024)));
 
 function PictureShot({ entry, done }: ShotProps) {
@@ -133,15 +155,13 @@ function VideoShot({ entry, done }: ShotProps) {
 function PaperShot({ entry, done }: ShotProps) {
   const paper = useRef<HTMLDivElement>(null);
   const [words, setWords] = useState('');
-  useOnce(async (stop) => {
+  useDrawn(paper, async (stop) => {
     const { clientWidth, clientHeight } = paper.current!;
     const kind = viewerOf(entry.name) as PaperKind;
     try {
       const canvas = await drawFirst(kind, entry, (width, height) => {
-        const scale = Math.min(clientWidth / width, clientHeight / height);
-        paper.current?.style.setProperty('--w', `${width * scale}px`);
-        paper.current?.style.setProperty('--h', `${height * scale}px`);
-        return scale * window.devicePixelRatio;
+        paper.current?.style.setProperty('--ratio', String(width / height));
+        return Math.min(clientWidth / width, clientHeight / height) * window.devicePixelRatio;
       }, stop);
       paper.current?.replaceChildren(canvas);
       return true;
@@ -159,11 +179,14 @@ function PaperShot({ entry, done }: ShotProps) {
 function BookShot({ entry, done }: ShotProps) {
   const box = useRef<HTMLDivElement>(null);
   const [rows, setRows] = useState<string[][] | null>(null);
-  useOnce(async (stop) => {
+  useDrawn(box, async (stop) => {
     const { clientWidth: width, clientHeight: height } = box.current!;
     try {
       const { drawCorner } = await import('../../lib/book');
-      box.current?.replaceChildren(await drawCorner(entry, { width, height, scale: 0.65, dense: window.devicePixelRatio }, stop));
+      const scale = Math.min(Math.max(width / 380, 0.65), 1);
+      const canvas = await drawCorner(entry, { width, height, scale, dense: window.devicePixelRatio }, stop);
+      Object.assign(canvas.style, { width: `${width}px`, height: `${height}px` });
+      box.current?.replaceChildren(canvas);
       return true;
     } catch (error) {
       if (stop.aborted || error instanceof LockedError) return false;
