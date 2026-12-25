@@ -289,7 +289,7 @@ system: boolean, readOnly: boolean,
  */
 isLink: boolean, };
 
-export type ErrorCode = "notFound" | "accessDenied" | "inUse" | "diskFull" | "disconnected" | "alreadyExists" | "invalidName" | "intoItself" | "noRecycleBin" | "verifyFailed" | "notConnected" | "loginNeeded" | "wrongPassword" | "loginRefused" | "loginConflict" | "readOnly" | "changed" | "cancelled" | "unsupported" | "other";
+export type ErrorCode = "notFound" | "accessDenied" | "inUse" | "diskFull" | "disconnected" | "alreadyExists" | "invalidName" | "intoItself" | "noRecycleBin" | "verifyFailed" | "notConnected" | "loginNeeded" | "wrongPassword" | "loginRefused" | "loginConflict" | "readOnly" | "changed" | "locked" | "cancelled" | "unsupported" | "other";
 
 export type Failure = { path: string, name: string, error: AppError, };
 
@@ -504,6 +504,15 @@ columnWidth: number,
  */
 listMode: ViewMode, iconMode: ViewMode, };
 
+/**
+ * 엑셀 파일에 든 시트 하나
+ */
+export type SheetInfo = { name: string, hidden: boolean, 
+/**
+ * 서식까지 그리기에는 칸이 너무 많은지
+ */
+large: boolean, };
+
 export type ShortcutTarget = { path: string, isDir: boolean, exists: boolean, };
 
 export type SidebarSection = { id: SidebarSectionId, collapsed: boolean, hidden: boolean, };
@@ -594,7 +603,11 @@ export type TableOptions = { encoding: Encoding | null, delimiter: Delimiter | n
 /**
  * 첫 줄이 제목인지
  */
-header: boolean | null, };
+header: boolean | null, 
+/**
+ * 엑셀 파일이면 몇 번째 시트의 값을 볼지. 0부터 센다
+ */
+sheet: number | null, };
 
 export type TableRow = { 
 /**
@@ -663,3 +676,12 @@ count: number,
  * 마지막으로 연 때
  */
 last: number, };
+
+/**
+ * 모양을 그릴 수 없는 문서에서 글만 꺼낸 것의 한 부분
+ */
+export type WordsPart = { 
+/**
+ * ‘슬라이드 3’이나 ‘각주’. 워드 문서의 본문에는 없다
+ */
+title: string | null, lines: Array<string>, };

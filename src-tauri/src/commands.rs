@@ -1045,6 +1045,8 @@ fn all<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
         preview::picture_info,
         preview::thumbnail,
         preview::list_archive,
+        preview::list_sheets,
+        preview::read_words,
         preview::open_table,
         preview::table_rows,
         preview::sort_table,

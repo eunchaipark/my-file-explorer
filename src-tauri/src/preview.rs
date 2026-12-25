@@ -10,11 +10,11 @@ use explorer_core::{
     error::{AppError, ErrorCode, Result},
     listing::{self, to_path},
     model::{
-        Archive, Encoding, Entry, PictureInfo, TableBlock, TableCell, TableHits, TableInfo, TableOptions, TableRow,
-        TableSum, TextPart,
+        Archive, Encoding, Entry, PictureInfo, SheetInfo, TableBlock, TableCell, TableHits, TableInfo, TableOptions,
+        TableRow, TableSum, TextPart, WordsPart,
     },
     platform,
-    preview::{archive, picture, serve, table::Table, text, thumb},
+    preview::{archive, picture, serve, sheets, table::Table, text, thumb, words},
 };
 use std::{
     path::{Path, PathBuf},
@@ -91,6 +91,20 @@ pub fn list_archive(app: Shared, path: String) -> Result<Archive> {
 }
 
 // ── 표 ────────────────────────────────────────────────────────
+
+/// 모양을 그릴 수 없는 문서의 글
+#[tauri::command]
+pub fn read_words(app: Shared, path: String) -> Result<Vec<WordsPart>> {
+    let path = to_path(&path)?;
+    seen(&app, &path, || words::read(&path))
+}
+
+/// 엑셀 파일에 든 시트. 서식까지 그리기에는 너무 큰 시트가 있는지도 알려 준다.
+#[tauri::command]
+pub fn list_sheets<R: Runtime>(window: WebviewWindow<R>, app: Shared, id: u64, path: String) -> Result<Vec<SheetInfo>> {
+    let (path, task) = (to_path(&path)?, app.task(window.label(), id));
+    seen(&app, &path, || sheets::list(&path, &|| task.cancelled()))
+}
 
 /// 표를 펼친다. `id`는 화면이 정한 번호이고, 다 보면 `close_table`로 덮는다.
 #[tauri::command]

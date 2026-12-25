@@ -2,8 +2,9 @@
 //!
 //! 파일을 통째로 들고 있지 않는다. 줄이 시작하는 자리만 띄엄띄엄 적어 두고, 화면에 보이는 줄만 그때그때 읽는다.
 //! 값은 적힌 그대로 둔다. 앞자리 0이나 긴 숫자를 숫자로 바꾸지 않는다.
+//! 엑셀 시트를 값만 볼 때에도 이 표를 쓴다.
 
-use super::text;
+use super::{sheets, text};
 use crate::{
     error::{AppError, At, ErrorCode, Result},
     listing::fold,
@@ -40,7 +41,7 @@ type Cancelled<'a> = &'a dyn Fn() -> bool;
 enum Source {
     /// 읽을 때마다 열고 닫는다. 그사이 고쳐졌으면 적어 둔 자리가 맞지 않으므로 다시 읽어야 한다
     File { path: PathBuf, size: u64, modified: Option<SystemTime> },
-    /// UTF-16은 두 바이트씩이라 그대로 나눌 수 없다. UTF-8로 바꾸어 들고 있는다
+    /// UTF-16은 두 바이트씩이라 그대로 나눌 수 없고, 엑셀 시트는 압축되어 있다. UTF-8로 바꾸어 들고 있는다
     Memory(Vec<u8>),
 }
 
@@ -104,6 +105,11 @@ pub struct Table {
 
 impl Table {
     pub fn open(path: &Path, wanted: &TableOptions, cancelled: Cancelled) -> Result<Self> {
+        if let Some(sheet) = wanted.sheet {
+            let values = Source::Memory(sheets::values(path, sheet, cancelled)?);
+            let wanted = TableOptions { delimiter: Some(Delimiter::Comma), ..wanted.clone() };
+            return Self::read(path, values, Encoding::Utf8, Encoding::Utf8, &wanted, cancelled);
+        }
         let written = text::encoding_of(path, wanted.encoding, cancelled)?;
         let (source, encoding) = if written.is_wide() {
             let bytes = std::fs::read(path).at(path)?;
@@ -112,6 +118,17 @@ impl Table {
         } else {
             (Source::file(path).at(path)?, written)
         };
+        Self::read(path, source, encoding, written, wanted, cancelled)
+    }
+
+    fn read(
+        path: &Path,
+        source: Source,
+        encoding: Encoding,
+        written: Encoding,
+        wanted: &TableOptions,
+        cancelled: Cancelled,
+    ) -> Result<Self> {
         let mut head = Vec::new();
         source.open()?.take(LOOK).read_to_end(&mut head).at(path)?;
         let start = encoding.mark(&head);
@@ -132,7 +149,7 @@ impl Table {
             table.quoting = false;
             width = table.index(start as u64, cancelled).at(path)?;
         }
-        table.describe(width.min(MOST_COLUMNS), wanted.header)?;
+        table.describe(width.min(MOST_COLUMNS), wanted)?;
         Ok(table)
     }
 
@@ -186,7 +203,9 @@ impl Table {
     }
 
     /// 제목과 숫자 열을 앞쪽 줄로 알아본다.
-    fn describe(&mut self, width: usize, header: Option<bool>) -> Result<()> {
+    fn describe(&mut self, width: usize, TableOptions { header, sheet, .. }: &TableOptions) -> Result<()> {
+        let is_sheet = sheet.is_some();
+        let filled = |cells: &[String]| cells.iter().filter(|cell| !cell.trim().is_empty()).count();
         let mut first: Vec<String> = Vec::new();
         // 열마다 (숫자, 숫자가 아닌 것)
         let mut seen = vec![(0usize, 0usize); width];
@@ -205,6 +224,8 @@ impl Table {
         })?;
         // 첫 줄이 모두 숫자면 제목으로 보지 않는다.
         let titled = first.iter().any(|cell| !cell.trim().is_empty() && number(cell).is_none());
+        // 엑셀 시트는 표의 이름이나 빈 줄로 시작하는 일이 많다. 모든 열에 글이 있어야 제목으로 본다.
+        let titled = titled && (!is_sheet || self.records > 1 && filled(&first) == width);
         self.header = self.records > 0 && header.unwrap_or(titled);
         self.columns = seen
             .into_iter()

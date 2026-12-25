@@ -32,6 +32,8 @@ pub enum ErrorCode {
     ReadOnly,
     /// 읽는 동안 다른 프로그램이 파일을 고침
     Changed,
+    /// 암호를 건 문서
+    Locked,
     Cancelled,
     Unsupported,
     Other,

@@ -150,6 +150,13 @@ pub fn read(path: &Path, encoding: Option<Encoding>, from: u64, cancelled: &dyn 
     })
 }
 
+/// 파일을 통째로 읽은 글. 글자로 된 파일이 아니면 오류다.
+pub fn whole(path: &Path) -> Result<String> {
+    let encoding = encoding_of(path, None, &|| false)?;
+    let bytes = std::fs::read(path).at(path)?;
+    Ok(encoding.decode(&bytes[encoding.mark(&bytes)..]).into_owned())
+}
+
 /// 글자를 가르지 않는 자리. 되도록 줄이 끝나는 곳에서 자른다.
 fn cut(encoding: Encoding, bytes: &[u8]) -> usize {
     if encoding.is_wide() {

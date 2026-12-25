@@ -442,6 +442,29 @@ pub struct TableOptions {
     pub delimiter: Option<Delimiter>,
     /// 첫 줄이 제목인지
     pub header: Option<bool>,
+    /// 엑셀 파일이면 몇 번째 시트의 값을 볼지. 0부터 센다
+    pub sheet: Option<u32>,
+}
+
+/// 모양을 그릴 수 없는 문서에서 글만 꺼낸 것의 한 부분
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct WordsPart {
+    /// ‘슬라이드 3’이나 ‘각주’. 워드 문서의 본문에는 없다
+    pub title: Option<String>,
+    pub lines: Vec<String>,
+}
+
+/// 엑셀 파일에 든 시트 하나
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct SheetInfo {
+    pub name: String,
+    pub hidden: bool,
+    /// 서식까지 그리기에는 칸이 너무 많은지
+    pub large: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
