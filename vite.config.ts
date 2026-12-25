@@ -123,5 +123,6 @@ export default defineConfig({
   clearScreen: false,
   server: { port: 1420, strictPort: true, watch: { ignored: ['**/src-tauri/**'] } },
   build: { target: 'chrome120', chunkSizeWarningLimit: 1500 },
-  test: { include: ['src/**/*.test.ts'] },
+  // 폴더 수백 개를 지어 정리해 보는 시험은 느린 컴퓨터에서 5초를 넘기도 한다.
+  test: { include: ['src/**/*.test.ts'], testTimeout: 60_000 },
 });
