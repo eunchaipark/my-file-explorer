@@ -5,7 +5,7 @@ use crate::{error::AppError, secret::Secret};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "core.ts")]
 pub struct Entry {
@@ -155,6 +155,18 @@ pub struct FrequentFolder {
     /// 마지막으로 연 뒤에 새로 생긴 파일 수
     pub new_files: u32,
     pub last_changed: Option<i64>,
+}
+
+/// 30일 안에 연 폴더
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct VisitedFolder {
+    pub path: String,
+    /// 연 횟수
+    pub count: u32,
+    /// 마지막으로 연 때
+    pub last: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -922,8 +934,12 @@ pub struct NewTemplate {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "core.ts")]
 pub struct Clipboard {
+    /// 파일을 복사해 두지 않았으면 비어 있다
     pub paths: Vec<String>,
     pub cut: bool,
+    /// 새 파일로 적을 수 있는 글자와 그림
+    pub text: bool,
+    pub picture: bool,
 }
 
 /// 경로 입력칸에 넣은 글자가 가리키는 것
@@ -972,6 +988,38 @@ pub struct FolderSize {
     pub bytes: u64,
     pub files: u64,
     pub folders: u64,
+    pub done: bool,
+}
+
+/// 용량 살펴보기에서 보고 있는 폴더의 크기
+#[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct SurveyView {
+    /// 안쪽까지 모두 더한 크기
+    pub bytes: u64,
+    pub files: u32,
+    /// 열 권한이 없어 세지 못한 폴더 수
+    pub locked: u32,
+    /// 세기 시작한 곳 전체에서 지금까지 센 크기
+    pub counted: u64,
+    /// 바로 안에 든 폴더. 파일은 보이는 크기와 차지하는 크기가 다른 것만 들어 있다
+    pub items: Vec<SizedItem>,
+    /// 안쪽까지 뒤져 찾은 큰 파일. 큰 것부터 준다
+    pub largest: Vec<Entry>,
+    pub done: bool,
+    pub paused: bool,
+    /// 세지 않는 곳이다. 링크를 따라 들어간 폴더가 그렇다
+    pub outside: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct SizedItem {
+    pub name: String,
+    pub bytes: u64,
+    /// 안쪽까지 다 세었는지
     pub done: bool,
 }
 
@@ -1055,6 +1103,8 @@ pub struct Boot {
     pub jobs: Vec<Job>,
     pub history: HistoryState,
     pub clipboard: Clipboard,
+    /// 모아 둔 것
+    pub shelf: Vec<Entry>,
     pub text_scale: f64,
     pub update: UpdateState,
     /// 업데이트하고 처음 켜졌는지. 맨 앞 창에만 한 번 알린다
@@ -1085,6 +1135,7 @@ pub enum CoreEvent {
     Settings(Settings),
     FolderViews(FolderViews),
     Clipboard(Clipboard),
+    Shelf(Vec<Entry>),
     Recent,
     Trash,
     /// Windows에서 정한 글자 크기. 1이 100%

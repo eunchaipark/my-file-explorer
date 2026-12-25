@@ -408,7 +408,8 @@ fn image(path: &Path, size: u32, what: SIIGBF) -> Result<Vec<u8>> {
     })
 }
 
-unsafe fn file_of(bitmap: HBITMAP) -> Result<Vec<u8>> {
+/// 그림의 점들과 너비, 높이. 위에서부터 적은 BGRA다.
+pub(super) unsafe fn pixels_of(bitmap: HBITMAP) -> Option<(Vec<u8>, u32, u32)> {
     let mut info = BITMAP::default();
     unsafe { GetObjectW(bitmap.into(), mem::size_of::<BITMAP>() as i32, Some((&raw mut info).cast())) };
     let (width, height) = (info.bmWidth, info.bmHeight.abs());
@@ -433,9 +434,12 @@ unsafe fn file_of(bitmap: HBITMAP) -> Result<Vec<u8>> {
         ReleaseDC(None, screen);
         lines
     };
-    if lines == 0 || pixels.is_empty() {
-        return Err(AppError::other("아이콘을 읽지 못했습니다"));
-    }
+    (lines != 0 && !pixels.is_empty()).then_some((pixels, width as u32, height as u32))
+}
+
+unsafe fn file_of(bitmap: HBITMAP) -> Result<Vec<u8>> {
+    let failed = || AppError::other("아이콘을 읽지 못했습니다");
+    let (mut pixels, width, height) = unsafe { pixels_of(bitmap) }.ok_or_else(failed)?;
     for pixel in pixels.chunks_exact_mut(4) {
         // 투명도가 미리 곱해져 있어 되돌린다.
         let alpha = u32::from(pixel[3]);
@@ -445,7 +449,7 @@ unsafe fn file_of(bitmap: HBITMAP) -> Result<Vec<u8>> {
             }
         }
     }
-    picture::png(pixels, width as u32, height as u32).ok_or_else(|| AppError::other("아이콘을 읽지 못했습니다"))
+    picture::png(pixels, width, height).ok_or_else(failed)
 }
 
 // ── 휴지통과 관리자 권한 ──────────────────────────────────────

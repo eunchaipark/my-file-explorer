@@ -3,12 +3,16 @@
 use super::*;
 use crate::{
     listing,
-    model::{Location, LocationKind, Resolved},
+    model::{Clipboard, Location, LocationKind, Resolved},
     secret::Secret,
 };
 use std::{fs, sync::Mutex};
-use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyW, RegDeleteTreeW, RegSetKeyValueW, HKEY, REG_DWORD, REG_EXPAND_SZ, REG_VALUE_TYPE,
+use windows::Win32::System::{
+    DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW},
+    Ole::{CF_DIB, CF_UNICODETEXT},
+    Registry::{
+        RegCloseKey, RegCreateKeyW, RegDeleteTreeW, RegSetKeyValueW, HKEY, REG_DWORD, REG_EXPAND_SZ, REG_VALUE_TYPE,
+    },
 };
 
 /// 클립보드는 하나뿐이라 차례로 쓴다.
@@ -241,12 +245,47 @@ fn copied_files_come_back_from_the_clipboard() {
         let before = clipboard_signature();
         set_clipboard(&files, cut).unwrap();
         assert_ne!(clipboard_signature(), before);
-        let found = clipboard().expect("클립보드에 파일이 없음");
+        let found = clipboard();
         assert_eq!(found.paths, files.iter().map(|p| paths::display(p)).collect::<Vec<_>>());
-        assert_eq!(found.cut, cut);
+        assert_eq!((found.cut, found.text, found.picture), (cut, false, false));
     }
     clear_clipboard();
-    assert_eq!(clipboard(), None);
+    assert_eq!(clipboard(), Clipboard::default());
+}
+
+#[test]
+fn copied_text_and_pictures_can_become_files() {
+    let _turn = CLIPBOARD.lock().unwrap();
+    let copy = |format: u32, content: &[u8]| unsafe {
+        OpenClipboard(None).unwrap();
+        EmptyClipboard().unwrap();
+        clipboard::put(format, content).unwrap();
+        CloseClipboard().unwrap();
+    };
+    let wide = |text: &str| text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+    copy(CF_UNICODETEXT.0.into(), &wide("첫 줄\r\n둘째 줄 🙂"));
+    assert_eq!(clipboard(), Clipboard { text: true, ..Default::default() });
+    assert_eq!(clipboard_text().as_deref(), Some("첫 줄\r\n둘째 줄 🙂"));
+    assert_eq!(clipboard_picture(), None);
+    copy(CF_UNICODETEXT.0.into(), &wide(""));
+    assert_eq!(clipboard_text(), None);
+
+    // 아래 줄부터 적은 두 줄짜리 그림. 위는 빨강과 초록, 아래는 파랑과 흰색이고 투명도 자리에는 뜻 없는 값이 있다.
+    let head = [40u32, 2, 2, 32 << 16 | 1, 0, 0, 0, 0, 0, 0].map(u32::to_le_bytes).concat();
+    let points = [[255, 0, 0, 9], [255, 255, 255, 0], [0, 0, 255, 0], [0, 255, 0, 200u8]].concat();
+    copy(CF_DIB.0.into(), &[head, points].concat());
+    assert_eq!(clipboard(), Clipboard { picture: true, ..Default::default() });
+    let file = clipboard_picture().unwrap();
+    let mut reader = png::Decoder::new(std::io::Cursor::new(&file)).read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    assert_eq!((info.width, info.height, info.color_type), (2, 2, png::ColorType::Rgb));
+    assert_eq!(pixels, [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255u8]].concat());
+
+    // 그림 파일째로 들어 있으면 그대로 쓴다. 뒤에 붙은 빈자리는 뗀다.
+    copy(unsafe { RegisterClipboardFormatW(w!("PNG")) }, &[&file[..], &[0; 40]].concat());
+    assert_eq!((clipboard().picture, clipboard_picture()), (true, Some(file)));
+    clear_clipboard();
 }
 
 #[test]

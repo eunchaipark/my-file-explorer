@@ -4,9 +4,9 @@ use crate::{
     connections::Peek,
     error::Result,
     listing::millis,
-    model::{FrequentFolder, RecentItem},
+    model::{FrequentFolder, RecentItem, VisitedFolder},
     paths, platform,
-    store::{Store, DAY_MS},
+    store::{Store, Visit, DAY_MS},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -22,10 +22,10 @@ const FREQUENT: usize = 4;
 
 /// 답하지 않는 네트워크 폴더에서 화면이 멈추지 않게, 드라이브나 서버마다 한 번만 물어본다.
 #[derive(Default)]
-struct Reachable(HashMap<PathBuf, bool>);
+pub struct Reachable(HashMap<PathBuf, bool>);
 
 impl Reachable {
-    fn check(&mut self, path: &Path) -> bool {
+    pub fn check(&mut self, path: &Path) -> bool {
         let root = path.components().take(1).collect();
         *self.0.entry(root).or_insert_with(|| platform::responds(path))
     }
@@ -99,6 +99,24 @@ fn visible(dir: &Path) -> impl Iterator<Item = (PathBuf, fs::Metadata)> {
     })
 }
 
+/// 30일 안에 연 폴더 가운데 지금도 있는 것. 많이 연 것부터 준다.
+pub fn visited(store: &Store, now: i64, peek: &dyn Fn(&Path) -> Peek) -> Result<Vec<VisitedFolder>> {
+    let mut reachable = Reachable::default();
+    let visits = store.visits(now)?.into_iter().filter(|visit| is_present(&visit.path, peek, &mut reachable));
+    let folder =
+        |visit: Visit| VisitedFolder { path: paths::display(&visit.path), count: visit.count, last: visit.last };
+    Ok(visits.map(folder).collect())
+}
+
+/// 접속하지 않은 연결은 있는 것으로 본다. 누르면 접속해서 열린다.
+fn is_present(path: &Path, peek: &dyn Fn(&Path) -> Peek, reachable: &mut Reachable) -> bool {
+    match peek(path) {
+        Peek::Now => reachable.check(path) && path.is_dir(),
+        Peek::Asleep => true,
+        Peek::Stranger => false,
+    }
+}
+
 /// 많이 여는 폴더 4개. 기록이 모자라면 즐겨찾기 순서로 채운다.
 pub fn frequent(store: &Store, now: i64, peek: &dyn Fn(&Path) -> Peek) -> Result<Vec<FrequentFolder>> {
     let favorites: Vec<_> = store.favorites()?.into_iter().filter(|f| f.is_dir).collect();
@@ -108,12 +126,7 @@ pub fn frequent(store: &Store, now: i64, peek: &dyn Fn(&Path) -> Peek) -> Result
     let last_visit: HashMap<String, i64> = visits.iter().map(|v| (paths::key(&v.path), v.last)).collect();
 
     let mut reachable = Reachable::default();
-    // 접속하지 않은 연결은 있는 것으로 본다. 누르면 접속해서 열린다.
-    let mut present = |path: &Path| match peek(path) {
-        Peek::Now => reachable.check(path) && path.is_dir(),
-        Peek::Asleep => true,
-        Peek::Stranger => false,
-    };
+    let mut present = |path: &Path| is_present(path, peek, &mut reachable);
 
     let visited = visits.iter().filter_map(|visit| {
         let key = paths::key(&visit.path);
@@ -237,6 +250,25 @@ mod tests {
         assert_eq!(look(Peek::Asleep), (0, vec![name("자료", false), name("사진", false)]));
         // 등록하지 않은 주소는 권하지 않는다. 즐겨찾기는 사용자가 넣은 것이라 그대로 둔다.
         assert_eq!(look(Peek::Stranger), (0, vec![name("사진", false)]));
+    }
+
+    #[test]
+    fn visited_folders_are_those_that_can_still_be_opened() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::in_memory().unwrap();
+        let (often, once, gone) = (tmp.path().join("자주"), tmp.path().join("한 번"), tmp.path().join("지운 폴더"));
+        fs::create_dir_all(&often).unwrap();
+        fs::create_dir_all(&once).unwrap();
+        let now = now_ms();
+        for (dir, ago) in [(&often, 5000), (&often, 4000), (&gone, 3000), (&once, 2000)] {
+            store.add_visit(dir, now - ago).unwrap();
+        }
+        let look = |peek| visited(&store, now, &|_| peek).unwrap();
+        let folder = |dir: &Path, count, ago| VisitedFolder { path: paths::display(dir), count, last: now - ago };
+        assert_eq!(look(Peek::Now), [folder(&often, 2, 4000), folder(&once, 1, 2000)]);
+        // 접속하지 않은 곳은 있는지 확인하지 않고 권한다. 등록을 지운 곳은 권하지 않는다.
+        assert_eq!(look(Peek::Asleep).len(), 3);
+        assert!(look(Peek::Stranger).is_empty());
     }
 
     #[test]

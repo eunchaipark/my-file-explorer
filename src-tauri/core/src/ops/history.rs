@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 const MAX_STEPS: usize = 100;
 
-/// 이미 한 일. 되돌린 결과도 같은 네 가지로 적히므로 다시 실행도 되돌리기와 같다.
+/// 이미 한 일. 되돌린 결과도 여기에 있는 것으로 적히므로 다시 실행도 되돌리기와 같다.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Moved {
@@ -14,6 +14,10 @@ pub enum Action {
     },
     /// 복사했거나 새로 만들었음. 되돌리면 휴지통으로 간다
     Created(PathBuf),
+    /// 빈 폴더를 새로 만들었음. 되돌릴 때도 비어 있으면 휴지통을 거치지 않고 지운다
+    FolderMade(PathBuf),
+    /// 새로 만들었던 빈 폴더를 지웠음. 되돌리면 다시 만든다
+    FolderRemoved(PathBuf),
     /// 휴지통으로 보냈음. `id`는 같은 자리에서 지운 다른 파일과 구분해야 할 때만 적는다
     Trashed {
         path: PathBuf,

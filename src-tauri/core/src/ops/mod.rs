@@ -4,6 +4,7 @@ mod engine;
 mod history;
 mod plan;
 mod rename;
+mod shelf;
 mod transfer;
 
 #[cfg(test)]

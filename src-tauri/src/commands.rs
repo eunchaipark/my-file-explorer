@@ -2,7 +2,7 @@
 
 use crate::{
     app::{emit, no_window},
-    preview, project, system, update,
+    preview, project, update,
     windows::{self, owner, Dropped},
     App,
 };
@@ -13,12 +13,12 @@ use explorer_core::{
     model::{
         Address, AddressKind, Boot, Connection, ConnectionDraft, CoreEvent, Decision, Entry, FolderView,
         FrequentFolder, ListingPart, LoginDraft, NewTemplate, Programs, RecentItem, Resolved, SearchProgress, Settings,
-        ShortcutTarget, TrashEntry, ViewChange,
+        ShortcutTarget, SurveyView, TrashEntry, ViewChange, VisitedFolder,
     },
     ops::Mode,
     paths,
     platform::{self, Modifiers},
-    recent,
+    recent::{self, Reachable},
     search::{self, Finds, Query},
     store::now_ms,
     watch::Wanted,
@@ -29,6 +29,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{mpsc, Arc},
     thread,
+    time::Duration,
 };
 use tauri::{ipc::Invoke, AppHandle, Manager, Runtime, State, WebviewWindow};
 
@@ -83,7 +84,8 @@ fn boot<R: Runtime>(window: WebviewWindow<R>, app: Shared) -> Result<Boot> {
         home: std::env::home_dir().map_or_else(String::new, |home| paths::display(&home)),
         jobs: app.engine.jobs(),
         history: app.engine.history(),
-        clipboard: system::clipboard(),
+        clipboard: platform::clipboard(),
+        shelf: app.engine.shelf(),
         text_scale: app.system.text_scale(),
         update: app.updates.state(),
         updated: windows::is_newest(window.app_handle(), window.label()) && app.updates.take_fresh(),
@@ -249,6 +251,42 @@ fn folder_size<R: Runtime>(window: WebviewWindow<R>, app: Shared, id: u64, path:
     Ok(())
 }
 
+/// `root` 안에 든 것의 크기를 모두 세기 시작한다. 센 것은 `survey_look`으로 가져간다.
+#[tauri::command]
+fn survey<R: Runtime>(window: WebviewWindow<R>, app: Shared, id: u64, root: String) -> Result<()> {
+    app.engine.surveys.start(window.label(), id, reach(&app, &root)?);
+    Ok(())
+}
+
+/// `dir`에 대해 지금까지 센 것. 세어 둔 것을 이미 버렸으면 `None`이다.
+/// 세는 중이면 조금 기다렸다가 준다. 계속 지켜볼 때는 `wait`로 더 뜸하게 받는다.
+#[tauri::command]
+fn survey_look<R: Runtime>(
+    window: WebviewWindow<R>,
+    app: Shared,
+    id: u64,
+    dir: String,
+    largest: bool,
+    wait: bool,
+) -> Result<Option<SurveyView>> {
+    let dir = to_path(&dir)?;
+    let patience = Duration::from_millis(if wait { 400 } else { 100 });
+    Ok(app.engine.surveys.get(window.label(), id).map(|survey| survey.look(&dir, largest, patience)))
+}
+
+/// 세기를 멈추거나 이어서 센다.
+#[tauri::command]
+fn survey_pause<R: Runtime>(window: WebviewWindow<R>, app: Shared, id: u64, paused: bool) {
+    if let Some(survey) = app.engine.surveys.get(window.label(), id) {
+        survey.pause(paused);
+    }
+}
+
+#[tauri::command]
+fn survey_forget<R: Runtime>(window: WebviewWindow<R>, app: Shared, id: u64) {
+    app.engine.surveys.forget(window.label(), id);
+}
+
 /// 하위 폴더까지 찾기 시작하고 먼저 찾은 것을 돌려준다. 그다음 것은 `search_more`로 가져간다.
 #[tauri::command]
 fn search_in<R: Runtime>(
@@ -283,6 +321,12 @@ fn recent_files(app: Shared) -> Result<Vec<RecentItem>> {
 #[tauri::command]
 fn frequent_folders(app: Shared) -> Result<Vec<FrequentFolder>> {
     recent::frequent(&app.store, now_ms(), &|path| app.connections.peek(path))
+}
+
+/// 이름으로 갈 수 있는, 최근에 연 폴더들
+#[tauri::command]
+fn visited_folders(app: Shared) -> Result<Vec<VisitedFolder>> {
+    recent::visited(&app.store, now_ms(), &|path| app.connections.peek(path))
 }
 
 #[tauri::command]
@@ -495,6 +539,12 @@ fn new_folder<R: Runtime>(window: WebviewWindow<R>, app: Shared, dir: String, ad
     Ok(paths::display(&app.engine.new_folder(&change(&app, &dir)?, owner)?))
 }
 
+/// 새 폴더를 만들어 고른 것을 모두 넣는다.
+#[tauri::command]
+fn new_folder_with(app: Shared, paths: Vec<String>, dir: String) -> Result<String> {
+    Ok(paths::display(&app.engine.new_folder_with(&change_all(&app, &paths)?, &change(&app, &dir)?)?))
+}
+
 #[tauri::command]
 fn new_file(app: Shared, dir: String, ext: String) -> Result<String> {
     Ok(paths::display(&app.engine.new_file(&change(&app, &dir)?, &ext)?))
@@ -560,6 +610,42 @@ fn dismiss_job(app: Shared, id: u64) {
     app.engine.dismiss(id);
 }
 
+// ── 모아 두기 ─────────────────────────────────────────────────
+
+/// 담고, 새로 담은 수를 돌려준다. 이미 담긴 폴더 안의 것뿐이면 0이다.
+#[tauri::command]
+fn shelve(app: Shared, paths: Vec<String>) -> Result<usize> {
+    app.engine.shelve(&reach_all(&app, &paths)?)
+}
+
+#[tauri::command]
+fn unshelve(app: Shared, paths: Vec<String>) -> Result<()> {
+    app.engine.unshelve(&paths.iter().map(|path| to_path(path)).collect::<Result<Vec<_>>>()?);
+    Ok(())
+}
+
+/// 앱 밖에서 지워진 것을 뺀다. 접속하지 않은 곳의 것은 그대로 둔다.
+#[tauri::command]
+fn check_shelf(app: Shared) {
+    let mut reachable = Reachable::default();
+    app.engine.check_shelf(&mut |path| app.connections.peek(path) == Peek::Now && reachable.check(path));
+}
+
+/// 모아 둔 것을 모두 `dir`로 보낸다.
+#[tauri::command]
+fn send_shelf<R: Runtime>(window: WebviewWindow<R>, app: Shared, mode: Mode, dir: String) -> Result<()> {
+    let dir = change(&app, &dir)?;
+    for entry in app.engine.shelf() {
+        if mode == Mode::Move {
+            change(&app, &entry.path)?;
+        } else {
+            reach(&app, &entry.path)?;
+        }
+    }
+    app.engine.send_shelf(window.label(), mode, dir);
+    Ok(())
+}
+
 // ── 휴지통 ────────────────────────────────────────────────────
 
 #[tauri::command]
@@ -579,6 +665,7 @@ fn purge<R: Runtime>(handle: AppHandle<R>, app: Shared, ids: Option<Vec<String>>
         Some(ids) => platform::purge_ids(&ids),
         None => platform::empty_trash(),
     };
+    app.engine.surveys.trash_changed();
     emit(&handle, CoreEvent::Trash);
     app.system.refresh();
     result
@@ -593,24 +680,36 @@ fn copy<R: Runtime>(handle: AppHandle<R>, app: Shared, paths: Vec<String>, cut: 
         paths.iter().try_for_each(|path| app.connections.check_writable(path))?;
     }
     platform::set_clipboard(&paths, cut)?;
-    emit(&handle, CoreEvent::Clipboard(system::clipboard()));
+    emit(&handle, CoreEvent::Clipboard(platform::clipboard()));
     Ok(())
 }
 
-/// 붙여넣는다. 잘라낸 것은 한 번만 붙여넣을 수 있다.
+/// 붙여넣는다. 파일이면 작업을 시작하고, 글자나 그림이면 새 파일로 적어 그 경로를 돌려준다.
+/// `picture`면 다른 것이 함께 있어도 그림을 붙여넣는다. 잘라낸 것은 한 번만 붙여넣을 수 있다.
 #[tauri::command]
-fn paste<R: Runtime>(window: WebviewWindow<R>, app: Shared, dir: String) -> Result<()> {
-    let clipboard = system::clipboard();
-    if clipboard.paths.is_empty() {
-        return Ok(());
+fn paste<R: Runtime>(window: WebviewWindow<R>, app: Shared, dir: String, picture: bool) -> Result<Option<String>> {
+    let clipboard = platform::clipboard();
+    if !clipboard.paths.is_empty() && !picture {
+        let mode = if clipboard.cut { Mode::Move } else { Mode::Copy };
+        send(&app, window.label(), mode, &clipboard.paths, &dir)?;
+        if clipboard.cut {
+            platform::clear_clipboard();
+            emit(window.app_handle(), CoreEvent::Clipboard(platform::clipboard()));
+        }
+        return Ok(None);
     }
-    let mode = if clipboard.cut { Mode::Move } else { Mode::Copy };
-    send(&app, window.label(), mode, &clipboard.paths, &dir)?;
-    if clipboard.cut {
-        platform::clear_clipboard();
-        emit(window.app_handle(), CoreEvent::Clipboard(system::clipboard()));
-    }
-    Ok(())
+    let dir = change(&app, &dir)?;
+    let text = if picture { None } else { platform::clipboard_text() };
+    let made = if let Some(text) = text {
+        app.engine.new_file_with(&dir, "글자", ".txt", text.as_bytes())?
+    } else if let Some(file) = platform::clipboard_picture() {
+        app.engine.new_file_with(&dir, "그림", ".png", &file)?
+    } else if clipboard.text || clipboard.picture {
+        return Err(AppError::other("복사한 것을 읽지 못했습니다"));
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(paths::display(&made)))
 }
 
 /// 창 밖으로 끌어낸 파일을 Windows에 넘긴다. 다른 프로그램에 놓을 때까지 돌아오지 않는다.
@@ -773,8 +872,9 @@ fn apart<R: Runtime>(
     /// 나중에 부른 것이 이겨야 하는 일. 모두 금방 끝나므로 한 스레드에서 부른 차례대로 한다.
     const IN_TURN: [&str; 5] = ["save_tabs", "watch", "set_settings", "set_view", "set_every_view"];
     /// 되돌릴 수 있는 일. 부르는 대로 적어 두어서, 바로 이어서 되돌리면 이것이 끝나기를 기다린다.
-    const UNDOABLE: [&str; 11] = [
+    const UNDOABLE: [&str; 13] = [
         "transfer",
+        "send_shelf",
         "paste",
         "link",
         "trash",
@@ -782,6 +882,7 @@ fn apart<R: Runtime>(
         "rename",
         "rename_many",
         "new_folder",
+        "new_folder_with",
         "new_file",
         "bundle",
         "remove_favorite",
@@ -835,10 +936,15 @@ fn all<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
         resolve,
         complete,
         folder_size,
+        survey,
+        survey_look,
+        survey_pause,
+        survey_forget,
         search_in,
         search_more,
         recent_files,
         frequent_folders,
+        visited_folders,
         hide_recent,
         excluded_folders,
         exclude_folder,
@@ -865,6 +971,7 @@ fn all<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
         rename,
         rename_many,
         new_folder,
+        new_folder_with,
         new_file,
         new_shortcut,
         new_templates,
@@ -876,6 +983,10 @@ fn all<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
         retry_job,
         elevate_job,
         dismiss_job,
+        shelve,
+        unshelve,
+        check_shelf,
+        send_shelf,
         trash_entries,
         restore,
         purge,

@@ -16,4 +16,5 @@ pub mod recent;
 pub mod search;
 pub mod secret;
 pub mod store;
+pub mod survey;
 pub mod watch;

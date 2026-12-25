@@ -14,7 +14,7 @@ use parking_lot::Mutex;
 use std::{
     collections::HashMap,
     ffi::CString,
-    fs::{self, File, Metadata},
+    fs::{self, DirEntry, File, Metadata},
     io::{self, Read, Write},
     os::unix::{ffi::OsStrExt, fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
@@ -27,6 +27,15 @@ pub const SHORTCUT_EXT: &str = "";
 
 pub fn flags(name: &str, meta: &Metadata) -> Flags {
     Flags { hidden: name.starts_with('.'), system: false, read_only: meta.permissions().readonly() }
+}
+
+/// 내용이 인터넷에만 있는지
+pub fn is_online(_meta: &Metadata) -> bool {
+    false
+}
+
+pub fn size_on_disk(_item: &DirEntry, meta: &Metadata) -> u64 {
+    meta.len()
 }
 
 pub fn expand(text: &str) -> PathBuf {
@@ -453,25 +462,48 @@ pub fn trash_info(item: &trash::TrashItem) -> (bool, u64) {
 }
 
 // ── 클립보드와 끌어 놓기 ──────────────────────────────────────
+//
+// 다른 프로그램이 복사한 것을 흉내 낸다. 환경 변수 `EXPLORER_COPIED`가 가리키는 폴더의 `글자.txt`와 `그림.png`를
+// 복사해 둔 글자와 그림으로 본다.
 
-static CLIPBOARD: Mutex<Option<Clipboard>> = Mutex::new(None);
+/// 이 앱에서 복사하거나 잘라낸 파일
+static COPIED: Mutex<Clipboard> = Mutex::new(Clipboard { paths: Vec::new(), cut: false, text: false, picture: false });
+
+fn copied(name: &str) -> Option<PathBuf> {
+    let file = PathBuf::from(std::env::var_os("EXPLORER_COPIED")?).join(name);
+    file.is_file().then_some(file)
+}
 
 pub fn set_clipboard(paths: &[PathBuf], cut: bool) -> Result<()> {
-    *CLIPBOARD.lock() = Some(Clipboard { paths: paths.iter().map(|p| paths::display(p)).collect(), cut });
+    let paths = paths.iter().map(|path| paths::display(path)).collect();
+    *COPIED.lock() = Clipboard { paths, cut, ..Default::default() };
     Ok(())
 }
 
-pub fn clipboard() -> Option<Clipboard> {
-    CLIPBOARD.lock().clone()
+pub fn clipboard() -> Clipboard {
+    let files = COPIED.lock().clone();
+    if !files.paths.is_empty() {
+        return files;
+    }
+    Clipboard { text: copied("글자.txt").is_some(), picture: copied("그림.png").is_some(), ..files }
+}
+
+pub fn clipboard_text() -> Option<String> {
+    fs::read_to_string(copied("글자.txt")?).ok()
+}
+
+pub fn clipboard_picture() -> Option<Vec<u8>> {
+    fs::read(copied("그림.png")?).ok()
 }
 
 pub fn clear_clipboard() {
-    *CLIPBOARD.lock() = None;
+    *COPIED.lock() = Clipboard::default();
 }
 
 /// 클립보드가 바뀌면 달라지는 값
 pub fn clipboard_signature() -> u32 {
-    CLIPBOARD.lock().as_ref().map_or(0, |c| c.paths.len() as u32 * 2 + u32::from(c.cut))
+    let now = clipboard();
+    now.paths.len() as u32 * 8 + u32::from(now.cut) * 4 + u32::from(now.text) * 2 + u32::from(now.picture)
 }
 
 pub fn drag_out(_paths: &[PathBuf], _movable: bool, _owner: isize) -> Result<()> {

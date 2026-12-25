@@ -14,11 +14,14 @@ mod templates;
 #[cfg(test)]
 mod tests;
 
-pub use clipboard::{clear_clipboard, clipboard, clipboard_signature, drag_out, modifiers, set_clipboard};
+pub use clipboard::{
+    clear_clipboard, clipboard, clipboard_picture, clipboard_signature, clipboard_text, drag_out, modifiers,
+    set_clipboard,
+};
 pub use disks::{disk_signature, disks, is_connected, is_ejectable, is_far, responds, volume_alive, volume_of};
 pub use files::{
-    copy_file, copy_link, copy_times, create_dir_like, flush, programs_using, remove_dir, remove_file, rename,
-    UncachedReader,
+    copy_file, copy_link, copy_times, create_dir_like, flush, is_online, programs_using, remove_dir, remove_file,
+    rename, size_on_disk, UncachedReader,
 };
 pub use locations::{locations, network};
 pub use pictures::{decode_picture, small_picture};

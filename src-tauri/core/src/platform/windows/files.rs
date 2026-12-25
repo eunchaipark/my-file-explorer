@@ -3,7 +3,7 @@
 use super::{from_wide, io_error};
 use std::{
     ffi::{c_void, OsString},
-    fs::{self, FileTimes, OpenOptions},
+    fs::{self, DirEntry, FileTimes, Metadata, OpenOptions},
     io,
     os::windows::{
         ffi::OsStrExt,
@@ -137,6 +137,31 @@ pub fn copy_link(from: &Path, to: &Path) -> io::Result<()> {
         let _ = if is_dir { fs::remove_dir(to) } else { fs::remove_file(to) };
     }
     made
+}
+
+/// 내용이 인터넷에만 있는지. OneDrive처럼 이름만 이 컴퓨터에 두고 열 때 내려받는 것이 그렇다.
+pub fn is_online(meta: &Metadata) -> bool {
+    const ONLINE: FILE_FLAGS_AND_ATTRIBUTES = FILE_FLAGS_AND_ATTRIBUTES(
+        FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0 | FILE_ATTRIBUTE_RECALL_ON_OPEN.0 | FILE_ATTRIBUTE_OFFLINE.0,
+    );
+    meta.file_attributes() & ONLINE.0 != 0
+}
+
+/// 디스크에서 실제로 차지하는 크기
+pub fn size_on_disk(item: &DirEntry, meta: &Metadata) -> u64 {
+    const LESS: u32 = FILE_ATTRIBUTE_COMPRESSED.0 | FILE_ATTRIBUTE_SPARSE_FILE.0;
+    if is_online(meta) {
+        return 0;
+    }
+    // 압축했거나 군데군데 비워 둔 파일만 따로 묻는다. 파일마다 물으면 몇 배는 오래 걸린다.
+    if meta.file_attributes() & LESS != 0 {
+        let mut high = 0;
+        let low = unsafe { GetCompressedFileSizeW(&exact(&item.path()), Some(&mut high)) };
+        if low != INVALID_FILE_SIZE {
+            return u64::from(high) << 32 | u64::from(low);
+        }
+    }
+    meta.len()
 }
 
 fn attributes(path: &Path) -> io::Result<u32> {

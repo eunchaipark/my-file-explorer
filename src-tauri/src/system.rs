@@ -2,7 +2,7 @@
 
 use crate::{app::emit, windows, App};
 use explorer_core::{
-    model::{Clipboard, CoreEvent, Disk, Location},
+    model::{CoreEvent, Disk, Location},
     ops, platform,
 };
 use parking_lot::{Condvar, Mutex};
@@ -63,10 +63,6 @@ impl System {
     }
 }
 
-pub fn clipboard() -> Clipboard {
-    platform::clipboard().unwrap_or_default()
-}
-
 /// 오래 쓰지 않은 연결을 끊는다. 서버가 답하지 않으면 오래 걸리므로 다른 일과 섞지 않는다.
 pub fn tidy<R: Runtime>(handle: AppHandle<R>) {
     let tidy = move || loop {
@@ -106,7 +102,7 @@ pub fn watch<R: Runtime>(handle: AppHandle<R>) {
             let signature = platform::clipboard_signature();
             if signature != copied {
                 copied = signature;
-                emit(&handle, CoreEvent::Clipboard(clipboard()));
+                emit(&handle, CoreEvent::Clipboard(platform::clipboard()));
             }
             let scale = platform::text_scale();
             if system.text_scale.lock().replace(scale).is_some_and(|before| before != scale) {

@@ -26,6 +26,12 @@ pub fn is_inside(child: &Path, parent: &Path) -> bool {
     child == parent || child.starts_with(&format!("{}{sep}", parent.trim_end_matches(sep)))
 }
 
+/// `from`이 `to`로 옮겨졌을 때 그 안에 있던 `path`의 새 자리. `from` 안의 것이 아니면 `None`
+pub fn rebase(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
+    let inside = path.components().skip(from.components().count());
+    is_inside(path, from).then(|| to.components().chain(inside).collect())
+}
+
 /// 화면에 보이는 경로. 긴 경로용 접두사(`\\?\`)를 뗀다.
 pub fn display(path: &Path) -> String {
     let text = path.to_string_lossy();

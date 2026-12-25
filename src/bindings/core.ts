@@ -76,7 +76,11 @@ defaults: Settings, folderViews: { [key in string]: ViewChange }, favorites: Arr
 /**
  * 사용자 폴더. 홈에서 찾을 때 여기서부터 찾는다
  */
-home: string, jobs: Array<Job>, history: HistoryState, clipboard: Clipboard, textScale: number, update: UpdateState, 
+home: string, jobs: Array<Job>, history: HistoryState, clipboard: Clipboard, 
+/**
+ * 모아 둔 것
+ */
+shelf: Array<Entry>, textScale: number, update: UpdateState, 
 /**
  * 업데이트하고 처음 켜졌는지. 맨 앞 창에만 한 번 알린다
  */
@@ -184,7 +188,15 @@ git: Amount,
  */
 secrets: Array<string>, secret: Amount, };
 
-export type Clipboard = { paths: Array<string>, cut: boolean, };
+export type Clipboard = { 
+/**
+ * 파일을 복사해 두지 않았으면 비어 있다
+ */
+paths: Array<string>, cut: boolean, 
+/**
+ * 새 파일로 적을 수 있는 글자와 그림
+ */
+text: boolean, picture: boolean, };
 
 export type Column = { key: SortKey, width: number, visible: boolean, };
 
@@ -237,7 +249,7 @@ name: string, login: LoginDraft, readOnly: boolean, };
 /**
  * 핵심에서 모든 창으로 보내는 알림
  */
-export type CoreEvent = { "type": "jobs", "data": Array<Job> } | { "type": "history", "data": HistoryState } | { "type": "dirs", "data": Array<string> } | { "type": "moved", "data": Array<[string, string]> } | { "type": "favorites", "data": Array<Favorite> } | { "type": "connections", "data": Array<Connection> } | { "type": "disks", "data": Array<Disk> } | { "type": "locations", "data": Array<Location> } | { "type": "settings", "data": Settings } | { "type": "folderViews", "data": { [key in string]: ViewChange } } | { "type": "clipboard", "data": Clipboard } | { "type": "recent" } | { "type": "trash" } | { "type": "textScale", "data": number } | { "type": "update", "data": UpdateState } | { "type": "listing", "data": ListingPart } | { "type": "folderSize", "data": FolderSize } | { "type": "closing" } | { "type": "tabOver", "data": number | null } | { "type": "tabDrop", "data": TabDrop } | { "type": "ghost", "data": string };
+export type CoreEvent = { "type": "jobs", "data": Array<Job> } | { "type": "history", "data": HistoryState } | { "type": "dirs", "data": Array<string> } | { "type": "moved", "data": Array<[string, string]> } | { "type": "favorites", "data": Array<Favorite> } | { "type": "connections", "data": Array<Connection> } | { "type": "disks", "data": Array<Disk> } | { "type": "locations", "data": Array<Location> } | { "type": "settings", "data": Settings } | { "type": "folderViews", "data": { [key in string]: ViewChange } } | { "type": "clipboard", "data": Clipboard } | { "type": "shelf", "data": Array<Entry> } | { "type": "recent" } | { "type": "trash" } | { "type": "textScale", "data": number } | { "type": "update", "data": UpdateState } | { "type": "listing", "data": ListingPart } | { "type": "folderSize", "data": FolderSize } | { "type": "closing" } | { "type": "tabOver", "data": number | null } | { "type": "tabDrop", "data": TabDrop } | { "type": "ghost", "data": string };
 
 export type Decision = { id: number, choice: ConflictChoice, };
 
@@ -498,9 +510,44 @@ export type SidebarSection = { id: SidebarSectionId, collapsed: boolean, hidden:
 
 export type SidebarSectionId = "favorites" | "connections" | "places";
 
+export type SizedItem = { name: string, bytes: number, 
+/**
+ * 안쪽까지 다 세었는지
+ */
+done: boolean, };
+
 export type SortKey = "name" | "modified" | "created" | "kind" | "size";
 
 export type Space = { total: number, free: number, };
+
+/**
+ * 용량 살펴보기에서 보고 있는 폴더의 크기
+ */
+export type SurveyView = { 
+/**
+ * 안쪽까지 모두 더한 크기
+ */
+bytes: number, files: number, 
+/**
+ * 열 권한이 없어 세지 못한 폴더 수
+ */
+locked: number, 
+/**
+ * 세기 시작한 곳 전체에서 지금까지 센 크기
+ */
+counted: number, 
+/**
+ * 바로 안에 든 폴더. 파일은 보이는 크기와 차지하는 크기가 다른 것만 들어 있다
+ */
+items: Array<SizedItem>, 
+/**
+ * 안쪽까지 뒤져 찾은 큰 파일. 큰 것부터 준다
+ */
+largest: Array<Entry>, done: boolean, paused: boolean, 
+/**
+ * 세지 않는 곳이다. 링크를 따라 들어간 폴더가 그렇다
+ */
+outside: boolean, };
 
 /**
  * 끌고 있는 탭이 다른 창의 탭 줄 위에 있을 때 그 창에 알리는 자리
@@ -603,3 +650,16 @@ progress: number, };
 export type ViewChange = { mode?: ViewMode, order?: Order, columns?: Array<Column>, };
 
 export type ViewMode = "extraLarge" | "large" | "medium" | "small" | "list" | "details" | "tiles" | "content" | "tree" | "columns";
+
+/**
+ * 30일 안에 연 폴더
+ */
+export type VisitedFolder = { path: string, 
+/**
+ * 연 횟수
+ */
+count: number, 
+/**
+ * 마지막으로 연 때
+ */
+last: number, };

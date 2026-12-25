@@ -722,6 +722,72 @@ fn new_items_get_free_names() {
 }
 
 #[test]
+fn an_undone_empty_folder_does_not_pile_up_in_the_trash() {
+    let lab = Lab::new();
+    let folder = lab.engine.new_folder(&lab.path("C"), None).unwrap();
+    lab.undo();
+    assert!(!folder.exists());
+    lab.redo();
+    assert!(folder.is_dir());
+    if platform::on_wine() {
+        return;
+    }
+    let trashed = || {
+        let items = platform::trash_items().unwrap();
+        items.into_iter().filter(|item| paths::same(&item.original_path(), &folder)).count()
+    };
+    assert_eq!(trashed(), 0);
+    // 그사이에 넣은 것이 있으면 폴더째 휴지통에 남는다.
+    lab.write("C/새 폴더/메모.txt", "메모");
+    lab.undo();
+    assert_eq!((folder.exists(), trashed()), (false, 1));
+    lab.redo();
+    assert_eq!(lab.read("C/새 폴더/메모.txt").unwrap(), "메모");
+}
+
+#[test]
+fn chosen_items_go_into_a_new_folder_in_one_step() {
+    let lab = Lab::new();
+    lab.write("C/사진/1.jpg", "1");
+    let chosen = [lab.write("C/a.txt", "겉"), lab.write("C/안/a.txt", "안"), lab.path("C/사진")];
+    let before = lab.tree("C");
+    let folder = lab.engine.new_folder_with(&chosen, &lab.path("C")).unwrap();
+    assert_eq!(paths::file_name(&folder), "새 폴더");
+    let after = ["새 폴더/", "새 폴더/a (2).txt", "새 폴더/a.txt", "새 폴더/사진/", "새 폴더/사진/1.jpg", "안/"];
+    assert_eq!(lab.tree("C"), after);
+    assert_eq!(lab.read("C/새 폴더/a (2).txt").unwrap(), "안");
+    lab.undo();
+    assert_eq!(lab.tree("C"), before);
+    lab.redo();
+    assert_eq!(lab.tree("C"), after);
+}
+
+#[test]
+fn a_new_folder_takes_everything_chosen_or_nothing() {
+    let lab = Lab::new();
+    let file = lab.write("C/a.txt", "a");
+    let gather = |list: &[PathBuf], dir: &str| lab.engine.new_folder_with(list, &lab.path(dir)).unwrap_err().code;
+    assert_eq!(gather(&[file, lab.path("C/없음.txt")], "C"), ErrorCode::NotFound);
+    lab.write("C/안/b.txt", "b");
+    assert_eq!(gather(&[lab.path("C/안")], "C/안"), ErrorCode::IntoItself);
+    assert_eq!(lab.tree("C"), ["a.txt", "안/", "안/b.txt"]);
+    assert_eq!(lab.engine.history().undo, None);
+}
+
+#[test]
+fn copied_text_becomes_a_file_named_after_the_moment() {
+    let lab = Lab::new();
+    let paste = |text: &str| lab.engine.new_file_with(&lab.path("C"), "글자", ".txt", text.as_bytes()).unwrap();
+    let files = [paste("첫째"), paste("둘째")];
+    assert_eq!(files.each_ref().map(|file| fs::read_to_string(file).unwrap()), ["첫째", "둘째"]);
+    let shape = |file: &PathBuf| paths::file_name(file).replace(|c: char| c.is_ascii_digit(), "0");
+    assert!(shape(&files[0]).starts_with("글자 0000-00-00 000000"), "{files:?}");
+    assert_eq!(lab.tree("C").len(), 2);
+    let error = lab.engine.new_file_with(&lab.path("C/없음"), "글자", ".txt", b"").unwrap_err();
+    assert_eq!((error.code, error.path), (ErrorCode::NotFound, Some(paths::display(&lab.path("C/없음")))));
+}
+
+#[test]
 fn restoring_from_the_trash_puts_files_back() {
     if platform::on_wine() {
         return;
@@ -733,6 +799,187 @@ fn restoring_from_the_trash_puts_files_back() {
     let item = platform::trash_items().unwrap().into_iter().find(|i| paths::same(&i.original_path(), &file)).unwrap();
     lab.done(lab.engine.restore("main", vec![item.id.to_string_lossy().into_owned()]));
     assert_eq!(lab.read("C/안/a.txt").unwrap(), "a");
+}
+
+// ── 모아 두기 ─────────────────────────────────────────────────
+
+impl Lab {
+    fn shelve(&self, list: &[&str]) -> usize {
+        self.engine.shelve(&list.iter().map(|path| self.path(path)).collect::<Vec<_>>()).unwrap()
+    }
+
+    /// 담긴 것의 경로. 시험 폴더에서부터 적는다.
+    fn shelf(&self) -> Vec<String> {
+        let list = self.engine.shelf().into_iter();
+        list.map(|e| Path::new(&e.path).strip_prefix(&self.root).unwrap().to_string_lossy().replace('\\', "/"))
+            .collect()
+    }
+}
+
+#[test]
+fn a_shelf_from_many_folders_is_sent_in_one_step() {
+    let lab = Lab::new();
+    for path in ["C/가/1.txt", "C/나/2.txt", "D/다/3.txt", "C/사진/4.jpg"] {
+        lab.write(path, path);
+    }
+    assert_eq!(lab.shelve(&["C/가/1.txt", "C/나/2.txt"]), 2);
+    assert_eq!(lab.shelve(&["D/다/3.txt", "C/사진", "C/가/1.txt"]), 2);
+    assert_eq!(lab.shelf(), ["C/가/1.txt", "C/나/2.txt", "D/다/3.txt", "C/사진"]);
+    fs::create_dir(lab.path("C/모음")).unwrap();
+    lab.done(lab.engine.send_shelf("main", Mode::Copy, lab.path("E")).unwrap());
+    assert_eq!(lab.tree("E"), ["1.txt", "2.txt", "3.txt", "사진/", "사진/4.jpg"]);
+    assert!(lab.shelf().is_empty());
+    assert_eq!(lab.engine.send_shelf("main", Mode::Move, lab.path("E")), None);
+
+    lab.shelve(&["C/가/1.txt", "D/다/3.txt", "C/사진"]);
+    lab.done(lab.engine.send_shelf("main", Mode::Move, lab.path("C/모음")).unwrap());
+    assert_eq!(lab.tree("C/모음"), ["1.txt", "3.txt", "사진/", "사진/4.jpg"]);
+    if platform::on_wine() {
+        return;
+    }
+    lab.undo();
+    assert_eq!(lab.read("D/다/3.txt").unwrap(), "D/다/3.txt");
+    assert!(lab.tree("C/모음").is_empty() && lab.path("C/사진/4.jpg").is_file());
+}
+
+#[test]
+fn what_is_inside_a_shelved_folder_is_not_shelved_twice() {
+    let lab = Lab::new();
+    for path in ["C/사진/여름/1.jpg", "C/사진/2.jpg", "C/사진첩/3.jpg"] {
+        lab.write(path, "");
+    }
+    assert_eq!(lab.shelve(&["C/사진/여름/1.jpg", "C/사진첩/3.jpg", "C/사진/2.jpg"]), 3);
+    assert_eq!(lab.shelve(&["C/사진"]), 1);
+    assert_eq!(lab.shelf(), ["C/사진첩/3.jpg", "C/사진"]);
+    assert_eq!(lab.shelve(&["C/사진/2.jpg"]), 0);
+    lab.engine.unshelve(&[lab.path("C/사진")]);
+    assert_eq!(lab.shelf(), ["C/사진첩/3.jpg"]);
+    assert!(lab.engine.shelve(&[lab.path("C/없음")]).is_err());
+}
+
+#[test]
+fn the_shelf_follows_moved_files_and_forgets_deleted_ones() {
+    let lab = Lab::new();
+    for path in ["C/사진/1.jpg", "C/사진/2.jpg", "C/메모.txt"] {
+        lab.write(path, "");
+    }
+    lab.shelve(&["C/사진/1.jpg", "C/사진/2.jpg", "C/메모.txt"]);
+    lab.engine.rename(&lab.path("C/사진"), "여행", None).unwrap();
+    lab.done(lab.move_(&["C/메모.txt"], "D"));
+    assert_eq!(lab.shelf(), ["C/여행/1.jpg", "C/여행/2.jpg", "D/메모.txt"]);
+    lab.done(lab.engine.delete("main", vec![lab.path("C/여행/1.jpg")]));
+    // 앱 밖에서 지운 것은 다시 볼 때 알아본다. 들여다보면 안 되는 자리는 그대로 둔다.
+    fs::remove_file(lab.path("C/여행/2.jpg")).unwrap();
+    lab.engine.check_shelf(&mut |_| false);
+    assert_eq!(lab.shelf(), ["C/여행/2.jpg", "D/메모.txt"]);
+    lab.engine.check_shelf(&mut |_| true);
+    assert_eq!(lab.shelf(), ["D/메모.txt"]);
+    if platform::on_wine() {
+        return;
+    }
+    lab.done(lab.engine.trash("main", vec![lab.path("D/메모.txt")]));
+    assert!(lab.shelf().is_empty());
+}
+
+#[test]
+fn what_could_not_be_sent_stays_on_the_shelf() {
+    let lab = Lab::new();
+    lab.write("C/a.txt", "a");
+    lab.write("C/묶음/안/b.txt", "b");
+    lab.shelve(&["C/a.txt", "C/묶음"]);
+    // 폴더는 자기 안으로 들어갈 수 없다.
+    let id = lab.engine.send_shelf("main", Mode::Move, lab.path("C/묶음/안")).unwrap();
+    assert_eq!(lab.engine.wait(id).failures.len(), 1);
+    assert_eq!(lab.shelf(), ["C/묶음"]);
+    assert_eq!(lab.tree("C"), ["묶음/", "묶음/안/", "묶음/안/a.txt", "묶음/안/b.txt"]);
+
+    // 묻는 동안 그만두면 처음 그대로 담겨 있다.
+    lab.write("C/c.txt", "c");
+    lab.write("D/c.txt", "먼저 있던 것");
+    lab.shelve(&["C/c.txt"]);
+    let id = lab.engine.send_shelf("main", Mode::Move, lab.path("D")).unwrap();
+    lab.until(id, "묻기를 기다림", |job| job.phase == JobPhase::NeedsDecision);
+    assert!(lab.shelf().is_empty());
+    lab.engine.cancel(id);
+    assert_eq!(lab.engine.wait(id).phase, JobPhase::Cancelled);
+    assert_eq!(lab.shelf(), ["C/묶음", "C/c.txt"]);
+}
+
+#[test]
+fn files_that_failed_leave_the_shelf_once_a_retry_works() {
+    let lab = Lab::new();
+    lab.write("C/a.txt", "a");
+    lab.write("C/b.txt", "b");
+    lab.shelve(&["C/a.txt", "C/b.txt"]);
+    // 폴더가 있어야 할 자리에 파일이 있어 모두 실패한다.
+    lab.write("D/자리", "");
+    let id = lab.engine.send_shelf("main", Mode::Move, lab.path("D/자리")).unwrap();
+    assert_eq!(lab.engine.wait(id).failures.len(), 2);
+    assert_eq!(lab.shelf(), ["C/a.txt", "C/b.txt"]);
+    fs::remove_file(lab.path("D/자리")).unwrap();
+    fs::create_dir(lab.path("D/자리")).unwrap();
+    lab.done(lab.engine.retry(id).unwrap());
+    assert_eq!(lab.tree("D"), ["자리/", "자리/a.txt", "자리/b.txt"]);
+    assert!(lab.shelf().is_empty());
+}
+
+#[test]
+fn the_shelf_is_still_there_after_a_restart() {
+    let lab = Lab::new();
+    let again = || {
+        let (disks, watcher) = (Arc::new(FakeDisks(lab.root.clone())), Arc::new(DirWatcher::new(|_| {})));
+        Engine::new(lab.store.clone(), disks, watcher, Arc::new(|_| {})).shelf()
+    };
+    lab.write("C/a.txt", "a");
+    lab.write("D/a.txt", "먼저 있던 것");
+    lab.shelve(&["C/a.txt"]);
+    assert_eq!(again(), lab.engine.shelf());
+    // 가져가는 도중에 앱이 갑자기 꺼져도 잃지 않는다.
+    let id = lab.engine.send_shelf("main", Mode::Move, lab.path("D")).unwrap();
+    lab.until(id, "묻기를 기다림", |job| job.phase == JobPhase::NeedsDecision);
+    assert_eq!(again().len(), 1);
+    lab.engine.cancel(id);
+    lab.engine.wait(id);
+}
+
+// ── 용량 살펴보기 ─────────────────────────────────────────────
+
+impl Lab {
+    /// `C`를 세고, 그 안의 폴더가 얼마나 차지하는지 알려 준다.
+    fn count(&self) -> impl Fn(&str) -> u64 + '_ {
+        self.engine.surveys.start("main", 1, self.path("C"));
+        |dir| {
+            let survey = self.engine.surveys.get("main", 1).unwrap();
+            let view = survey.look(&self.path(dir), false, Duration::from_secs(30));
+            assert!(view.done && !view.outside);
+            view.bytes
+        }
+    }
+}
+
+#[test]
+fn sizes_follow_what_is_copied_moved_and_deleted() {
+    let lab = Lab::new();
+    for (path, size) in [("C/사진/여름/1.jpg", 300), ("C/사진/2.jpg", 20), ("C/문서/3.txt", 4)] {
+        lab.write(path, &"a".repeat(size));
+    }
+    let size = lab.count();
+    assert_eq!((size("C"), size("C/사진")), (324, 320));
+    lab.done(lab.copy(&["C/사진"], "C/문서"));
+    assert_eq!((size("C"), size("C/문서"), size("C/문서/사진/여름")), (644, 324, 300));
+    lab.done(lab.move_(&["C/사진/여름"], "D"));
+    assert_eq!((size("C"), size("C/사진")), (344, 20));
+    lab.done(lab.engine.delete("main", vec![lab.path("C/문서/사진/여름/1.jpg")]));
+    assert_eq!((size("C"), size("C/문서/사진/여름")), (44, 0));
+    lab.engine.rename(&lab.path("C/사진"), "여행", None).unwrap();
+    assert_eq!((size("C"), size("C/여행")), (44, 20));
+    if platform::on_wine() {
+        return;
+    }
+    lab.done(lab.engine.trash("main", vec![lab.path("C/여행")]));
+    assert_eq!(size("C"), 24);
+    lab.undo();
+    assert_eq!((size("C"), size("C/여행")), (44, 20));
 }
 
 // ── 프로젝트 ──────────────────────────────────────────────────

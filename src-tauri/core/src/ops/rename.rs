@@ -1,6 +1,6 @@
 //! 이름 변경과 새로 만들기. 바로 끝나는 일이라 작업 목록에 올리지 않는다.
 
-use super::{history::Action, partial_path, who_uses, Engine};
+use super::{history::Action, partial_path, transfer::create_file, who_uses, Engine};
 use crate::{
     error::{AppError, At, ErrorCode, Result},
     paths,
@@ -10,6 +10,7 @@ use std::{
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 impl Engine {
@@ -99,8 +100,37 @@ impl Engine {
             None => fs::create_dir(&path).at(&path)?,
             Some(owner) => platform::elevated(&Elevated::NewFolder(path.clone()), owner)?,
         }
-        self.record("새 폴더", vec![Action::Created(path.clone())]);
+        self.record("새 폴더", vec![Action::FolderMade(path.clone())]);
         Ok(path)
+    }
+
+    /// `dir`에 새 폴더를 만들고 고른 것을 모두 넣는다. 하나라도 안 되면 아무것도 바꾸지 않는다.
+    pub fn new_folder_with(&self, list: &[PathBuf], dir: &Path) -> Result<PathBuf> {
+        if let Some(path) = list.iter().find(|path| paths::is_inside(dir, path)) {
+            return Err(AppError::new(ErrorCode::IntoItself, "폴더를 그 폴더 안으로 옮길 수 없습니다").at(path));
+        }
+        let folder = paths::free_name(dir, "새 폴더", true, &|_| false);
+        fs::create_dir(&folder).at(&folder)?;
+        let mut done: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let result = list.iter().try_for_each(|from| {
+            let is_dir = from.symlink_metadata().at(from)?.is_dir();
+            // 찾은 것을 묶을 때는 서로 다른 폴더에 있던 같은 이름이 만나기도 한다.
+            let to = paths::free_name(&folder, &paths::file_name(from), is_dir, &|_| false);
+            let _released = self.watcher().release(from);
+            platform::rename(from, &to).at(from).map_err(|e| who_uses(from, e))?;
+            done.push((from.clone(), to));
+            Ok(())
+        });
+        if let Err(error) = result {
+            for (from, to) in done.iter().rev() {
+                let _ = platform::rename(to, from);
+            }
+            let _ = platform::remove_dir(&folder);
+            return Err(error);
+        }
+        let moved = done.into_iter().map(|(from, to)| Action::Moved { from, to });
+        self.record("새 폴더로 묶기", [Action::FolderMade(folder.clone())].into_iter().chain(moved).collect());
+        Ok(folder)
     }
 
     /// `ext`는 `.txt`처럼 점까지 적는다.
@@ -113,6 +143,16 @@ impl Engine {
         platform::create_from_template(&template.ext, &path).map_err(|e| e.at(&path))?;
         self.record("새로 만들기", vec![Action::Created(path.clone())]);
         Ok(path)
+    }
+
+    /// 복사해 둔 글자나 그림을 새 파일로 적는다. 이름은 `그림 2026-12-25 021530.png`처럼 붙여넣은 때로 짓는다.
+    pub fn new_file_with(&self, dir: &Path, kind: &str, ext: &str, content: &[u8]) -> Result<PathBuf> {
+        let [year, month, day, hour, minute, second] = platform::local_time(SystemTime::now()).unwrap_or_default();
+        let name = format!("{kind} {year}-{month:02}-{day:02} {hour:02}{minute:02}{second:02}{ext}");
+        let made = create_file(dir, &name, |to| fs::write(to, content).at(dir).map(|()| true))?;
+        let made = made.ok_or_else(AppError::cancelled)?;
+        self.record("붙여넣기", vec![Action::Created(made.clone())]);
+        Ok(made)
     }
 
     /// 고른 항목의 바로 가기를 `dir`에 만든다.

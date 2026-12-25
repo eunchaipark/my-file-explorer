@@ -270,12 +270,7 @@ impl Store {
         };
         let mut changed = false;
         for (id, path) in rows {
-            let path = PathBuf::from(path);
-            if !paths::is_inside(&path, from) {
-                continue;
-            }
-            let depth = from.components().count();
-            let moved: PathBuf = to.components().chain(path.components().skip(depth)).collect();
+            let Some(moved) = paths::rebase(Path::new(&path), from, to) else { continue };
             // 새 위치가 이미 등록되어 있으면 하나만 남긴다.
             let taken: bool = tx.query_row(
                 "SELECT EXISTS (SELECT 1 FROM favorites WHERE path_key = ?1 AND id <> ?2)",

@@ -67,6 +67,9 @@ impl App {
 
         let changed = handle.clone();
         let watcher = Arc::new(DirWatcher::new(move |dirs| {
+            if let Some(app) = changed.try_state::<Arc<App>>() {
+                app.engine.surveys.changed(&dirs.iter().map(|dir| dir.as_path()).collect());
+            }
             emit(&changed, CoreEvent::Dirs(dirs.iter().map(|dir| paths::display(dir)).collect()));
         }));
         let listener = handle.clone();
@@ -128,6 +131,7 @@ impl App {
         self.tasks.lock().iter().filter(|(key, _)| key.0 == window).for_each(|(_, c)| c.store(true, Ordering::Relaxed));
         self.finds.lock().retain(|key, _| key.0 != window);
         self.tables.lock().retain(|key, _| key.0 != window);
+        self.engine.surveys.forget_window(window);
         self.engine.watcher().set(window, Wanted::default());
     }
 }

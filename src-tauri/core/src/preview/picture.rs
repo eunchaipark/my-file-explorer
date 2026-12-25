@@ -111,6 +111,26 @@ pub fn png(mut pixels: Vec<u8>, width: u32, height: u32) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// 그림 파일(PNG)에서 그림이 끝나는 데까지. 복사해 둔 것에는 뒤에 쓰지 않는 자리가 붙기도 한다. 온전하지 않으면 `None`
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn whole_png(bytes: &[u8]) -> Option<&[u8]> {
+    let mut at = 8;
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return None;
+    }
+    loop {
+        // 조각마다 길이 4, 이름 4, 내용, 확인하는 값 4바이트가 이어진다.
+        let (size, name) = (bytes.get(at..at + 4)?, bytes.get(at + 4..at + 8)?);
+        at += 12 + u32::from_be_bytes(size.try_into().ok()?) as usize;
+        if at > bytes.len() {
+            return None;
+        }
+        if name == b"IEND" {
+            return Some(&bytes[..at]);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,6 +148,16 @@ mod tests {
         let exif = [b"Exif\0\0", &exif.into_inner()[..]].concat();
         let length = (exif.len() as u16 + 2).to_be_bytes();
         [b"\xFF\xD8\xFF\xE1", &length[..], &exif, b"\xFF\xD9"].concat()
+    }
+
+    #[test]
+    fn a_copied_picture_ends_where_the_file_ends() {
+        let file = png(vec![10, 20, 30, 255], 1, 1).unwrap();
+        assert_eq!(whole_png(&file), Some(&file[..]));
+        assert_eq!(whole_png(&[&file[..], &[0; 9]].concat()), Some(&file[..]));
+        assert_eq!(whole_png(&file[..file.len() - 1]), None);
+        assert_eq!(whole_png(b"\x89PNG\r\n\x1a\n\xff\xff\xff\xffIHDR"), None);
+        assert_eq!(whole_png(b"GIF89a"), None);
     }
 
     fn text(value: &str) -> Value {

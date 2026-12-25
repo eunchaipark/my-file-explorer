@@ -1,24 +1,29 @@
-//! 원래 탐색기나 다른 프로그램과 파일을 주고받는다.
+//! 원래 탐색기나 다른 프로그램과 파일, 글자, 그림을 주고받는다.
 
-use super::shell::data_object;
+use super::shell::{data_object, pixels_of};
 use crate::{
     error::{AppError, Result},
     model::Clipboard,
     paths,
     platform::Modifiers,
+    preview::picture,
 };
 use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf, thread, time::Duration};
 use windows::{
-    core::Owned,
+    core::{w, Owned},
     Win32::{
         Foundation::{HANDLE, HGLOBAL, HWND},
+        Graphics::Gdi::HBITMAP,
         System::{
             DataExchange::{
-                CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
-                RegisterClipboardFormatW, SetClipboardData,
+                CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
+                IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
             },
             Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE},
-            Ole::{OleInitialize, CF_HDROP, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE},
+            Ole::{
+                OleInitialize, CF_BITMAP, CF_HDROP, CF_UNICODETEXT, CLIPBOARD_FORMAT, DROPEFFECT_COPY, DROPEFFECT_LINK,
+                DROPEFFECT_MOVE,
+            },
         },
         UI::{
             Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_LBUTTON, VK_MENU, VK_RBUTTON, VK_SHIFT},
@@ -56,6 +61,19 @@ fn effect_format() -> u32 {
     unsafe { RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT) }
 }
 
+/// 투명한 데까지 담은 그림. 웹 브라우저와 캡처 도구가 넣어 준다.
+fn png_format() -> u32 {
+    unsafe { RegisterClipboardFormatW(w!("PNG")) }
+}
+
+fn has(format: u32) -> bool {
+    unsafe { IsClipboardFormatAvailable(format) }.is_ok()
+}
+
+fn number(format: CLIPBOARD_FORMAT) -> u32 {
+    u32::from(format.0)
+}
+
 pub fn set_clipboard(paths: &[PathBuf], cut: bool) -> Result<()> {
     // DROPFILES: 목록이 시작하는 자리, 놓은 점(쓰지 않음), 창 기준인지, 유니코드인지
     let mut files: Vec<u8> = [20u32, 0, 0, 0, 1].iter().flat_map(|n| n.to_le_bytes()).collect();
@@ -67,12 +85,12 @@ pub fn set_clipboard(paths: &[PathBuf], cut: bool) -> Result<()> {
     let _opened = Opened::new()?;
     unsafe {
         EmptyClipboard()?;
-        put(u32::from(CF_HDROP.0), &files)?;
+        put(number(CF_HDROP), &files)?;
         put(effect_format(), &effect.to_le_bytes())
     }
 }
 
-unsafe fn put(format: u32, data: &[u8]) -> Result<()> {
+pub(super) unsafe fn put(format: u32, data: &[u8]) -> Result<()> {
     unsafe {
         let memory = Owned::new(GlobalAlloc(GMEM_MOVEABLE, data.len())?);
         let at = GlobalLock(*memory);
@@ -88,11 +106,20 @@ unsafe fn put(format: u32, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// 클립보드에 든 파일들. 파일이 아니면 `None`
-pub fn clipboard() -> Option<Clipboard> {
+/// 복사해 둔 것. 글자와 그림은 있는지만 본다. 붙여넣기 전에는 읽지 않는다.
+pub fn clipboard() -> Clipboard {
+    let (paths, cut) = files().unwrap_or_default();
+    let picture = has(png_format()) || has(number(CF_BITMAP));
+    Clipboard { paths, cut, text: has(number(CF_UNICODETEXT)), picture }
+}
+
+fn files() -> Option<(Vec<String>, bool)> {
+    if !has(number(CF_HDROP)) {
+        return None;
+    }
     let _opened = Opened::new().ok()?;
     unsafe {
-        let drop = HDROP(GetClipboardData(u32::from(CF_HDROP.0)).ok()?.0);
+        let drop = HDROP(GetClipboardData(number(CF_HDROP)).ok()?.0);
         let count = DragQueryFileW(drop, u32::MAX, None);
         let paths: Vec<String> = (0..count)
             .map(|n| {
@@ -101,22 +128,47 @@ pub fn clipboard() -> Option<Clipboard> {
                 OsString::from_wide(&buffer[..size]).to_string_lossy().into_owned()
             })
             .collect();
-        let effect = GetClipboardData(effect_format()).ok().and_then(|handle| read_u32(HGLOBAL(handle.0)));
+        let effect = get(effect_format()).and_then(|bytes| Some(u32::from_le_bytes(*bytes.first_chunk()?)));
         let cut = effect.is_some_and(|e| e & DROPEFFECT_MOVE.0 != 0 && e & DROPEFFECT_COPY.0 == 0);
-        (!paths.is_empty()).then_some(Clipboard { paths, cut })
+        Some((paths, cut))
     }
 }
 
-unsafe fn read_u32(memory: HGLOBAL) -> Option<u32> {
+/// 클립보드를 연 다음에 부른다.
+unsafe fn get(format: u32) -> Option<Vec<u8>> {
     unsafe {
-        if GlobalSize(memory) < 4 {
+        let memory = HGLOBAL(GetClipboardData(format).ok()?.0);
+        let at = GlobalLock(memory).cast::<u8>();
+        if at.is_null() {
             return None;
         }
-        let at = GlobalLock(memory).cast::<u32>();
-        let value = (!at.is_null()).then(|| at.read_unaligned());
+        let bytes = std::slice::from_raw_parts(at, GlobalSize(memory)).to_vec();
         let _ = GlobalUnlock(memory);
-        value
+        Some(bytes)
     }
+}
+
+/// 복사해 둔 글자. 비어 있으면 없는 것으로 본다.
+pub fn clipboard_text() -> Option<String> {
+    let _opened = Opened::new().ok()?;
+    let bytes = unsafe { get(number(CF_UNICODETEXT)) }?;
+    let units = bytes.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
+    let text: Vec<u16> = units.take_while(|unit| *unit != 0).collect();
+    (!text.is_empty()).then(|| String::from_utf16_lossy(&text))
+}
+
+/// 복사해 둔 그림. 그림 파일(PNG)에 담아 돌려준다.
+pub fn clipboard_picture() -> Option<Vec<u8>> {
+    let _opened = Opened::new().ok()?;
+    let ready = unsafe { get(png_format()) };
+    if let Some(whole) = ready.as_deref().and_then(picture::whole_png) {
+        return Some(whole.to_vec());
+    }
+    let bitmap = HBITMAP(unsafe { GetClipboardData(number(CF_BITMAP)) }.ok()?.0);
+    let (mut pixels, width, height) = unsafe { pixels_of(bitmap) }?;
+    // 화면을 찍은 그림에는 투명도 자리에 뜻 없는 값이 남아 있곤 하다. 투명한 그림은 위의 PNG로 온다.
+    pixels.chunks_exact_mut(4).for_each(|pixel| pixel[3] = 255);
+    picture::png(pixels, width, height)
 }
 
 /// 잘라낸 파일을 옮긴 뒤에는 다시 붙여넣을 수 없게 비운다.
