@@ -2,7 +2,7 @@
 
 import type {
   Address, AppError, Archive, Boot, BuildGoal, BuildPlan, BundlePlan, Connection, Disk, Entry, FolderView, Location, Project, SearchProgress, Settings,
-  TableInfo, TableRow, TextPart, UpdateState,
+  TableInfo, TableRow, TextPart, UpdateState, VisitedFolder,
 } from '../src/bindings/core';
 import { paper, pdf, png, scenery, video } from './made';
 import { Raw, type Core } from './shim';
@@ -277,6 +277,13 @@ export function sample(change: Partial<Boot> = {}, answers: Answers = {}): Core 
       { path: `${HOME}\\Documents`, name: '문서', favorite: true, missing: false, newFiles: 0, lastChanged: day(1, 17) },
       { path: `${HOME}\\Projects\\블로그`, name: '블로그', favorite: false, missing: false, newFiles: 0, lastChanged: day(5) },
     ],
+    visited_folders: ({ shown }: { shown: string[] }): VisitedFolder[] => {
+      const opened = [
+        { path: SITE, count: 42, last: ago(12) }, { path: `${HOME}\\Downloads`, count: 30, last: ago(50) }, { path: `${SITE}\\사진 원본`, count: 9, last: day(1) },
+        { path: `${HOME}\\Projects\\블로그`, count: 7, last: day(5) }, { path: `${PHOTOS}\\2026 제주`, count: 3, last: day(6) }, { path: LONGS, count: 1, last: day(9) },
+      ];
+      return [...opened, ...shown.filter((path) => !opened.some((other) => other.path === path)).map((path) => ({ path, count: 0, last: 0 }))];
+    },
     recent_files: () => [
       recent(SITE, '기획안.docx', ago(12)), recent(`${HOME}\\Downloads`, 'Q4 고객 설문 결과.csv', ago(50)),
       recent(SITE, '첫 화면 시안.png', day(0, 15)), recent(`${HOME}\\Desktop`, '회의 메모.txt', day(0, 14)),

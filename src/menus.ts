@@ -3,7 +3,7 @@
 import {
   AppWindow, Archive, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpDown, Calculator, Check, ChevronDown, ChevronsDownUp,
   ChevronsUpDown, ChevronUp,
-  ClipboardPaste, Columns2, Copy, CopyPlus, Download, ExternalLink,
+  ClipboardPaste, Columns2, Compass, Copy, CopyPlus, Download, ExternalLink,
   FileSymlink, FilePlus, FolderInput, FolderOpen, FolderPlus, Group, History, Image, Inbox, LayoutGrid, Link, ListChecks, Network,
   PanelRightClose, Pencil, Pin, PinOff, Plus, RefreshCw, RotateCcw, Rows3, Scissors, Settings2, ShieldCheck, SlidersHorizontal,
   Package, ScrollText, Smartphone, SquareTerminal, Star, StarOff, Store, Trash2, Undo2, Unplug, X, Ellipsis, Eye, EyeOff, ZoomIn, ZoomOut,
@@ -30,13 +30,16 @@ import { buildingIn, findProject, knownProject } from './state/projects';
 import { shownList } from './state/shown';
 import * as tabs from './state/tabs';
 import type { Pane, Place, Tab } from './state/tabs';
-import { confirm, openDialog, openMenu, report, type At } from './state/ui';
+import { confirm, openDialog, openMenu, report, useUi, type At } from './state/ui';
 
 const ELLIPSIS: MenuItem = { label: 'Windows 메뉴', icon: Ellipsis, keys: 'Shift+우클릭' };
 
-/** 다른 프로그램이 넣은 항목은 무엇이든 바꿀 수 있어, 보기 전용으로 연결한 곳에서는 내지 않는다. */
-const windowsMenu = (pane: Pane, at: At): MenuItem | false =>
-  core().onWindows && !act.isLocked(tabs.pathOf(pane) ?? '') && { ...ELLIPSIS, run: () => act.windowsMenu(pane, at.x, at.y) };
+/**
+ * 다른 프로그램이 넣은 항목은 무엇이든 바꿀 수 있어, 보기 전용으로 연결한 곳에서는 내지 않는다.
+ * 이름으로 부른 것이면 Windows의 메뉴를 띄울 자리(`at`)가 없다.
+ */
+const windowsMenu = (pane: Pane, at: At | null): MenuItem | false =>
+  at !== null && core().onWindows && !act.isLocked(tabs.pathOf(pane) ?? '') && { ...ELLIPSIS, run: () => act.windowsMenu(pane, at.x, at.y) };
 
 const properties = (paths: string[]): MenuItem | false =>
   core().onWindows && { label: '속성', icon: SlidersHorizontal, keys: 'Alt+Enter', run: () => act.showProperties(paths) };
@@ -130,7 +133,7 @@ async function elsewhere(paths: string[]): Promise<MenuItem | false> {
   };
   return {
     label: '다른 폴더로', icon: FolderOpen,
-    items: [{ label: '이동', items: into('move') }, { label: '복사', items: into('copy') }],
+    items: [{ label: '이동', folders: true, items: into('move') }, { label: '복사', folders: true, items: into('copy') }],
   };
 }
 
@@ -186,7 +189,7 @@ async function programItems(path: string): Promise<{ open: string; others: MenuI
 const previewItem = (file: Pick<Entry, 'name' | 'path' | 'isDir'>): MenuItem | false =>
   hasPreview(file) && { label: '미리보기', icon: Eye, keys: 'Space', run: () => previewFile(file.path) };
 
-async function fileMenu(pane: Pane, entry: Entry, at: At) {
+async function fileMenu(pane: Pane, entry: Entry, at: At | null) {
   const paths = [entry.path];
   const own = isShortcut(entry.name) || isProgram(entry.name);
   const [program, move] = await Promise.all([own ? null : programItems(entry.path), elsewhere(paths)]);
@@ -210,7 +213,7 @@ async function fileMenu(pane: Pane, entry: Entry, at: At) {
   );
 }
 
-async function folderMenu(pane: Pane, entry: Entry, at: At) {
+async function folderMenu(pane: Pane, entry: Entry, at: At | null) {
   const paths = [entry.path];
   const place = tabs.folder(entry.path);
   // 트리에서는 그 안을 바로 보고 있으므로 거기에 새로 만들 수도 있다.
@@ -245,7 +248,7 @@ async function folderMenu(pane: Pane, entry: Entry, at: At) {
   );
 }
 
-async function manyMenu(pane: Pane, entries: Entry[], at: At) {
+async function manyMenu(pane: Pane, entries: Entry[], at: At | null) {
   const paths = entries.map((entry) => entry.path);
   return menu(
     { label: '모두 열기', icon: ExternalLink, keys: 'Enter', run: () => void act.openEntries(pane.id, entries) },
@@ -375,7 +378,7 @@ const undoItem = (): MenuItem => {
   return { label: undo ? `실행 취소: ${undo}` : '실행 취소', icon: Undo2, keys: 'Ctrl+Z', disabled: !undo, run: act.undo };
 };
 
-async function blankMenu(pane: Pane, dir: string, at: At) {
+async function blankMenu(pane: Pane, dir: string, at: At | null) {
   const view = tabs.viewShown(core(), pane);
   return menu(
     await newItems(dir),
@@ -417,7 +420,15 @@ function networkMenu(pane: Pane, path: string, entries: Entry[]) {
   );
 }
 
-/** 목록에서 우클릭했거나 메뉴 키를 눌렀을 때. 고른 것이 없으면 빈 곳의 메뉴다. */
+/** 목록에서 고른 것의 메뉴. 고른 것이 없으면 빈 곳의 메뉴다. */
+function listMenu(pane: Pane, dir: string, entries: Entry[], at: At | null): Promise<MenuEntry[]> {
+  const [first] = entries;
+  if (!first) return blankMenu(pane, dir, at);
+  if (entries.length > 1) return manyMenu(pane, entries, at);
+  return first.isDir ? folderMenu(pane, first, at) : fileMenu(pane, first, at);
+}
+
+/** 목록에서 우클릭했거나 메뉴 키를 눌렀을 때 */
 export async function openListMenu(paneId: string, at: At) {
   const pane = tabs.useTabs.getState().panes[paneId];
   if (!pane) return;
@@ -425,30 +436,27 @@ export async function openListMenu(paneId: string, at: At) {
   const place = tabs.placeOf(pane);
   if (place.kind === 'network') return openMenu(at, networkMenu(pane, place.path, entries));
   const dir = tabs.folderOf(pane);
-  if (dir === null) return;
-  const [first] = entries;
-  const items =
-    !first ? await blankMenu(pane, dir, at)
-    : entries.length > 1 ? await manyMenu(pane, entries, at)
-    : first.isDir ? await folderMenu(pane, first, at)
-    : await fileMenu(pane, first, at);
-  openMenu(at, items);
+  if (dir !== null) openMenu(at, await listMenu(pane, dir, entries, at));
 }
 
 /** 위쪽 막대의 더보기 */
 export async function openMoreMenu(paneId: string, at: At) {
-  const pane = tabs.useTabs.getState().panes[paneId]!;
+  const jump = { label: '이름으로 가기', icon: Compass, keys: 'Ctrl+K', run: () => useUi.setState({ jumping: true }) };
+  openMenu(at, menu(jump, '-', ...(await moreItems(tabs.useTabs.getState().panes[paneId]!))));
+}
+
+async function moreItems(pane: Pane): Promise<MenuEntry[]> {
   const place = tabs.placeOf(pane);
   const dir = tabs.folderOf(pane);
   const view = tabs.paneView(core(), pane);
   const tab = tabs.activeTab();
-  openMenu(at, menu(
+  return menu(
     ...(dir === null ? [] : [
       await newItems(dir), ...pasteItems(dir), undoItem(),
       '-' as const,
       viewItems(pane, dir, view), sortItems(pane, view), groupItems(pane, view),
-      { label: '모두 선택', icon: ListChecks, keys: 'Ctrl+A', run: () => selectAll(paneId) },
-      { label: '선택 반전', icon: Rows3, run: () => invertSelection(paneId) },
+      { label: '모두 선택', icon: ListChecks, keys: 'Ctrl+A', run: () => selectAll(pane.id) },
+      { label: '선택 반전', icon: Rows3, run: () => invertSelection(pane.id) },
       '-' as const,
       terminal(dir), projectItem(knownProject(dir)), inExplorer(dir),
       '-' as const,
@@ -471,7 +479,39 @@ export async function openMoreMenu(paneId: string, at: At) {
     { label: '모든 창 닫기', icon: X, run: () => void tabs.closeWindow(true) },
     '-',
     { label: '설정', icon: Settings2, run: () => openDialog({ kind: 'settings' }) },
-  ));
+  );
+}
+
+/** 이름으로 부를 수 있는 일. `on`은 그 일을 할 것의 이름이고, 고른 것이 없어도 되는 일이면 비어 있다. */
+export async function commands(): Promise<{ on: string; entries: MenuEntry[] }[]> {
+  const pane = tabs.activePane();
+  const dir = tabs.folderOf(pane);
+  const picked = dir === null ? [] : act.selectedEntries(pane);
+  const { shelf } = core();
+  const [chosen, here, more] = await Promise.all([
+    dir === null || !picked.length ? [] : listMenu(pane, dir, picked, null),
+    dir === null ? [] : blankMenu(pane, dir, null),
+    moreItems(pane),
+  ]);
+  const send = (mode: TransferMode, word: string): (MenuItem | false)[] => [
+    dir !== null && { label: `여기로 ${word}`, disabled: act.isLocked(dir), run: () => act.sendShelf(mode, dir) },
+    { label: `폴더 골라 ${word}`, run: () => act.chooseForShelf(mode) },
+  ];
+  return [
+    { on: picked.length > 1 ? `${picked.length}개 항목` : (picked[0]?.name.normalize('NFC') ?? ''), entries: chosen },
+    { on: '', entries: menu(
+      ...here, ...more,
+      dir !== null && { label: '이 폴더', icon: FolderOpen, items: menu(favoriteItem(dir), copyPath([dir])) },
+      { label: '탭', icon: Plus, items: tabItems(tabs.activeTab()) },
+      { label: act.isPanelOpen() ? '오른쪽 패널 접기' : '오른쪽 패널 열기', icon: PanelRightClose, run: act.togglePanel },
+      shelf.length > 0 && {
+        label: '모아 둔 것', icon: Inbox, items: menu(...send('copy', '복사'), ...send('move', '옮기기'), { label: '모두 비우기', run: () => void act.clearShelf() }),
+      },
+      { label: '폴더 등록', icon: Star, run: () => openDialog({ kind: 'addFavorite', path: null }) },
+      { label: '주소 연결', icon: Network, run: () => void act.connectTo(null) },
+      emptyTrash(),
+    ) },
+  ];
 }
 
 /** 크게 미리 보는 중의 더보기와 우클릭 메뉴. 우클릭이면 `target`은 누른 것이다. */
@@ -531,16 +571,12 @@ const openHere = (place: Place): MenuItem => ({
   label: '열기', icon: FolderOpen, run: () => tabs.go(tabs.activePane().id, place),
 });
 
-export function openPlaceMenu(place: Place, at: At) {
-  openMenu(at, menu(
-    openHere(place), ...openElsewhere(place),
-    place.kind === 'trash' && '-',
-    place.kind === 'trash' && {
-      label: '휴지통 비우기', icon: Trash2,
-      run: () => void host.trashEntries().then((entries) => act.purgeTrash(null, entries.length)).catch(report),
-    },
-  ));
-}
+const emptyTrash = (): MenuItem => ({
+  label: '휴지통 비우기', icon: Trash2, run: () => void host.trashEntries().then((entries) => act.purgeTrash(null, entries.length)).catch(report),
+});
+
+export const openPlaceMenu = (place: Place, at: At) =>
+  openMenu(at, menu(openHere(place), ...openElsewhere(place), '-', place.kind === 'trash' && emptyTrash()));
 
 export function openFavoriteMenu(favorite: Favorite, at: At) {
   const index = core().favorites.findIndex((other) => other.id === favorite.id);
@@ -678,25 +714,30 @@ export function openTrashMenu(entries: TrashEntry[], total: number, at: At) {
 
 // ── 탭 ────────────────────────────────────────────────────────
 
-export function openTabMenu(tab: Tab, at: At) {
-  const state = tabs.useTabs.getState();
-  const place = tabs.placeOf(tabs.tabPane(tab));
-  const last = state.tabs.length === 1;
-  openMenu(at, menu(
+/** `beside`는 나란히 보는 항목. 더보기에도 있는 것이라, 함께 늘어놓을 때는 뺀다. */
+function tabItems(tab: Tab, beside: MenuItem | false = false): MenuEntry[] {
+  const { tabs: all, closed } = tabs.useTabs.getState();
+  const last = all.length === 1;
+  return menu(
     { label: '새 탭', icon: Plus, keys: 'Ctrl+T', run: () => void tabs.openTab(tabs.HOME) },
     { label: '복제', icon: CopyPlus, keys: 'Ctrl+끌기', run: () => tabs.duplicateTab(tab.id) },
     tab.pinned
       ? { label: '고정 풀기', icon: PinOff, run: () => tabs.pinTab(tab.id, false) }
       : { label: '고정', icon: Pin, run: () => tabs.pinTab(tab.id, true) },
-    tab.id === state.active
-      ? { label: '나란히 보기', icon: Columns2, disabled: tab.panes.length > 1, run: () => tabs.splitWith(place) }
-      : { label: '지금 탭과 나란히 보기', icon: Columns2, run: () => tabs.splitWithTab(tab.id) },
+    beside,
     { label: '새 창으로 떼기', icon: AppWindow, disabled: last, run: () => void detach(tab) },
     '-',
     { label: '닫기', icon: X, keys: 'Ctrl+W', run: () => tabs.closeTab(tab.id) },
     { label: '다른 탭 모두 닫기', disabled: last, run: () => tabs.closeOthers(tab.id) },
-    { label: '방금 닫은 탭 열기', icon: Undo2, keys: 'Ctrl+Shift+T', disabled: !state.closed.length, run: tabs.reopenTab },
-  ));
+    { label: '방금 닫은 탭 열기', icon: Undo2, keys: 'Ctrl+Shift+T', disabled: !closed.length, run: tabs.reopenTab },
+  );
+}
+
+export function openTabMenu(tab: Tab, at: At) {
+  const place = tabs.placeOf(tabs.tabPane(tab));
+  openMenu(at, tabItems(tab, tab.id === tabs.useTabs.getState().active
+    ? { label: '나란히 보기', icon: Columns2, disabled: tab.panes.length > 1, run: () => tabs.splitWith(place) }
+    : { label: '지금 탭과 나란히 보기', icon: Columns2, run: () => tabs.splitWithTab(tab.id) }));
 }
 
 async function detach(tab: Tab) {

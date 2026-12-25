@@ -42,6 +42,7 @@ import type {
   TransferMode,
   TrashEntry,
   ViewChange,
+  VisitedFolder,
 } from '../bindings/core';
 
 export type Dropped = 'left' | 'windowMoved';
@@ -127,6 +128,7 @@ export const host = {
   // 최근 파일과 자주 가는 폴더
   recentFiles: () => invoke<RecentItem[]>('recent_files'),
   frequentFolders: () => invoke<FrequentFolder[]>('frequent_folders'),
+  visitedFolders: (shown: string[]) => invoke<VisitedFolder[]>('visited_folders', { shown }),
   hideRecent: (path: string | null) => invoke<void>('hide_recent', { path }),
   excludedFolders: () => invoke<string[]>('excluded_folders'),
   excludeFolder: (path: string, excluded: boolean) => invoke<void>('exclude_folder', { path, excluded }),

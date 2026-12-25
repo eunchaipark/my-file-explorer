@@ -6,7 +6,7 @@
   min-height: 0;
 }
 /* 홈은 탭과 같은 줄에 있고, 아래 목록이 길어도 늘 보인다. */
-.side-top { flex: none; height: var(--h-title); padding: 4px 8px; }
+.side-top { flex: none; padding: 4px 8px 0; }
 .side-list { flex: 1; min-height: 0; padding: 0 8px 8px; overflow: hidden auto; }
 .side-item {
   position: relative;

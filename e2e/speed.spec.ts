@@ -22,7 +22,8 @@ test('목록이 커도 빠르게 열리고 걸러진다', async ({ app }) => {
     Object.fromEntries(Array.from({ length: count }, (_, i) => [`${dir}/자료 ${String(i).padStart(5, '0')}.${['xlsx', 'txt', 'png', 'pdf'][i % 4]}`, '내용']));
   const heavy = pdf(['첫 쪽', ...Array.from({ length: 250 }, () => '제주 '.repeat(3500))]);
   expect(heavy.length).toBeGreaterThan(10_000_000);
-  app.files({ ...many('천 개', 1000), ...many('만 개', 10000), 'A/가.pdf': heavy });
+  const folders = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`폴더/고객 ${i % 9}/자료 ${i}/`, '']));
+  app.files({ ...many('천 개', 1000), ...many('만 개', 10000), ...folders, 'A/가.pdf': heavy });
   await app.start();
   const { page } = app;
   await page.evaluate(() => Object.assign(window, {
@@ -43,7 +44,7 @@ test('목록이 커도 빠르게 열리고 걸러진다', async ({ app }) => {
   await expect(app.row('천 개')).toBeVisible();
 
   times['1,000개 폴더 열기'] = await timed(page, `openRow('천 개')`, said('항목 1,000개'));
-  times['뒤로 가기'] = await timed(page, press('ArrowLeft', 'altKey: true'), said('항목 6개'));
+  times['뒤로 가기'] = await timed(page, press('ArrowLeft', 'altKey: true'), said('항목 7개'));
   times['10,000개 폴더 열기'] = await timed(page, `openRow('만 개')`, said('항목 10,000개'));
   times['뒤로 갔다 다시 10,000개'] = await timed(page, `${press('ArrowLeft', 'altKey: true')}; setTimeout(() => ${press('ArrowRight', 'altKey: true')}, 0)`, said('항목 10,000개'));
 
@@ -67,6 +68,16 @@ test('목록이 커도 빠르게 열리고 걸러진다', async ({ app }) => {
   await page.getByPlaceholder('이 폴더에서 찾기').click();
   times['10,000개에서 거르기'] = await timed(page, `const input = document.activeElement; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '자료 0777'); input.dispatchEvent(new Event('input', { bubbles: true }))`, `document.querySelectorAll('.row').length === 10`);
 
+  // 최근에 연 폴더가 많을 때 이름으로 가기
+  for (let i = 0; i < 200; i++) await app.invoke('list_dir', { path: app.path(`폴더/고객 ${i % 9}/자료 ${i}`), id: 1e6 + i, visit: true, quiet: false });
+  await page.keyboard.press('Control+k');
+  await expect(page.locator('.jump-row')).toHaveCount(30);
+  await page.keyboard.press('Escape');
+  await app.settled();
+  times['이름으로 가기 열기'] = await timed(page, press('k', `code: 'KeyK', ctrlKey: true`), `document.querySelectorAll('.jump-row').length === 30`);
+  times['이름으로 찾기'] = await timed(page, `const input = document.activeElement; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '고객 ㅈㄹ 77'); input.dispatchEvent(new Event('input', { bubbles: true }))`, `document.querySelector('.jump-row .cut').textContent === '자료 77'`);
+  await page.keyboard.press('Escape');
+
   await app.go(app.path('A'));
   await app.row('가.pdf').click();
   times['10MB 문서의 첫 쪽'] = await timed(page, press(' ', `code: 'Space'`), `document.querySelector('.preview .take[data-on]:not([data-wait]) canvas')`);
@@ -76,6 +87,8 @@ test('목록이 커도 빠르게 열리고 걸러진다', async ({ app }) => {
   expect(times['1,000개 폴더 열기']).toBeLessThan(500);
   expect(times['뒤로 가기']).toBeLessThan(100);
   expect(times['10,000개에서 거르기']).toBeLessThan(150);
+  expect(times['이름으로 가기 열기']).toBeLessThan(100);
+  expect(times['이름으로 찾기']).toBeLessThan(100);
   expect(times['스크롤 한 장(중간)']).toBeLessThan(35);
 });
 
@@ -118,6 +131,7 @@ test('누르고 넘기는 동안 화면이 끊기지 않는다', async ({ app })
     ['위로', `key('ArrowUp', { altKey: true })`], ['뒤로', `key('ArrowLeft', { altKey: true })`],
     ['구역 접기', `document.querySelector('.side-section > button').click()`], ['구역 펴기', `document.querySelector('.side-section > button').click()`],
     ['창 열기', `button('주소 연결')`], ['창 닫기', `key('Escape')`],
+    ['이름으로 가기 열기', `key('KeyK', { ctrlKey: true })`], ['이름으로 가기 닫기', `key('Escape')`],
     // 고른 것을 보여 줄 패널은 조금 뒤에 나온다.
     ['파일 고르기', `key('Home'); key('ArrowDown'); key('ArrowDown')`, 900], ['미리보기 열기', `key(' ', { code: 'Space' })`],
     ['다음 파일', `key('ArrowRight')`], ['미리보기 닫기', `key('Escape')`],

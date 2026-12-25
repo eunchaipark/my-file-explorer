@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { Dialogs } from './components/dialogs/Dialogs';
 import { Dock } from './components/Dock';
 import { DragLayer } from './components/DragLayer';
+import { Jump } from './components/Jump';
 import { Menu } from './components/Menu';
 import { PaneView } from './components/Pane';
 import { Preview } from './components/preview/Preview';
@@ -58,6 +59,7 @@ export function App({ onReady }: { onReady: () => void }) {
         </div>
       </div>
       <DragLayer />
+      <Jump />
       <Menu />
       <Dialogs />
       <Tooltip />

@@ -340,10 +340,10 @@ fn frequent_folders(app: Shared) -> Result<Vec<FrequentFolder>> {
     recent::frequent(&app.store, now_ms(), &|path| app.connections.peek(path))
 }
 
-/// 이름으로 갈 수 있는, 최근에 연 폴더들
+/// 이름으로 갈 수 있는, 최근에 연 폴더들. `shown`은 그 창에서 방금 보던 폴더다.
 #[tauri::command]
-fn visited_folders(app: Shared) -> Result<Vec<VisitedFolder>> {
-    recent::visited(&app.store, now_ms(), &|path| app.connections.peek(path))
+fn visited_folders(app: Shared, shown: Vec<PathBuf>) -> Result<Vec<VisitedFolder>> {
+    recent::visited(&app.store, now_ms(), shown, &|path| app.connections.peek(path))
 }
 
 #[tauri::command]

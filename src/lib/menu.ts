@@ -10,6 +10,8 @@ export interface MenuItem {
   disabled?: boolean;
   run?: () => void;
   items?: MenuEntry[];
+  /** 안에 든 것이 할 일이 아니라 고를 폴더의 이름인지. ‘이동’ 안의 ‘사진’이 그렇다. */
+  folders?: boolean;
 }
 
 /** 아래 항목이 무엇에 대한 것인지 알리는 말. 고를 수는 없다. */

@@ -49,6 +49,17 @@ const fillConnect = async (page: Page) => {
   await page.getByLabel('주소', { exact: true }).fill('\\\\아주-긴-이름을-가진-사무실-공용-저장소-2026\\고객 만족도 조사');
   await expect(page.getByText('공유 폴더(SMB)로 연결합니다')).toBeVisible();
 };
+/** 이름으로 가기를 열고 적는다. 긴 이름의 파일을 골라 두어, 명령에도 그 이름이 나온다. */
+const jump = (text: string, first?: string): Scene => ({
+  boot: open(`${HOME}\\Documents`),
+  act: async (page) => {
+    await row(page, `${LONG}.xlsx`).click();
+    await page.keyboard.press('Control+k');
+    const box = page.getByRole('dialog', { name: '이름으로 가기' });
+    await box.getByRole('combobox').fill(text);
+    await expect(box.locator('[aria-selected="true"] > .cut').first()).toHaveText(first ?? /./);
+  },
+});
 const view = (n: number) => async (page: Page) => page.keyboard.press(`Control+Shift+${n}`);
 /** 이름이 긴 파일을 크게 미리 본다. */
 const look = (ext: string, more?: (page: Page) => Promise<unknown>): Scene => ({
@@ -219,6 +230,11 @@ export const SCENES: Record<string, Scene> = {
     await page.getByLabel('폴더', { exact: true }).fill(`${HOME}\\Documents`);
     await expect(page.locator('.picker-list')).toContainText('고객 만족도');
   } },
+  '이름으로 가기': jump(''),
+  '이름으로 찾은 곳': jump('2026', '2026 제주'),
+  '이름으로 찾은 명령': jump('이름', '이름 변경'),
+  '맞는 곳이 없는 이름': jump(LONG.replaceAll(' ', 'ㅋ')),
+  '적는 중인 경로': jump(`${HOME}\\`, `${HOME}\\`),
   '모아 둔 것': { boot: { ...open(`${HOME}\\Documents`), shelf: SHELF, jobs: [job({})] }, act: (page) => expect(page.locator('.shelved').first()).toBeVisible() },
   '아이콘으로 본 모아 둔 것': { boot: { ...open(`${HOME}\\Documents`), shelf: SHELF }, act: view(3) },
   '타일로 본 모아 둔 것': { boot: { ...open(`${HOME}\\Documents`), shelf: SHELF }, act: view(7) },

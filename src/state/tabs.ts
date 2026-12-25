@@ -398,6 +398,16 @@ export function focusPane(paneId: string) {
   if (tab.focus !== paneId && tab.panes.includes(paneId)) changeTab(tab.id, { focus: paneId });
 }
 
+/** 이 창에서 보던 폴더. 탭을 바꿔 본 것도 들어가고, 방금 보던 것이 앞에 온다. */
+let trodden: string[] = [];
+export const lately = (): readonly string[] => trodden;
+
+useTabs.subscribe((now) => {
+  const path = now.tabs.length ? folderOf(activePane(now)) : null;
+  if (path === null || path === trodden[0]) return;
+  trodden = [path, ...trodden.filter((other) => !samePath(other, path))].slice(0, 30);
+});
+
 // ── 이동 ──────────────────────────────────────────────────────
 
 function change(paneId: string, next: Partial<Pane>) {
@@ -477,6 +487,7 @@ export function goUp(paneId: string) {
 /** 목록에서 뺀 주소의 안을 보던 탭은 홈으로 간다. 뒤로 가도 다시 접속하지 않게 기록에서도 지운다. */
 export function leavePlace(root: string) {
   const inside = ({ place }: Visit) => 'path' in place && isInside(place.path, root);
+  trodden = trodden.filter((path) => !isInside(path, root));
   for (const pane of Object.values(state().panes)) {
     if (!pane.visits.some(inside)) continue;
     const here = pane.visits[pane.at]!;
@@ -502,6 +513,7 @@ export function followMoved(moved: [string, string][]) {
     });
     return next.length === entries.length && next.every((entry, i) => entry === entries[i]) ? entries : next;
   };
+  trodden = trodden.map(relocate);
   const panes = { ...state().panes };
   let changed = false;
   for (const pane of Object.values(panes)) {

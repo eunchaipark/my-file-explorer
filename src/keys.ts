@@ -1,4 +1,4 @@
-/** 단축키. 원래 탐색기와 같고 Alt+1~9, Alt+V, Ctrl+Shift+T, Ctrl+Shift+H, Ctrl+G, Ctrl+B만 더했다. 한글 입력 중에도 되도록 글자 대신 자리로 알아본다. */
+/** 단축키. 원래 탐색기와 같고 Alt+1~9, Alt+V, Ctrl+Shift+T, Ctrl+Shift+H, Ctrl+G, Ctrl+B, Ctrl+K만 더했다. 한글 입력 중에도 되도록 글자 대신 자리로 알아본다. */
 
 import * as act from './actions';
 import type { ViewMode } from './bindings/core';
@@ -37,6 +37,7 @@ const ANYWHERE: Record<string, Run> = {
   F3: () => search(),
   'Ctrl+KeyL': () => typePath(),
   'Alt+KeyD': () => typePath(),
+  'Ctrl+KeyK': () => useUi.setState({ jumping: true }),
   F4: () => typePath(),
   'Alt+ArrowLeft': () => back(),
   'Alt+ArrowRight': () => tabs.step(pane().id, 1),

@@ -68,10 +68,13 @@ interface Ui {
   searching: string | null;
   /** 보기 설정을 열어 둔 쪽 */
   viewing: string | null;
+  /** 이름으로 가기를 열어 둔 것 */
+  jumping: boolean;
 }
 
 export const useUi = create<Ui>()(() => ({
   toast: null, menu: null, dialog: null, question: null, panelOver: false, jobsOpen: false, renaming: null, typingPath: null, searching: null, viewing: null,
+  jumping: false,
 }));
 
 const set = useUi.setState;

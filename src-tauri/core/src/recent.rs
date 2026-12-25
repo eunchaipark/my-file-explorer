@@ -100,9 +100,19 @@ fn visible(dir: &Path) -> impl Iterator<Item = (PathBuf, fs::Metadata)> {
 }
 
 /// 30일 안에 연 폴더 가운데 지금도 있는 것. 많이 연 것부터 준다.
-pub fn visited(store: &Store, now: i64, peek: &dyn Fn(&Path) -> Peek) -> Result<Vec<VisitedFolder>> {
+/// `shown`은 화면이 기억하는, 방금 보던 폴더다. 연 기록이 없어도 지금 있으면 맨 뒤에 넣는다.
+pub fn visited(
+    store: &Store,
+    now: i64,
+    shown: Vec<PathBuf>,
+    peek: &dyn Fn(&Path) -> Peek,
+) -> Result<Vec<VisitedFolder>> {
+    let visits = store.visits(now)?;
+    let recorded: HashSet<String> = visits.iter().map(|visit| paths::key(&visit.path)).collect();
+    let others = shown.into_iter().filter(|path| !recorded.contains(&paths::key(path)));
+    let others: Vec<_> = others.map(|path| Visit { path, count: 0, last: 0 }).collect();
     let mut reachable = Reachable::default();
-    let visits = store.visits(now)?.into_iter().filter(|visit| is_present(&visit.path, peek, &mut reachable));
+    let visits = visits.into_iter().chain(others).filter(|visit| is_present(&visit.path, peek, &mut reachable));
     let folder =
         |visit: Visit| VisitedFolder { path: paths::display(&visit.path), count: visit.count, last: visit.last };
     Ok(visits.map(folder).collect())
@@ -263,12 +273,17 @@ mod tests {
         for (dir, ago) in [(&often, 5000), (&often, 4000), (&gone, 3000), (&once, 2000)] {
             store.add_visit(dir, now - ago).unwrap();
         }
-        let look = |peek| visited(&store, now, &|_| peek).unwrap();
+        let look = |peek| visited(&store, now, vec![], &|_| peek).unwrap();
         let folder = |dir: &Path, count, ago| VisitedFolder { path: paths::display(dir), count, last: now - ago };
         assert_eq!(look(Peek::Now), [folder(&often, 2, 4000), folder(&once, 1, 2000)]);
         // 접속하지 않은 곳은 있는지 확인하지 않고 권한다. 등록을 지운 곳은 권하지 않는다.
         assert_eq!(look(Peek::Asleep).len(), 3);
         assert!(look(Peek::Stranger).is_empty());
+        // 화면이 방금 보던 폴더는 기록이 없어도 넣는다. 그사이에 지운 것은 넣지 않는다.
+        let shown = vec![tmp.path().to_path_buf(), often.clone(), gone, tmp.path().join("없던 폴더")];
+        let here = VisitedFolder { path: paths::display(tmp.path()), count: 0, last: 0 };
+        let found = visited(&store, now, shown, &|_| Peek::Now).unwrap();
+        assert_eq!(found, [folder(&often, 2, 4000), folder(&once, 1, 2000), here]);
     }
 
     #[test]

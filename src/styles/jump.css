@@ -1,0 +1,40 @@
+/* ── 이름으로 가기 ───────────────────────────────────────── */
+
+.jump {
+  --from: 0 -8px;
+  --roof: clamp(48px, 12vh, 120px);
+  position: fixed;
+  z-index: 45;
+  inset: var(--roof) 0 auto;
+  width: min(160px + 40rem, 100vw - 32px);
+  margin: 0 auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+  animation: come-down var(--t-menu) var(--ease-out);
+}
+@keyframes come-down { from { opacity: 0; transform: translateY(-8px) scale(0.97); } }
+.jump-field { display: flex; align-items: center; gap: var(--s-12); min-height: var(--h-bar); padding: 0 var(--s-16); }
+.jump-field > svg { flex: none; color: var(--text-secondary); }
+.jump-field > input { flex: 1; min-width: 0; height: var(--h-control); border: 0; background: none; color: inherit; font-size: var(--f-14); outline: none; }
+.jump-field > input::placeholder { color: var(--text-tertiary); }
+/* 찾은 것이 늘고 줄면 창의 아래쪽 끝이 그만큼 이어서 움직인다. 안의 목록은 처음부터 다 커져 있어, 그동안 스크롤 막대가 번쩍이지 않는다. */
+.jump-room {
+  --tall: min(var(--rows) * var(--h-control) + 8px, 100vh - var(--roof) - var(--h-bar) - 24px);
+  height: calc(var(--tall) + 1px);
+  overflow: clip;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  transition: height var(--t-menu) var(--ease);
+}
+.jump-list { height: var(--tall); padding: 4px; overflow: hidden auto; }
+.jump-row { display: flex; align-items: center; gap: var(--s-8); height: var(--h-control); padding: 0 var(--s-12); border-radius: var(--radius-sm); }
+.jump-row[aria-selected="true"] { background: var(--bg-active); }
+.jump-row > svg { flex: none; color: var(--text-secondary); }
+.jump-row > .cut:not(.jump-note) { flex: 0 1 auto; }
+.jump-row > small { flex: none; color: var(--text-secondary); font-size: var(--f-11); }
+.jump-row > .jump-note { flex: 1 2 0; min-width: 0; color: var(--text-tertiary); font-size: var(--f-12); }
+/* 경로는 뒤쪽이 더 중요하므로 앞을 줄인다. */
+.jump-note[data-path] { direction: rtl; text-align: left; }
+.jump-none { margin: 0; padding: var(--s-12) var(--s-16); border-top: 1px solid var(--border); color: var(--text-secondary); word-break: keep-all; overflow-wrap: anywhere; }

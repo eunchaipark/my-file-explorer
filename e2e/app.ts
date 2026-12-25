@@ -186,7 +186,8 @@ export class App {
   row = (name: string, page = this.page): Locator => page.locator('.row').filter({ has: page.locator(`[data-tip="${name}"]`) });
   names = (page = this.page) => page.locator('.row').evaluateAll((rows) => rows.map((row) => row.querySelector('[data-tip]')?.getAttribute('data-tip')));
   selected = (page = this.page) => page.locator('.row[aria-selected="true"]').evaluateAll((rows) => rows.map((row) => row.querySelector('[data-tip]')?.getAttribute('data-tip')));
-  sides = (page = this.page) => page.locator('.side-item .cut').allTextContents();
+  /** 사이드바에서 갈 수 있는 곳 */
+  sides = (page = this.page) => page.locator('.side-item:not([data-jump]) .cut').allTextContents();
   menu = (label: string, page = this.page) => page.locator('.menu-item').filter({ hasText: label }).first();
   side = (name: string, page = this.page) => page.locator('.side-item').filter({ hasText: name }).first();
   toast = (page = this.page) => page.locator('.toast');

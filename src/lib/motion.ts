@@ -85,15 +85,16 @@ function copyOf(element: HTMLElement, mixed: boolean): { copy: HTMLElement; scal
   return { copy, scale, settle };
 }
 
-/** 사라지는 모양. 내려앉기, 제자리에서 흐려지기, 나온 쪽으로 돌아가기, 오른쪽부터 좁아지기 */
-type Way = 'sink' | 'fade' | 'roll' | 'squeeze';
+/** 사라지는 모양. 내려앉기, 제자리에서 흐려지기, 나온 쪽으로 돌아가기, 오른쪽부터 좁아지기. `lift`는 안에 적던 글자와 목록이 있는 `roll`이다. */
+type Way = 'sink' | 'fade' | 'roll' | 'lift' | 'squeeze';
 
 /** `from`은 메뉴가 나온 쪽(`--from`) */
 const away = (way: Way, from: string): Keyframe => {
   switch (way) {
     case 'sink': return { transform: 'translateY(12px) scale(0.97)' };
     case 'fade': return {};
-    case 'roll': return { translate: from || '0 -8px' };
+    case 'roll':
+    case 'lift': return { translate: from || '0 -8px' };
     case 'squeeze': return { clipPath: 'inset(0 100% 0 0)' };
   }
 };
@@ -106,17 +107,18 @@ function leave(element: HTMLElement, way: Way): () => void {
   const { opacity, visibility } = style;
   if (visibility === 'hidden' || opacity === '0') return nothing;
   const from = style.getPropertyValue('--from');
+  const rolls = way === 'roll' || way === 'lift';
   const { copy, scale, settle } = copyOf(element, way !== 'roll');
   theStage().append(copy);
   settle();
   // 깎는 모양을 바꾸면 장면마다 다시 칠해야 한다. 좁아지는 것만 깎고, 나머지는 자리와 투명도만 바꾼다.
   const now: Keyframe = {
     opacity, ...(scale !== 1 && { transform: `scale(${scale})` }), ...(way === 'sink' && { transform: `translateY(0) scale(${scale})` }),
-    ...(way === 'roll' && { translate: '0 0' }), ...(way === 'squeeze' && { clipPath: 'inset(0)' }),
+    ...(rolls && { translate: '0 0' }), ...(way === 'squeeze' && { clipPath: 'inset(0)' }),
   };
   const gone = copy.animate([now, { ...now, opacity: 0, ...away(way, from) }], {
     // 좁아지는 자리에는 옆의 것이 밀려 들어오므로 빠르기를 맞춘다.
-    ...(way === 'squeeze' ? { duration: MOVE, easing: EASE } : { duration: way === 'roll' ? CLOSE : LEAVE, easing: 'ease-out' }), fill: 'forwards',
+    ...(way === 'squeeze' ? { duration: MOVE, easing: EASE } : { duration: rolls ? CLOSE : LEAVE, easing: 'ease-out' }), fill: 'forwards',
   });
   gone.onfinish = gone.oncancel = () => copy.remove();
   return () => copy.remove();

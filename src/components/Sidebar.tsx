@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, House, Network, Plus, Trash2, type LucideIcon } from 'lucide-react';
+import { ChevronDown, ChevronRight, Compass, House, Network, Plus, Trash2, type LucideIcon } from 'lucide-react';
 import { useMemo, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { connectTo } from '../actions';
 import type { Connection, Disk, Favorite, Location, SidebarSectionId } from '../bindings/core';
@@ -14,7 +14,7 @@ import { changeSettings, connectionOf, core, useCore } from '../state/core';
 import { useDirs } from '../state/dirs';
 import { activePane, folder, folderOf, go, HOME, openTab, placeOf, samePlace, TRASH, useTabs, type Place } from '../state/tabs';
 import { connectionKey, diskKey, isInTree, nodeKey, setExpanded, useTree } from '../state/tree';
-import { openDialog, type At } from '../state/ui';
+import { openDialog, useUi, type At } from '../state/ui';
 import { Fold } from './Fold';
 import { Button, IconButton, levelOf, LEVELS, useLate } from './parts';
 import { UpdateCard } from './Update';
@@ -52,30 +52,27 @@ interface ItemProps {
   drop?: Record<string, string | undefined>;
 }
 
+/** 사이드바의 줄을 `by`만큼 오간다. 끝을 넘으면 끝에 선다. */
+function walk(from: HTMLElement, by: number) {
+  const items = [...document.querySelectorAll<HTMLElement>('.sidebar .side-item')];
+  items[Math.min(Math.max(items.indexOf(from) + by, 0), items.length - 1)]?.focus();
+}
+const STEPS: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 1, ArrowLeft: -1, Home: -Infinity, End: Infinity };
+
 function Item({ icon: Icon, name, place, current, depth = 0, side, dim, tree, favorite, connection, onMenu, drop }: ItemProps) {
   const expanded = useTree((state) => tree !== undefined && tree in state.open);
   const path = place.kind === 'folder' ? place.path : null;
   const toggle = (open: boolean) => tree !== undefined && 'path' in place && setExpanded(tree, place.path, open);
 
   const keys = (event: KeyboardEvent<HTMLElement>) => {
-    const items = [...document.querySelectorAll<HTMLElement>('.sidebar .side-item')];
-    const at = items.indexOf(event.currentTarget);
-    const move = (to: number) => items[Math.min(Math.max(to, 0), items.length - 1)]?.focus();
-    switch (event.key) {
-      case 'ArrowDown': move(at + 1); break;
-      case 'ArrowUp': move(at - 1); break;
-      case 'Home': move(0); break;
-      case 'End': move(items.length - 1); break;
-      case 'ArrowRight': if (tree && !expanded) toggle(true); else move(at + 1); break;
-      case 'ArrowLeft': if (expanded) toggle(false); else move(at - 1); break;
-      case 'Enter': go(activePane().id, place); break;
-      case 'ContextMenu': {
-        const box = event.currentTarget.getBoundingClientRect();
-        onMenu({ x: box.left + 40, y: box.bottom - 8 });
-        break;
-      }
-      default: return;
-    }
+    if (event.key === 'ArrowRight' && tree && !expanded) toggle(true);
+    else if (event.key === 'ArrowLeft' && expanded) toggle(false);
+    else if (event.key in STEPS) walk(event.currentTarget, STEPS[event.key]!);
+    else if (event.key === 'Enter') go(activePane().id, place);
+    else if (event.key === 'ContextMenu') {
+      const box = event.currentTarget.getBoundingClientRect();
+      onMenu({ x: box.left + 40, y: box.bottom - 8 });
+    } else return;
     event.preventDefault();
     event.stopPropagation();
   };
@@ -299,6 +296,24 @@ function Places() {
   );
 }
 
+/** 이름으로 가기를 여는 줄 */
+const JumpItem = () => (
+  <button
+    type="button" className="side-item" tabIndex={-1} data-jump aria-keyshortcuts="Control+K"
+    onClick={() => useUi.setState((ui) => ({ jumping: !ui.jumping }))}
+    onKeyDown={(event) => {
+      if (!(event.key in STEPS)) return;
+      walk(event.currentTarget, STEPS[event.key]!);
+      event.preventDefault();
+      event.stopPropagation();
+    }}
+  >
+    <span className="side-icon"><Compass size={16} strokeWidth={1.5} /></span>
+    <span className="cut" data-tip="이름으로 가기">이름으로 가기</span>
+    <small>Ctrl+K</small>
+  </button>
+);
+
 const SECTIONS: Record<SidebarSectionId, () => ReactNode> = { favorites: Favorites, connections: Connections, places: Places };
 
 export function Sidebar() {
@@ -314,6 +329,7 @@ export function Sidebar() {
     <nav className="sidebar" role="tree" aria-label="사이드바" data-area="sidebar">
       <div className="side-top" data-tauri-drag-region>
         <Item icon={House} name="홈" place={HOME} current={place.kind === 'home'} onMenu={(at) => openPlaceMenu(HOME, at)} />
+        <JumpItem />
       </div>
       <div ref={list} className="side-list" data-scroll>
         {order.map(({ id }) => {
