@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { expect, test } from './app';
+import { expect, showAs, test } from './app';
 
 test('경로를 적어 열고, 이어질 폴더를 알려 주고, 없는 곳은 알린다', async ({ app }) => {
   app.files({ 'Work/자료실/깊은/': '', 'Work/자료/': '' });
@@ -265,7 +265,7 @@ test('두 번 누르는 사이에 패널이 나와 자리가 바뀌어도 처음
   await app.start();
   const { page } = app;
   await app.go(app.path('A'));
-  await page.getByRole('button', { name: '아이콘으로 보기' }).click();
+  await showAs(page, '아이콘');
   await app.settled();
   // 넓은 창의 오른쪽 끝에 있어서, 패널이 나오면 다음 줄로 밀려나는 것
   const [index, x, y] = await page.locator('.row').evaluateAll((rows) => {

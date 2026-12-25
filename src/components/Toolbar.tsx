@@ -10,7 +10,7 @@ import { folderOf, focusPane, goUp, parentPlace, placeOf, searchDeep, setQuery, 
 import { useUi, type At } from '../state/ui';
 import { IconButton } from './parts';
 import { PathBar } from './PathBar';
-import { ViewButton, ViewToggle } from './ViewSettings';
+import { ViewButton } from './ViewSettings';
 
 /** 누르면 메뉴가 바로 아래에 붙어 나오는 버튼 */
 function useMenuButton(pane: Pane, open: (at: At) => void) {
@@ -43,7 +43,6 @@ export function Toolbar({ pane, split }: { pane: Pane; split: boolean }) {
       <PathBar pane={pane} />
       <ProjectButton pane={pane} />
       <SearchField pane={pane} />
-      {isFolder && <span data-wide=""><ViewToggle pane={pane} /></span>}
       {isFolder && <ViewButton pane={pane} />}
       <IconButton icon={Ellipsis} label="더보기" {...more} />
       {!split && <IconButton icon={PanelRight} label="오른쪽 패널" onClick={togglePanel} />}

@@ -222,7 +222,17 @@ export async function look(app: App, name: string) {
   await app.row(name).click();
   await app.page.keyboard.press('Space');
   await expect(app.page.locator('.preview .crumbs h1')).toHaveText(name);
-  await expect(shown(app.page)).toBeVisible();
+  // 문서를 그리는 엔진은 처음 켤 때 오래 걸리고, 여럿이 한꺼번에 켜면 더 걸린다.
+  await expect(shown(app.page)).toBeVisible({ timeout: 15_000 });
+}
+
+/** 보기 버튼을 누르고 네 갈래 가운데 하나를 고른다. */
+export async function showAs(page: Page, kind: '목록' | '트리' | '단' | '아이콘') {
+  await page.getByRole('button', { name: '보기 설정' }).click();
+  const sheet = page.getByRole('dialog', { name: '보기 설정' });
+  await sheet.getByRole('button', { name: kind, exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
 }
 
 /** 찾는 칸을 열고 글자를 친다. 앞에 친 것은 지운다. */

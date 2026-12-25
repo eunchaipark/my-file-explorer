@@ -19,17 +19,7 @@ import { Button, CheckRow, Segmented } from './parts';
 const familiesFor = (pane: Pane) =>
   FAMILIES.map((family) => ({ ...family, disabled: Boolean(pane.found?.text) && (family.value === 'tree' || family.value === 'columns') }));
 
-/** 네 갈래를 바로 오가는 버튼 */
-export function ViewToggle({ pane }: { pane: Pane }) {
-  const family = useCore((state) => familyOf(viewShown(state, pane).mode));
-  return (
-    <Segmented
-      label="보기 전환" className="view-toggle" value={family} onChange={(next) => changeFamily(pane.id, next)}
-      options={familiesFor(pane).map(({ value, label, icon, disabled }) => ({ value, label, icon, disabled }))}
-    />
-  );
-}
-
+/** 지금 어떻게 보고 있는지 보여 주고, 누르면 모두 바꿀 수 있는 판이 나온다. */
 export function ViewButton({ pane }: { pane: Pane }) {
   const open = useUi((state) => state.viewing === pane.id);
   const family = useCore((state) => familyOf(viewShown(state, pane).mode));

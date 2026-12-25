@@ -6,11 +6,11 @@ import type { SortKey, ViewMode } from '../bindings/core';
 export type Family = 'list' | 'tree' | 'columns' | 'icons';
 
 export const FAMILIES = [
-  { value: 'list', label: '목록으로 보기', text: '목록', icon: List },
-  { value: 'tree', label: '트리로 보기', text: '트리', icon: ListTree },
-  { value: 'columns', label: '단으로 보기', text: '단', icon: Columns3 },
-  { value: 'icons', label: '아이콘으로 보기', text: '아이콘', icon: LayoutGrid },
-] as const satisfies { value: Family; label: string; text: string; icon: typeof List }[];
+  { value: 'list', text: '목록', icon: List },
+  { value: 'tree', text: '트리', icon: ListTree },
+  { value: 'columns', text: '단', icon: Columns3 },
+  { value: 'icons', text: '아이콘', icon: LayoutGrid },
+] as const satisfies { value: Family; text: string; icon: typeof List }[];
 
 export const SHAPES: Record<'list' | 'icons', { value: ViewMode; label: string }[]> = {
   list: [{ value: 'details', label: '자세히' }, { value: 'list', label: '이름만' }, { value: 'content', label: '내용' }],

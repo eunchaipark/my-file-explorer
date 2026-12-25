@@ -1,6 +1,6 @@
 import { mkdirSync, renameSync, utimesSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import { expect, test, type App } from './app';
+import { expect, showAs, test, type App } from './app';
 import { pdf, png, scenery } from './made';
 
 /** 트리로 볼 때의 화살표 */
@@ -477,18 +477,17 @@ test('단의 너비를 끌어서 바꾸고, 두 번 눌러 이름에 맞춘다',
 
 const mode = (page: Page) => expect(page.locator('.list').last());
 
-test('버튼으로 네 가지 보기를 오가고, 갈래마다 고른 모양을 기억한다', async ({ app }) => {
+test('버튼 하나로 네 가지 보기를 오가고, 갈래마다 고른 모양을 기억한다', async ({ app }) => {
   app.files({ ...WORK, 'Other/가.txt': '' });
   await app.start();
   await app.go(app.path('Work'));
   let { page } = app;
-  const by = (name: string) => page.locator('.toolbar').getByRole('button', { name, exact: true });
   await mode(page).toHaveAttribute('data-mode', 'details');
-  await by('트리로 보기').click();
+  await showAs(page, '트리');
   await mode(page).toHaveAttribute('data-mode', 'tree');
-  await by('단으로 보기').click();
+  await showAs(page, '단');
   await mode(page).toHaveAttribute('data-mode', 'columns');
-  await by('아이콘으로 보기').click();
+  await showAs(page, '아이콘');
   await mode(page).toHaveAttribute('data-mode', 'large');
 
   // 설정은 여러 가지를 바꾸는 동안 닫히지 않는다.
@@ -508,13 +507,13 @@ test('버튼으로 네 가지 보기를 오가고, 갈래마다 고른 모양을
   // 다른 갈래에 다녀오거나 앱을 껐다 켜도 마지막에 고른 모양으로 돌아온다.
   await app.restart();
   ({ page } = app);
-  await by('아이콘으로 보기').click();
+  await showAs(page, '아이콘');
   await mode(page).toHaveAttribute('data-mode', 'medium');
-  await by('목록으로 보기').click();
+  await showAs(page, '목록');
   await mode(page).toHaveAttribute('data-mode', 'content');
   await app.go(app.path('Other'));
   await mode(page).toHaveAttribute('data-mode', 'details');
-  await by('아이콘으로 보기').click();
+  await showAs(page, '아이콘');
   await mode(page).toHaveAttribute('data-mode', 'medium');
 });
 
@@ -932,8 +931,8 @@ test('보기를 바꾸거나 파일이 늘어도 보던 것은 그 자리에 있
   expect(await middle(130)).toBe(at);
 
   // 목록을 통째로 새로 그리는 단으로 갔다 와도 같다.
-  for (const [button, kind] of [['단으로 보기', 'columns'], ['아이콘으로 보기', 'extraLarge'], ['단으로 보기', 'columns'], ['목록으로 보기', 'details']] as const) {
-    await page.locator('.toolbar').getByRole('button', { name: button, exact: true }).click();
+  for (const [family, kind] of [['단', 'columns'], ['아이콘', 'extraLarge'], ['단', 'columns'], ['목록', 'details']] as const) {
+    await showAs(page, family);
     await mode(page).toHaveAttribute('data-mode', kind);
     await expect(app.row(name(130))).toBeInViewport({ ratio: 0.9 });
     expect(Math.abs((await middle(130))! - at)).toBeLessThan(180);
