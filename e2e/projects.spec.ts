@@ -53,6 +53,7 @@ test('앱 프로젝트에서는 버튼 하나로 만들고, 실행할 명령은 
   expect(app.has('dev/budget/runs')).toBe(false);
 
   await press(app, 'APK 만들기');
+  await expect(dialog).toBeVisible();
   await page.keyboard.press('Enter');
   await expect.poll(() => app.selected()).toEqual(['app-debug.apk']);
   await expect(here(app)).toHaveText('debug');
