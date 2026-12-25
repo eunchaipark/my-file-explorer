@@ -85,8 +85,8 @@ const IN_LIST: Record<string, Run> = {
   'Ctrl+KeyC': () => isTrash() || isNetwork() || act.copyFiles(paths(), false),
   'Ctrl+Insert': () => isTrash() || isNetwork() || act.copyFiles(paths(), false),
   'Ctrl+KeyX': () => dir() && act.copyFiles(paths(), true),
-  'Ctrl+KeyV': () => dir() && act.pasteInto(act.pasteTo(pane())!),
-  'Shift+Insert': () => dir() && act.pasteInto(act.pasteTo(pane())!),
+  'Ctrl+KeyV': () => dir() && void act.pasteInto(act.pasteTo(pane())!),
+  'Shift+Insert': () => dir() && void act.pasteInto(act.pasteTo(pane())!),
   'Ctrl+KeyZ': act.undo,
   'Ctrl+KeyY': act.redo,
   'Ctrl+KeyA': () => isHome() || selectAll(pane().id),
@@ -95,6 +95,7 @@ const IN_LIST: Record<string, Run> = {
   'Ctrl+KeyD': () => remove(false),
   'Shift+Delete': () => remove(true),
   'Ctrl+Shift+KeyN': () => dir() && void act.newFolder(act.insideOf(pane())!),
+  'Ctrl+KeyG': () => dir() && void act.newFolderWith(paths()),
   Backspace: () => back(),
   Escape: () => {
     if (useUi.getState().panelOver) useUi.setState({ panelOver: false });

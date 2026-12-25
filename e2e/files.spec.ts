@@ -1,5 +1,6 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { expect, test } from './app';
+import { png } from './made';
 
 test('복사해 붙여넣으면 같은 이름은 묻고, 묻지 않고 덮어쓰지 않는다', async ({ app }) => {
   app.files({ 'A/보고서.txt': '새 내용입니다', 'B/보고서.txt': '원래', 'B/그대로.txt': '' });
@@ -49,6 +50,92 @@ test('복사와 붙여넣기를 연달아 눌러도 방금 복사한 것을 붙�
     await expect.poll(() => app.has(`A/${name} - 복사본.txt`)).toBe(true);
   }
   expect(app.read('A/바 - 복사본.txt')).toBe('바');
+});
+
+test('복사한 글자와 그림을 붙여넣으면 파일이 된다', async ({ app }) => {
+  const picture = png(40, 30, (x, y) => [x * 6, y * 8, 120]);
+  app.files({ 'A/가.txt': '', '복사한 것/글자.txt': '첫 줄\n둘째 줄' });
+  await app.start({ EXPLORER_COPIED: app.path('복사한 것') });
+  const { page } = app;
+  await app.go(app.path('A'));
+  await expect(app.row('가.txt')).toBeVisible();
+  await page.keyboard.press('Control+v');
+  await expect(app.toast()).toContainText('복사한 글자를 파일로 붙여넣었습니다');
+  const made = () => readdirSync(app.path('A')).filter((name) => name !== '가.txt').sort();
+  expect(made()).toEqual([expect.stringMatching(/^글자 \d{4}-\d{2}-\d{2} \d{6}\.txt$/)]);
+  expect(app.read(`A/${made()[0]}`)).toBe('첫 줄\n둘째 줄');
+  // 생긴 파일이 골라지고, 이름을 고치라고 붙잡지 않는다.
+  await expect.poll(() => app.selected()).toEqual(made());
+  await expect(page.getByLabel('새 이름')).toHaveCount(0);
+  await app.toast().getByRole('button', { name: '실행 취소' }).click();
+  await expect.poll(made).toEqual([]);
+
+  // 글자와 그림이 함께 있으면 글자가 먼저고, 그림은 메뉴에서 붙인다.
+  app.files({ '복사한 것/그림.png': picture });
+  await app.next('clipboard');
+  await page.locator('.scroller').click({ button: 'right', position: { x: 300, y: 300 } });
+  await expect(app.menu('바로 가기로 붙여넣기')).toHaveCount(0);
+  await app.menu('그림으로 붙여넣기').click();
+  await expect(app.toast()).toContainText('복사한 그림을 파일로 붙여넣었습니다');
+  await expect.poll(made).toEqual([expect.stringMatching(/^그림 .+\.png$/)]);
+  expect(readFileSync(app.path('A', made()[0]!)).equals(picture)).toBe(true);
+  await expect.poll(() => app.selected()).toEqual(made());
+
+  // 파일을 복사하면 파일이 먼저다.
+  await app.row('가.txt').click();
+  await page.keyboard.press('Control+c');
+  await page.keyboard.press('Control+v');
+  await expect(app.row('가 - 복사본.txt')).toBeVisible();
+  await page.locator('.scroller').click({ button: 'right', position: { x: 300, y: 300 } });
+  await expect(app.menu('바로 가기로 붙여넣기')).toBeVisible();
+  await expect(app.menu('그림으로 붙여넣기')).toHaveCount(0);
+});
+
+test('고른 것을 새 폴더 하나로 묶고, 이름을 짓고, 한 번에 되돌린다', async ({ app }) => {
+  app.files({ 'A/가.txt': '가', 'A/나.txt': '나', 'A/다/속.txt': '속', 'A/라.txt': '라', 'A/마/깊이/가.txt': '깊은 가' });
+  await app.start();
+  const { page } = app;
+  const inside = (name: string) => readdirSync(app.path('A', name)).sort();
+  await app.go(app.path('A'));
+  await app.row('가.txt').click();
+  await app.row('다').click({ modifiers: ['Control'] });
+  await app.row('나.txt').click({ modifiers: ['Control'] });
+  await page.keyboard.press('Control+g');
+  const field = page.getByLabel('새 이름');
+  await expect(field).toHaveValue('새 폴더');
+  await field.fill('묶음');
+  await field.press('Enter');
+  await expect(app.row('묶음')).toBeVisible();
+  await expect.poll(() => app.selected()).toEqual(['묶음']);
+  expect(inside('묶음')).toEqual(['가.txt', '나.txt', '다']);
+  expect(app.read('A/묶음/다/속.txt')).toBe('속');
+  await expect.poll(() => app.names()).toEqual(['마', '묶음', '라.txt']);
+
+  // 이름을 지은 것을 되돌리고, 묶은 것을 되돌린다.
+  await page.keyboard.press('Control+z');
+  await expect(app.row('새 폴더')).toBeVisible();
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => app.names()).toEqual(['다', '마', '가.txt', '나.txt', '라.txt']);
+  expect(app.has('A/새 폴더')).toBe(false);
+  await page.keyboard.press('Control+y');
+  await expect.poll(() => app.names()).toEqual(['마', '새 폴더', '라.txt']);
+  await page.keyboard.press('Control+z');
+  await expect(app.row('가.txt')).toBeVisible();
+
+  // 찾아서 여러 폴더에 흩어져 있던 것을 고르면, 보고 있던 폴더에 묶고 그 폴더로 돌아온다.
+  await page.keyboard.press('Control+f');
+  await page.getByPlaceholder(/찾기/).fill('가.txt');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await app.names()).length).toBe(2);
+  await page.locator('.row').first().click();
+  await page.keyboard.press('Control+a');
+  await page.locator('.row').first().click({ button: 'right' });
+  await app.menu('고른 것으로 새 폴더').click();
+  await expect(field).toHaveValue('새 폴더');
+  await field.press('Enter');
+  await expect.poll(() => app.selected()).toEqual(['새 폴더']);
+  expect(inside('새 폴더')).toEqual(['가 (2).txt', '가.txt']);
+  await expect(page.getByPlaceholder(/찾기/)).toHaveValue('');
 });
 
 test('같은 이름이 여러 개면 모아서 묻고 따로 고를 수 있다', async ({ app }) => {

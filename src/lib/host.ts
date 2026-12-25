@@ -74,6 +74,8 @@ export const host = {
   ready: () => invoke<void>('ready'),
   saveTabs: (tabs: unknown) => invoke<void>('save_tabs', { tabs }),
   openWindow: (tabs: unknown) => invoke<void>('open_window', { tabs }),
+  /** 바탕화면이나 다른 프로그램에서 연 폴더. 한 번 가져가면 비워진다. */
+  askedFolders: () => invoke<string[]>('asked_folders'),
   closeWindow: (all = false) => invoke<void>('close_window', { all }),
   leave: (finish: boolean) => invoke<void>('leave', { finish }),
   dragTab: (title: string, outside: boolean) => invoke<void>('drag_tab', { title, outside }),
@@ -158,6 +160,8 @@ export const host = {
   rename: (path: string, name: string, admin: boolean) => ask<string>('rename', { path, name, admin }),
   renameMany: (paths: string[], base: string) => ask<string[]>('rename_many', { paths, base }),
   newFolder: (dir: string, admin: boolean) => ask<string>('new_folder', { dir, admin }),
+  /** `paths`를 모두 넣은 새 폴더를 `dir`에 만든다. */
+  newFolderWith: (paths: string[], dir: string) => ask<string>('new_folder_with', { paths, dir }),
   newFile: (dir: string, ext: string) => ask<string>('new_file', { dir, ext }),
   newShortcut: (dir: string) => ask<void>('new_shortcut', { dir }),
   newTemplates: () => invoke<NewTemplate[]>('new_templates'),
@@ -190,7 +194,8 @@ export const host = {
 
   // 클립보드와 끌어 놓기
   copy: (paths: string[], cut: boolean) => ask<void>('copy', { paths, cut }),
-  paste: (dir: string) => ask<void>('paste', { dir }),
+  /** 글자나 그림을 복사해 두었으면 파일로 만들어 그 경로를 준다. `picture`이면 글자와 함께 있는 그림을 붙여넣는다. */
+  paste: (dir: string, picture: boolean) => ask<string | null>('paste', { dir, picture }),
   dragOut: (paths: string[]) => ask<void>('drag_out', { paths }),
   modifiers: () => invoke<Modifiers>('modifiers'),
 
@@ -208,6 +213,10 @@ export const host = {
   windowsMenu: (paths: string[], background: boolean, x: number, y: number) =>
     ask<void>('windows_menu', { paths, background, x: x * devicePixelRatio, y: y * devicePixelRatio }),
   shortcutTarget: (path: string) => ask<ShortcutTarget | null>('shortcut_target', { path }),
+
+  /** Win+E와 바탕화면의 폴더를 이 앱으로 여는지 */
+  defaultExplorer: () => invoke<boolean>('default_explorer'),
+  setDefaultExplorer: (on: boolean) => invoke<void>('set_default_explorer', { on }),
 
   // 설정
   setSettings: (settings: Settings) => invoke<void>('set_settings', { settings }),

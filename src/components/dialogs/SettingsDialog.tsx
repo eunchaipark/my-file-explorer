@@ -22,12 +22,20 @@ export function SettingsDialog() {
   const { settings } = state;
   const [excluded, setExcluded] = useState<string[]>([]);
   const [allowed, setAllowed] = useState(0);
+  const [isDefault, setDefault] = useState(false);
   const reload = () => void host.excludedFolders().then(setExcluded, () => {});
   const recount = () => void host.allowedBuilds().then((projects) => setAllowed(projects.length), () => {});
+  const askDefault = () => void host.defaultExplorer().then(setDefault, () => {});
   useEffect(() => {
     reload();
     recount();
+    askDefault();
   }, []);
+  const makeDefault = (on: boolean) => {
+    setDefault(on);
+    // 바꾸지 못했으면 스위치도 있던 대로 돌아간다.
+    host.setDefaultExplorer(on).catch(report).finally(askDefault);
+  };
 
   const toggle = (key: Toggle, label: string, hint?: string) => (
     <CheckRow checked={settings[key]} label={label} hint={hint} onChange={(on) => changeSettings({ [key]: on })} />
@@ -60,6 +68,7 @@ export function SettingsDialog() {
     async () => {
       await changeSettings(core().defaults);
       await host.setEveryView(core().defaults.defaultView);
+      if (isDefault) await host.setDefaultExplorer(false);
     },
     '처음 상태로 되돌렸습니다',
   );
@@ -79,6 +88,12 @@ export function SettingsDialog() {
       {toggle('panelInfo', '오른쪽 패널에 파일 정보')}
 
       <h3>열기</h3>
+      {state.onWindows && (
+        <CheckRow
+          checked={isDefault} label="기본 탐색기로 지정" onChange={makeDefault}
+          hint="Win+E와 바탕화면의 폴더를 이 앱으로 엽니다. 끄거나 앱을 지우면 원래대로 돌아갑니다."
+        />
+      )}
       {toggle('singleClick', '한 번 눌러 열기')}
       {toggle('restoreWindows', '앱을 켤 때 지난번 창과 탭 되살리기')}
       <div className="setting">

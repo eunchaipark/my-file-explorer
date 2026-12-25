@@ -233,7 +233,7 @@ export function sample(change: Partial<Boot> = {}, answers: Answers = {}): Core 
       favorite(7, SITE, '홈페이지 리뉴얼'), favorite(8, 'D:\\영상 원본', '영상 원본'), favorite(9, `${HOME}\\Pictures\\제주 2026`, '제주 2026'),
     ],
     connections: CONNECTIONS, disks: DISKS, locations: LOCATIONS, known: KNOWN,
-    jobs: [], history: { undo: null, redo: null }, clipboard: { paths: [], cut: false }, textScale: 1, tabs: null,
+    jobs: [], history: { undo: null, redo: null }, clipboard: { paths: [], cut: false, text: false, picture: false }, shelf: [], textScale: 1, tabs: null,
     update: { ...NEWER, found: null }, updated: false, ...change,
   };
   const emit = (payload: unknown) => listeners.forEach((handle) => handle('core', payload));
@@ -241,6 +241,8 @@ export function sample(change: Partial<Boot> = {}, answers: Answers = {}): Core 
   const known = (path: string) => Object.values(FILES).flat().find((entry) => entry.path === path);
   const answer: Answers = {
     boot: () => boot,
+    asked_folders: () => [],
+    default_explorer: () => false,
     list_dir: ({ path }: { path: string }) => {
       const found = FILES[key(path)];
       if (!found) throw problem('notFound', path);

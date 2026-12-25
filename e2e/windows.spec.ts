@@ -5,25 +5,27 @@ import type { BuildGoal } from '../src/bindings/core';
 import { APP, bundleOf, HOME, LONG, LONGS, planOf, sample, SITE } from './sample';
 import { buildJob, job } from './scenes';
 import { connect, settled } from './shim';
-import { at, calls, expectMenu, open, row, side } from './windows';
+import { at, calls, expectMenu, open, problem, row, side } from './windows';
 
 const DOCS = `${HOME}\\Documents`;
 
 test('누른 곳에 맞는 우클릭 메뉴가 나온다', async ({ page }) => {
   await open(page, at(SITE));
   await row(page, '일정.xlsx').click({ button: 'right' });
-  await expectMenu(page, ['엑셀로 열기', '다른 프로그램', '잘라내기', '복사', '다른 폴더로', '경로 복사', '이름 변경', '휴지통으로 이동', '속성', 'Windows 메뉴']);
+  await expectMenu(page, [
+    '엑셀로 열기', '다른 프로그램', '잘라내기', '복사', '다른 폴더로', '경로 복사', '이름 변경', '고른 것으로 새 폴더', '휴지통으로 이동', '속성', 'Windows 메뉴',
+  ]);
   await row(page, '코드').click({ button: 'right' });
   await expectMenu(page, [
     '열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '즐겨찾기 등록', '터미널에서 열기', '크기 계산', '잘라내기', '복사', '붙여넣기',
-    '다른 폴더로', '경로 복사', '이름 변경', '휴지통으로 이동', '속성', 'Windows 메뉴',
+    '다른 폴더로', '경로 복사', '이름 변경', '고른 것으로 새 폴더', '휴지통으로 이동', '속성', 'Windows 메뉴',
   ]);
   await row(page, '기획안.docx').click();
   await row(page, '일정.xlsx').click({ modifiers: ['Control'] });
   await row(page, '일정.xlsx').click({ button: 'right' });
-  await expectMenu(page, ['모두 열기', '잘라내기', '복사', '다른 폴더로', '경로 복사', '이름 한꺼번에 변경', '휴지통으로 이동', '속성', 'Windows 메뉴']);
+  await expectMenu(page, ['모두 열기', '잘라내기', '복사', '다른 폴더로', '고른 것으로 새 폴더', '경로 복사', '이름 한꺼번에 변경', '휴지통으로 이동', '속성', 'Windows 메뉴']);
   await page.locator('.scroller').click({ button: 'right', position: { x: 300, y: 520 } });
-  await expectMenu(page, ['새로 만들기', '붙여넣기', '바로 가기로 붙여넣기', '실행 취소', '보기', '정렬', '묶어 보기', '새로 고침', '터미널에서 열기', '속성', 'Windows 메뉴']);
+  await expectMenu(page, ['새로 만들기', '붙여넣기', '실행 취소', '보기', '정렬', '묶어 보기', '새로 고침', '터미널에서 열기', '속성', 'Windows 메뉴']);
   await side(page, '작업 SSD').click({ button: 'right' });
   await expectMenu(page, ['열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '즐겨찾기 등록', '속성', 'Windows 메뉴']);
   await side(page, '다운로드').click({ button: 'right' });
@@ -33,6 +35,30 @@ test('누른 곳에 맞는 우클릭 메뉴가 나온다', async ({ page }) => {
   await side(page, '휴지통').click();
   await row(page, '지난 시안.png').click({ button: 'right' });
   await expectMenu(page, ['복원', '완전 삭제', '속성', '휴지통 비우기']);
+});
+
+test('설정에서 기본 탐색기로 지정하고, 바꾸지 못하면 스위치가 돌아온다', async ({ page }) => {
+  let on = false;
+  let broken = false;
+  await open(page, at(SITE), {
+    default_explorer: () => on,
+    set_default_explorer: (args: { on: boolean }) => {
+      if (broken) throw problem('accessDenied');
+      on = args.on;
+    },
+  });
+  await page.getByRole('button', { name: '더보기' }).click();
+  await page.locator('.menu-item', { hasText: '설정' }).click();
+  const toggle = page.getByRole('checkbox', { name: '기본 탐색기로 지정' });
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  expect(on).toBe(true);
+  broken = true;
+  await toggle.click();
+  await expect(page.locator('.toast')).toBeVisible();
+  await expect(toggle).toBeChecked();
+  expect(on).toBe(true);
 });
 
 test('미리 볼 수 있는 파일은 메뉴에서도 크게 연다', async ({ page }) => {

@@ -5,6 +5,7 @@
 //! 글자가 아닌 답은 `{id, raw}`에 담는다. `{id, file, range}`는 그림과 영상을 달라는 것이다.
 //! `{id, again}`은 켜 둔 앱을 그 폴더나 빈 글자로 다시 실행한 것이다.
 //!
+//! 앱을 켜면서 넘겨받은 폴더는 환경 변수 `EXPLORER_FOLDER`에 적는다.
 //! 업데이트는 환경 변수 `EXPLORER_UPDATES`에 적힌 주소에 물어보고, `EXPLORER_UPDATE_KEY`로 서명을 확인한다.
 
 use my_file_explorer_lib::{configure, on_event, preview_reply, reopen, save_windows, App};
@@ -40,7 +41,8 @@ fn main() {
     if let Some(version) = given("EXPLORER_VERSION") {
         context.package_info_mut().version = version.parse().expect("버전이 아닙니다");
     }
-    let app = configure(mock_builder(), Some(data_dir), None).build(context).expect("시작하지 못했습니다");
+    let folder = given("EXPLORER_FOLDER").map(PathBuf::from);
+    let app = configure(mock_builder(), Some(data_dir), folder).build(context).expect("시작하지 못했습니다");
 
     // 다른 스레드가 알림을 보내는 순간에 듣기를 등록하면 Tauri는 그것을 미뤄 둔다. 미룬 것은 누군가 듣고 있는 알림이
     // 나갈 때에야 하므로, 아무도 보내지 않는 지금 하나를 등록해 두었다가 창이 열릴 때마다 보낸다.

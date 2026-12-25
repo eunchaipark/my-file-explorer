@@ -284,6 +284,36 @@ test('폴더 이름을 바꾸면 그 안을 보던 탭도 따라간다', async (
   await expect(page.locator('.empty')).toContainText('비어 있는 폴더입니다');
 });
 
+test('바깥에서 연 폴더는 쓰던 창의 새 탭으로, Win+E는 새 창으로 열린다', async ({ app }) => {
+  app.files({ 'A/가.txt': '', 'B/나.txt': '' });
+  await app.start();
+  const { page } = app;
+  const tabs = page.locator('.tab');
+  await app.go(app.path('A'));
+  await app.runAgain(app.path('B'));
+  await expect(tabs).toHaveCount(2);
+  await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(app.row('나.txt')).toBeVisible();
+  // 이미 열어 둔 폴더면 그 탭으로 간다.
+  await app.runAgain(app.path('A'));
+  await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
+  await expect(tabs).toHaveCount(2);
+
+  await app.runAgain();
+  const second = await app.open(2);
+  await expect(second.locator('.tab')).toHaveCount(1);
+  await expect(second.locator('.tab')).toContainText('홈');
+
+  // 지난번 창을 되살리며 켤 때도 맨 앞에 오는 창의 새 탭으로 열린다.
+  app.files({ 'C/다.txt': '' });
+  await app.restart({ EXPLORER_FOLDER: app.path('C') });
+  const front = await app.open(2);
+  await expect(front.locator('.tab')).toHaveCount(2);
+  await expect(front.locator('.tab').nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(app.row('다.txt', front)).toBeVisible();
+  await expect(app.page.locator('.tab')).toHaveCount(2);
+});
+
 test('앱을 다시 켜면 창과 탭이 그대로 돌아온다', async ({ app }) => {
   await threeTabs(app);
   const { page } = app;

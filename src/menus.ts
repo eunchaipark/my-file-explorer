@@ -4,7 +4,7 @@ import {
   AppWindow, Archive, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpDown, Calculator, Check, ChevronDown, ChevronsDownUp,
   ChevronsUpDown, ChevronUp,
   ClipboardPaste, Columns2, Copy, CopyPlus, Download, ExternalLink,
-  FileSymlink, FilePlus, FolderOpen, FolderPlus, Group, History, LayoutGrid, Link, ListChecks, Network,
+  FileSymlink, FilePlus, FolderInput, FolderOpen, FolderPlus, Group, History, Image, LayoutGrid, Link, ListChecks, Network,
   PanelRightClose, Pencil, Pin, PinOff, Plus, RefreshCw, RotateCcw, Rows3, Scissors, Settings2, ShieldCheck, SlidersHorizontal,
   Package, ScrollText, Smartphone, SquareTerminal, Star, StarOff, Store, Trash2, Undo2, Unplug, X, Ellipsis, Eye, EyeOff, ZoomIn, ZoomOut,
 } from 'lucide-react';
@@ -144,6 +144,10 @@ const renameItem = (pane: Pane, paths: string[]): MenuItem | false => !locked(pa
   label: paths.length > 1 ? '이름 한꺼번에 변경' : '이름 변경', icon: Pencil, keys: 'F2', run: () => void act.renameSelected(pane),
 };
 
+const wrapItem = (paths: string[]): MenuItem | false => !locked(paths) && {
+  label: '고른 것으로 새 폴더', icon: FolderInput, keys: 'Ctrl+G', run: () => void act.newFolderWith(paths),
+};
+
 const trashItem = (paths: string[]): MenuItem | false => !locked(paths) && {
   label: paths.some(isRemote) ? '삭제' : '휴지통으로 이동', icon: Trash2, keys: 'Delete', run: () => act.trashFiles(paths),
 };
@@ -194,7 +198,7 @@ async function fileMenu(pane: Pane, entry: Entry, at: At) {
     core().onWindows && program?.others,
     tabs.isScattered(pane) && { label: '들어 있는 폴더 열기', icon: FolderOpen, run: () => act.revealIn(pane.id, entry.path) },
     '-',
-    download(paths), ...cutAndCopy(paths), move, copyPath(paths), renameItem(pane, paths),
+    download(paths), ...cutAndCopy(paths), move, copyPath(paths), renameItem(pane, paths), wrapItem(paths),
     '-',
     trashItem(paths), properties(paths),
     '-',
@@ -227,9 +231,9 @@ async function folderMenu(pane: Pane, entry: Entry, at: At) {
     '-',
     download(paths), ...cutAndCopy(paths),
     !locked(paths) && {
-      label: '붙여넣기', icon: ClipboardPaste, keys: 'Ctrl+V', disabled: !act.canPaste(), run: () => act.pasteInto(entry.path),
+      label: '붙여넣기', icon: ClipboardPaste, keys: 'Ctrl+V', disabled: !act.canPaste(), run: () => void act.pasteInto(entry.path),
     },
-    move, copyPath(paths), renameItem(pane, paths),
+    move, copyPath(paths), renameItem(pane, paths), wrapItem(paths),
     '-',
     trashItem(paths), properties(paths),
     '-',
@@ -242,7 +246,7 @@ async function manyMenu(pane: Pane, entries: Entry[], at: At) {
   return menu(
     { label: '모두 열기', icon: ExternalLink, keys: 'Enter', run: () => void act.openEntries(pane.id, entries) },
     '-',
-    download(paths), ...cutAndCopy(paths), await elsewhere(paths), copyPath(paths), renameItem(pane, paths),
+    download(paths), ...cutAndCopy(paths), await elsewhere(paths), wrapItem(paths), copyPath(paths), renameItem(pane, paths),
     '-',
     trashItem(paths), properties(paths),
     '-',
@@ -351,10 +355,16 @@ async function newItems(dir: string): Promise<MenuItem | false> {
   };
 }
 
-const pasteItems = (dir: string): MenuItem[] => locked([dir]) ? [] : [
-  { label: '붙여넣기', icon: ClipboardPaste, keys: 'Ctrl+V', disabled: !act.canPaste(), run: () => act.pasteInto(dir) },
-  { label: '바로 가기로 붙여넣기', icon: FileSymlink, disabled: !act.canPaste(), run: () => void act.pasteLinks(dir) },
-];
+function pasteItems(dir: string): (MenuItem | false)[] {
+  if (locked([dir])) return [];
+  const { paths, text, picture } = core().clipboard;
+  return [
+    { label: '붙여넣기', icon: ClipboardPaste, keys: 'Ctrl+V', disabled: !act.canPaste(), run: () => void act.pasteInto(dir) },
+    paths.length > 0 && { label: '바로 가기로 붙여넣기', icon: FileSymlink, run: () => void act.pasteLinks(dir) },
+    // 표를 복사하면 글자와 그림이 함께 온다. 그냥 붙여넣으면 글자가 들어간다.
+    !paths.length && text && picture && { label: '그림으로 붙여넣기', icon: Image, run: () => void act.pasteInto(dir, true) },
+  ];
+}
 
 const undoItem = (): MenuItem => {
   const { undo } = core().history;

@@ -1,6 +1,7 @@
 /** 사용자가 시키는 일. 메뉴, 단축키, 버튼, 끌어 놓기가 모두 여기를 거친다. */
 
 import type { Connection, Entry, TransferMode } from './bindings/core';
+import { object } from './lib/format';
 import { host, toAppError } from './lib/host';
 import { isShortcut } from './lib/kinds';
 import { explain, explainConnect } from './lib/messages';
@@ -11,10 +12,11 @@ import { changeSettings, connectionOf, core, diskOf, isFavorite, isRemote, useCo
 import { onRenamed, readDir, useDirs } from './state/dirs';
 import { chosenOne, isBeside, isNarrow, usePanel } from './state/panel';
 import { startMeasuring } from './state/places';
+import { closePreview } from './state/preview';
 import { shownList } from './state/shown';
 import {
-  activePane, fold, folder, folderOf, go, goUp, isBesides, isListed, lineOf, openTab, parentPlace, pathOf, pickCount, samePlace, selectFor,
-  setQuery, setSelection, showFlat, step, tabFor, unfold, unfolded, useTabs,
+  activateTab, activePane, activeTab, focusPane, fold, folder, folderOf, go, goUp, isBesides, isListed, lineOf, openTab, parentPlace, pathOf,
+  pickCount, placeOf, samePlace, selectFor, setQuery, setSelection, showFlat, step, tabFor, unfold, unfolded, useTabs,
   type Opening, type Pane, type Place,
 } from './state/tabs';
 import { confirm, notify, openDialog, report, useUi } from './state/ui';
@@ -74,6 +76,18 @@ export async function openShortcutFolder(paneId: string, link: string) {
   const parent = target && parentOf(target.path);
   if (!target?.exists || !parent) return target ? missingTarget(link, target.path) : undefined;
   go(paneId, folder(parent), [target.path]);
+}
+
+/** 이 폴더를 보여 준다. 이미 열어 둔 탭이 있으면 그 탭으로 가고, 없으면 새 탭에 연다. */
+export function showFolder(path: string) {
+  const place = folder(path);
+  const { tabs, panes } = useTabs.getState();
+  const isThere = (id: string) => samePlace(placeOf(panes[id]!), place);
+  const tab = [activeTab(), ...tabs].find((tab) => tab.panes.some(isThere));
+  if (!tab) return void openTab(place);
+  activateTab(tab.id);
+  focusPane(tab.panes.find(isThere)!);
+  closePreview();
 }
 
 export const openWindow = (place: Place) => host.openWindow({ tab: tabFor(place) }).catch(report);
@@ -296,7 +310,7 @@ let copied: Promise<void> = Promise.resolve();
 export const copyFiles = (paths: string[], cut: boolean) => {
   if (!paths.length) return;
   const { clipboard: before } = core();
-  const clipboard = { paths: outermost(paths), cut };
+  const clipboard = { paths: outermost(paths), cut, text: false, picture: false };
   // 대답을 기다리지 않고 적어 둔다. 잘라낸 것이 바로 흐려지고, 연달아 붙여넣을 때 어디에 넣을지도 이것을 보고 정한다.
   useCore.setState({ clipboard });
   // 앞의 것이 끝난 다음에 해야, 연달아 복사했을 때 늘 나중 것이 남는다.
@@ -306,10 +320,29 @@ export const copyFiles = (paths: string[], cut: boolean) => {
   });
 };
 
-/** 연달아 눌러도 방금 복사한 것을 붙여넣는다. */
-export const pasteInto = (dir: string) => void copied.then(() => host.paste(dir)).catch(report);
+/**
+ * 연달아 눌러도 방금 복사한 것을 붙여넣는다. 파일이 아니라 글자나 그림을 복사해 두었으면 파일로 만들어 고른다.
+ * `picture`이면 글자와 함께 복사된 그림을 붙여넣는다.
+ */
+export async function pasteInto(dir: string, picture = false) {
+  const since = pickCount();
+  try {
+    await copied;
+    const path = await host.paste(dir, picture);
+    if (path === null) return;
+    notify(`복사한 ${object(path.endsWith('.png') ? '그림' : '글자')} 파일로 붙여넣었습니다`, undoAction);
+    const pane = activePane();
+    if (samePath(dir, folderOf(pane) ?? '')) backToList(pane);
+    selectWhenListed(dir, [path], since);
+  } catch (error) {
+    report(error);
+  }
+}
 
-export const canPaste = () => core().clipboard.paths.length > 0;
+export function canPaste(): boolean {
+  const { paths, text, picture } = core().clipboard;
+  return paths.length > 0 || text || picture;
+}
 
 export async function pasteLinks(dir: string) {
   await makeLinks(core().clipboard.paths, dir);
@@ -415,14 +448,18 @@ function selectListed(dir: string, paths: string[], since: number): boolean {
   return true;
 }
 
+/** 새로 만든 것은 찾은 결과나 한꺼번에 모은 목록에 나오지 않으므로, 폴더의 목록으로 돌아간다. */
+function backToList(pane: Pane) {
+  if (pane.found?.text) setQuery(pane.id, '');
+  showFlat(pane.id, false);
+}
+
 async function make(dir: string, create: () => Promise<string>) {
   const since = pickCount();
   try {
     const path = await create();
     const pane = activePane();
-    // 새로 만든 것은 찾은 결과나 한꺼번에 모은 목록에 나오지 않으므로, 폴더의 목록으로 돌아간다.
-    if (pane.found?.text) setQuery(pane.id, '');
-    showFlat(pane.id, false);
+    backToList(pane);
     // 트리에서 접혀 있는 폴더 안에 만들었으면 펼쳐서 보여 준다.
     if (shownList(pane.id)?.nodes?.get(dir)?.open === false) await unfold(pane.id, [dir]);
     selectWhenListed(dir, [path], since, () => void startRename(activePane().id, path));
@@ -433,6 +470,15 @@ async function make(dir: string, create: () => Promise<string>) {
 
 export const newFolder = (dir: string) => make(dir, () => asAdmin(dir, (admin) => host.newFolder(dir, admin)));
 export const newFile = (dir: string, ext: string) => make(dir, () => host.newFile(dir, ext));
+
+/** 고른 것을 새 폴더 하나에 넣는다. 한 폴더에 있던 것이면 그 폴더에, 여러 폴더에 흩어져 있던 것이면 보고 있는 폴더에 만든다. */
+export async function newFolderWith(chosen: string[]) {
+  const paths = outermost(chosen);
+  const [first, ...others] = paths.map((path) => parentOf(path) ?? '');
+  const dir = first && others.every((other) => samePath(other, first)) ? first : folderOf(activePane());
+  if (paths.length && dir) await make(dir, () => host.newFolderWith(paths, dir));
+}
+
 export const newShortcut = (dir: string) => void host.newShortcut(dir).catch(report);
 
 /** 권한이 없으면 관리자 권한으로 할지 묻고, 그러자고 하면 Windows의 확인 창을 거쳐 이어서 한다. */

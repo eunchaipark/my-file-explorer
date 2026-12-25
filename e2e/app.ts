@@ -67,6 +67,7 @@ class Host implements Core {
 
   invoke = (window: string, cmd: string, args: Record<string, unknown> = {}) => this.ask({ window, cmd, args });
   file = (path: string, range: string | null) => this.ask({ file: path, range }) as Promise<Reply>;
+  runAgain = (folder: string) => this.ask({ again: folder });
 
   listen(window: string, handle: Listener) {
     this.listeners.set(window, [...(this.listeners.get(window) ?? []), handle]);
@@ -157,6 +158,9 @@ export class App {
   }
 
   invoke = (cmd: string, args: Record<string, unknown> = {}, window = 'w1') => this.host.invoke(window, cmd, args);
+
+  /** 바탕화면이나 다른 프로그램에서 폴더를 연 것처럼, 켜 둔 앱을 다시 실행한다. 폴더를 적지 않으면 Win+E를 누른 것과 같다. */
+  runAgain = (folder = '') => this.host.runAgain(folder);
 
   /** 핵심이 이 종류의 소식을 다음에 알릴 때 그 내용 */
   next = <T>(type: string, window = 'w1') => new Promise<T>((done) => this.host.listen(window, (_, payload) => {

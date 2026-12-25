@@ -1,6 +1,6 @@
 /** 핵심이 보내는 알림을 화면의 상태에 옮긴다. */
 
-import { selectWhenListed, undo } from './actions';
+import { selectWhenListed, showFolder, undo } from './actions';
 import type { CoreEvent, Job } from './bindings/core';
 import { onBuilt, showResults, sinceNow, type Since } from './build';
 import { stripIndex, useDrag } from './drag';
@@ -15,7 +15,7 @@ import { applyTextScale } from './state/scale';
 import {
   activePane, dropFound, followMoved, forgetOrders, gatherAgain, isBesides, isListed, onInsideChanged, receiveTab, type SavedTab,
 } from './state/tabs';
-import { notify, openDialog, useUi } from './state/ui';
+import { notify, openDialog, report, useUi } from './state/ui';
 
 const handled = new Set<number>();
 const failed = new Set<number>();
@@ -123,6 +123,10 @@ function handle(event: CoreEvent) {
       return onMeasured(event.data);
     case 'closing':
       return openDialog({ kind: 'closing' });
+    case 'asked':
+      return openAsked();
+    case 'shelf':
+      return useCore.setState({ shelf: event.data });
     case 'tabOver':
       return useDrag.setState({ stripAt: event.data === null ? null : stripIndex(event.data / devicePixelRatio) });
     case 'tabDrop':
@@ -132,6 +136,9 @@ function handle(event: CoreEvent) {
       return;
   }
 }
+
+/** 바탕화면이나 다른 프로그램에서 연 폴더를 새 탭으로 연다. 이미 열려 있으면 그 탭을 보여 준다. */
+const openAsked = () => void host.askedFolders().then((folders) => folders.forEach(showFolder)).catch(report);
 
 /** 첫 상태를 받기 전에 온 알림. 먼저 읽은 상태가 새 것을 덮지 않게 두었다가 나중에 옮긴다. */
 let early: CoreEvent[] | null = [];
@@ -143,4 +150,5 @@ export function catchUp() {
   const events = early ?? [];
   early = null;
   events.forEach(handle);
+  openAsked();
 }
