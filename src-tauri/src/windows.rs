@@ -24,8 +24,8 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{
-    window::Color, AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Runtime,
-    WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    window::Color, AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalRect, PhysicalSize,
+    Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
 pub const TITLE: &str = "나만의 파일 탐색기";
@@ -202,14 +202,29 @@ fn one_tab(folder: &Path) -> Value {
     json!({ "folder": explorer_core::paths::display(folder) })
 }
 
-/// 원래 창에서 조금 비켜난 자리에 같은 크기로 연다.
+/// 원래 창 옆에 같은 크기로 연다. 원래 창을 최대로 키워 두었으면 새 창도 그렇게 연다.
 pub fn open_beside<R: Runtime>(handle: &AppHandle<R>, beside: Option<&str>, tabs: Value) -> Result<()> {
+    let window = beside.and_then(|label| handle.get_webview_window(label));
+    let frame = window.as_ref().and_then(|window| {
+        let monitor = window.current_monitor().ok().flatten();
+        Some(step_aside(usual_frame(window)?, monitor.as_ref().map(|monitor| monitor.work_area())))
+    });
+    let maximized = window.is_some_and(|window| window.is_maximized().unwrap_or(false));
+    open(handle, Saved { frame, maximized, tabs })
+}
+
+/// 조금 비켜난 자리. `room` 밖으로 넘치면 `room`의 왼쪽 위에 놓는다.
+fn step_aside(frame: Frame, room: Option<&PhysicalRect<i32, u32>>) -> Frame {
     const STEP: i32 = 32;
-    let frame = beside
-        .and_then(|label| handle.get_webview_window(label))
-        .and_then(|window| frame_of(&window))
-        .map(|frame| Frame { x: frame.x + STEP, y: frame.y + STEP, ..frame });
-    open(handle, Saved { frame, maximized: false, tabs })
+    let aside = Frame { x: frame.x + STEP, y: frame.y + STEP, ..frame };
+    let overflows = |room: &&PhysicalRect<i32, u32>| {
+        aside.x + aside.width as i32 > room.position.x + room.size.width as i32
+            || aside.y + aside.height as i32 > room.position.y + room.size.height as i32
+    };
+    match room.filter(overflows) {
+        Some(room) => Frame { x: room.position.x, y: room.position.y, ..frame },
+        None => aside,
+    }
 }
 
 fn open<R: Runtime>(handle: &AppHandle<R>, saved: Saved) -> Result<()> {
@@ -245,9 +260,7 @@ fn open<R: Runtime>(handle: &AppHandle<R>, saved: Saved) -> Result<()> {
             let _ = window.set_position(PhysicalPosition::new(frame.x, frame.y));
             let _ = window.set_size(PhysicalSize::new(frame.width, frame.height));
         }
-        None => {
-            let _ = window.center();
-        }
+        None => settle(&window),
     }
     // 화면을 만들다 멈춰도 창은 나와야 무엇이 잘못됐는지 보이고 닫을 수 있다.
     thread::spawn(move || {
@@ -265,6 +278,22 @@ pub fn set_icon<R: Runtime>(window: &WebviewWindow<R>) {
     platform::set_app_icon(owner(window));
     #[cfg(not(windows))]
     let _ = window;
+}
+
+/// 자리를 기억해 둔 적이 없는 창을 가운데에 놓는다. 화면이 작으면 맨 위의 탭 줄이 화면 밖으로 나가지 않게 줄인다.
+fn settle<R: Runtime>(window: &WebviewWindow<R>) {
+    const MARGIN: u32 = 32;
+    if let (Ok(Some(monitor)), Ok(size)) = (window.current_monitor(), window.inner_size()) {
+        let room = monitor.work_area().size;
+        let fitted = PhysicalSize::new(
+            size.width.min(room.width.saturating_sub(MARGIN)),
+            size.height.min(room.height.saturating_sub(MARGIN)),
+        );
+        if fitted != size {
+            let _ = window.set_size(fitted);
+        }
+    }
+    let _ = window.center();
 }
 
 /// 모니터를 뺀 뒤에도 창을 잡을 수 있게, 탭 줄이 화면 안에 있는지 본다.
@@ -337,6 +366,14 @@ pub fn save_tabs<R: Runtime>(handle: &AppHandle<R>, label: &str, tabs: Value) {
 fn frame_of<R: Runtime>(window: &WebviewWindow<R>) -> Option<Frame> {
     let (at, size) = (window.outer_position().ok()?, window.inner_size().ok()?);
     (size.width > 0 && size.height > 0).then_some(Frame { x: at.x, y: at.y, width: size.width, height: size.height })
+}
+
+/// 창의 자리와 크기. 최대로 키웠거나 내려 둔 창이면 그러기 전의 것
+fn usual_frame<R: Runtime>(window: &WebviewWindow<R>) -> Option<Frame> {
+    if window.is_maximized().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
+        return app(window.app_handle()).windows.open.lock().get(window.label()).and_then(|saved| saved.frame);
+    }
+    frame_of(window)
 }
 
 /// 바뀐 창의 모습을 저장한다.
@@ -607,11 +644,7 @@ pub fn drop_tab<R: Runtime>(
         window.set_position(at).map_err(error)?;
         return Ok(Dropped::WindowMoved);
     }
-    let frame = if window.is_maximized().unwrap_or(false) {
-        app(handle).windows.open.lock().get(source).and_then(|saved| saved.frame)
-    } else {
-        frame_of(&window)
-    };
+    let frame = usual_frame(&window);
     // 배율이 다른 모니터에 놓아도 눈에 보이는 크기는 같게 한다.
     let ratio = scale / window.scale_factor().unwrap_or(scale);
     let size = frame.map_or_else(
@@ -684,5 +717,25 @@ pub fn owner<R: Runtime>(window: &WebviewWindow<R>) -> isize {
     {
         let _ = window;
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_window_steps_aside_but_stays_on_the_screen() {
+        // 왼쪽에 모니터가 하나 더 있고, 작업 표시줄이 아래에 있다.
+        let room = PhysicalRect { position: PhysicalPosition::new(-1920, 0), size: PhysicalSize::new(1920, 1032) };
+        let place = |x, y, width, height| {
+            let frame = step_aside(Frame { x, y, width, height }, Some(&room));
+            assert_eq!((frame.width, frame.height), (width, height));
+            (frame.x, frame.y)
+        };
+        assert_eq!(place(-1800, 100, 1280, 800), (-1768, 132));
+        assert_eq!(place(-1800, 220, 1280, 800), (-1920, 0));
+        assert_eq!(place(-660, 100, 1280, 800), (-1920, 0));
+        assert_eq!(step_aside(Frame { x: 900, y: 900, width: 1280, height: 800 }, None).x, 932);
     }
 }
