@@ -38,6 +38,10 @@ export interface Visit {
   /** 하위 폴더에 든 파일까지 한꺼번에 보는지. 다른 폴더로 가면 풀리고, 뒤로 돌아오면 그대로다. */
   flat?: boolean;
   survey?: Survey;
+  /** 폴더를 정리하는 중이면 그 폴더. 다른 폴더로 가면 그 자리에 남아 있어, 뒤로 돌아오면 고치던 그대로다. */
+  tidy?: string;
+  /** 디스크를 정리하는 중이면 그 디스크. 폴더 정리처럼 뒤로 돌아오면 고르던 그대로다. */
+  clean?: string;
   scroll: number;
   selected: string[];
   cursor: string | null;
@@ -207,10 +211,10 @@ export function restoreTabs(from: unknown) {
   const list = given.tabs?.length ? given.tabs
     : given.tab ? [given.tab]
     : [tabFor(given.folder ? folder(given.folder) : start ? folder(start) : HOME)];
-  // 지난번 탭을 되살릴 때는 접속하지 않는다. 처음 누를 때 이어진다. 살펴보던 용량도 켤 때마다 다시 세지 않는다.
+  // 지난번 탭을 되살릴 때는 접속하지 않는다. 처음 누를 때 이어진다. 살펴보던 용량을 켤 때마다 다시 세거나, 정리하던 곳을 다시 뒤지지도 않는다.
   const quiet = !given.tab && !given.folder;
   const rested = (tab: SavedTab): SavedTab => ({
-    ...tab, panes: tab.panes.map((pane) => ({ ...pane, visits: pane.visits.map((item) => ({ ...item, survey: undefined })) })),
+    ...tab, panes: tab.panes.map((pane) => ({ ...pane, visits: pane.visits.map((item) => ({ ...item, survey: undefined, tidy: undefined, clean: undefined })) })),
   });
   list.forEach((tab, index) => insertTab(quiet ? rested(tab) : tab, index, index === (given.active ?? 0), quiet));
 
@@ -261,7 +265,7 @@ export const alongside = (pane: Pane): string[] => {
 
 function watchShown() {
   const panes = Object.values(state().panes);
-  const whole = panes.filter(isFlat).map(folderOf).filter((path) => path !== null);
+  const whole = panes.filter((pane) => isFlat(pane) || tidyOf(pane) !== undefined).map(folderOf).filter((path) => path !== null);
   const open = panes.map(pathOf).filter((path) => path !== null);
   const others = panes.flatMap(alongside);
   // 홈이나 찾은 결과에서 미리 보는 파일은 들어 있는 폴더를 열어 두지 않았어도 바뀌면 알아야 한다.
@@ -461,7 +465,8 @@ function arrive(pane: Pane, at: number, visits: Visit[], motion: Pane['motion'])
 export function go(paneId: string, place: Place, select: string[] = [], along = false) {
   const before = state().panes[paneId];
   if (!before) return;
-  if (samePlace(placeOf(before), place)) {
+  // 정리하던 곳을 사이드바에서 누르면 그곳의 목록으로 간다.
+  if (samePlace(placeOf(before), place) && !isWorking(before)) {
     // 같은 폴더를 다시 누르면 새로 읽기만 한다.
     if (before.preview) setPreview(paneId, false);
     if (before.found?.text || before.query) setQuery(paneId, '');
@@ -543,8 +548,9 @@ export function followMoved(moved: [string, string][]) {
       const path = relocate(item.place.path);
       const columns = item.columns && relocate(item.columns);
       const survey = item.survey && { ...item.survey, root: relocate(item.survey.root) };
-      const same = path === item.place.path && columns === item.columns && survey?.root === item.survey?.root;
-      return same ? item : { ...item, place: folder(path), columns, survey };
+      const [tidy, clean] = [item.tidy && relocate(item.tidy), item.clean && relocate(item.clean)];
+      const same = path === item.place.path && columns === item.columns && survey?.root === item.survey?.root && tidy === item.tidy && clean === item.clean;
+      return same ? item : { ...item, place: folder(path), columns, survey, tidy, clean };
     });
     const selected = [...pane.selected].map(relocate);
     const open = pane.open.map(relocate);
@@ -590,11 +596,17 @@ const plainer = new WeakMap<FolderView, FolderView>();
 export const isFlat = (pane: Pane) => pane.visits[pane.at]!.flat === true;
 /** 용량을 살펴보는 중이면 그 방식. 그 안에서 이름으로 찾은 것을 보는 동안에는 없다. */
 export const surveyOf = (pane: Pane): Survey | undefined => (pane.found ? undefined : pane.visits[pane.at]!.survey);
+/** 폴더를 정리하는 중이면 그 폴더. 이때는 목록 대신 정리한 뒤의 모습이 나와 있다. */
+export const tidyOf = (pane: Pane): string | undefined => pane.visits[pane.at]!.tidy;
+/** 디스크를 정리하는 중이면 그 디스크. 이때는 목록 대신 지울 수 있는 것이 나와 있다. */
+export const cleanOf = (pane: Pane): string | undefined => pane.visits[pane.at]!.clean;
+/** 폴더나 디스크를 정리하느라 그곳의 목록이 나와 있지 않은지 */
+export const isWorking = (pane: Pane) => tidyOf(pane) !== undefined || cleanOf(pane) !== undefined;
 /** 한 폴더가 아니라 여러 폴더에 흩어진 것을 보는 중인지 */
 export const isScattered = (pane: Pane) => pane.found !== null || isFlat(pane) || surveyOf(pane)?.largest === true;
 const hasShape = (mode: ViewMode) => mode === 'tree' || mode === 'columns';
 /** 폴더에 정해 둔 모양이 트리나 단이라도 그렇게 놓지 않는지 */
-const isPlain = (pane: Pane) => isScattered(pane) || surveyOf(pane) !== undefined;
+const isPlain = (pane: Pane) => isScattered(pane) || surveyOf(pane) !== undefined || isWorking(pane);
 
 const ranked = new WeakMap<Order, { own: FolderView; view: FolderView }>();
 
@@ -842,7 +854,7 @@ export function setQuery(paneId: string, query: string) {
 export function searchDeep(paneId: string) {
   const pane = state().panes[paneId];
   const text = pane?.query.trim();
-  if (!pane || !text || isFlat(pane) || ['trash', 'network'].includes(placeOf(pane).kind)) return;
+  if (!pane || !text || isFlat(pane) || isWorking(pane) || ['trash', 'network'].includes(placeOf(pane).kind)) return;
   scrolls.set(paneId, 0);
   change(paneId, { ...UNPICKED, motion: 'fade' });
   void gather(paneId, text);
@@ -852,7 +864,7 @@ export function searchDeep(paneId: string) {
 function lookAs(pane: Pane, how: Pick<Visit, 'flat' | 'survey'>, more: Partial<Pane> = {}) {
   stopSearch(pane);
   scrolls.set(pane.id, 0);
-  const now: Visit = { ...pane.visits[pane.at]!, flat: undefined, survey: undefined, ...how };
+  const now: Visit = { ...pane.visits[pane.at]!, flat: undefined, survey: undefined, tidy: undefined, clean: undefined, ...how };
   change(pane.id, { visits: pane.visits.with(pane.at, now), query: '', found: null, ...UNPICKED, preview: false, motion: 'fade', ...more });
 }
 
@@ -895,6 +907,42 @@ export function endSurvey(paneId: string) {
 export function leaveSurvey(paneId: string) {
   const pane = state().panes[paneId];
   if (pane) change(paneId, { visits: pane.visits.with(pane.at, { ...pane.visits[pane.at]!, survey: undefined }), motion: 'fade' });
+}
+
+// ── 정리하기 ──────────────────────────────────────────────────
+
+/** `path`를 정리하는 화면을 연다. 보던 목록은 지나온 자리에 남아, 뒤로 가면 그대로다. */
+function openWork(paneId: string, path: string, work: 'tidy' | 'clean') {
+  const before = state().panes[paneId];
+  if (!before) return;
+  const now = before.visits[before.at]![work];
+  if (now !== undefined && samePath(now, path)) return;
+  const pane = leave(before);
+  const visits = [...pane.visits.slice(0, pane.at + 1), { ...visit(folder(path)), [work]: path }];
+  arrive(pane, visits.length - 1, visits, 'forward');
+}
+
+/** 폴더를 정리한 모습 */
+export const openTidy = (paneId: string, path: string) => openWork(paneId, path, 'tidy');
+/** 디스크에서 지울 수 있는 것 */
+export const openClean = (paneId: string, disk: string) => openWork(paneId, disk, 'clean');
+
+/**
+ * 폴더 정리를 끝낸다. 이미 바꾼 모습으로 되돌아가지 않도록 지나온 자리에서도 모두 지운다.
+ * 보던 곳으로 돌아가되, `stays`면 정리한 폴더의 목록을 보여 준다.
+ */
+export function endTidy(paneId: string, stays = false) {
+  const pane = state().panes[paneId];
+  const root = pane && tidyOf(pane);
+  if (!pane || root === undefined) return;
+  const ours = ({ tidy }: Visit) => tidy !== undefined && samePath(tidy, root);
+  const before = pane.visits.slice(0, pane.at).filter((item) => !ours(item));
+  const after = pane.visits.slice(pane.at + 1).filter((item) => !ours(item));
+  const last = before.at(-1);
+  const here = last && samePlace(last.place, folder(root)) && !last.survey;
+  // 정리한 폴더의 목록에서 왔으면 거기로, 다른 곳에서 왔으면 그 폴더로 들어간 것처럼 이어 간다.
+  if (last && (here || !stays)) return arrive(pane, before.length - 1, [...before, ...after], stays ? 'fade' : 'back');
+  arrive(pane, before.length, [...before, visit(folder(root)), ...after], 'fade');
 }
 
 /** 한꺼번에 보려고 모은 것. 다른 폴더에 다녀오면 새로 모으는 동안 이것을 보여 준다. 수만 개가 들기도 해서 두 곳만 기억한다. */

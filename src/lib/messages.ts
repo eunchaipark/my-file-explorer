@@ -1,6 +1,7 @@
 /** 문제가 생겼을 때 보여 줄 말. 무엇이 안 되는지 한 줄로 적는다. */
 
 import type { AppError, Job } from '../bindings/core';
+import { doneText } from './clean';
 import { count, quoted, toward, withAnd } from './format';
 import { computerOf, isLinux, nameOf, serverOf } from './paths';
 
@@ -117,10 +118,12 @@ const VERB: Record<Job['kind'], [doing: string, done: string]> = {
   redo: ['다시 실행 중', '다시 실행했습니다'],
   build: ['만드는 중', '만들었습니다'],
   bundle: ['묶는 중', '묶었습니다'],
+  tidy: ['정리 중', '정리했습니다'],
+  clean: ['비우는 중', '비웠습니다'],
 };
 
-/** 되돌리기와 다시 실행은 무엇을 했는지 이름 대신 일로 말한다. */
-const isPlain = (job: Job) => job.kind === 'undo' || job.kind === 'redo';
+/** 되돌리기와 다시 실행은 무엇을 했는지 이름 대신 일로 말한다. 디스크 정리는 여러 곳의 것을 한꺼번에 비워서 부를 이름이 없다. */
+const isPlain = (job: Job) => job.kind === 'undo' || job.kind === 'redo' || job.kind === 'clean';
 
 /** 진행 막대에 적는 말. ‘4개’와 ‘복사 중’. 하나뿐이면 앞의 것은 이름이라 길면 가운데를 줄인다. */
 export function doing(job: Job): [what: string, doing: string] {
@@ -149,8 +152,10 @@ export function doing(job: Job): [what: string, doing: string] {
 /** 끝난 뒤의 알림. ‘3개 항목을 휴지통으로 옮겼습니다’ */
 export function finished(job: Job): string {
   const verb = VERB[job.kind][1];
-  if (isPlain(job)) return verb;
+  if (job.cleaned && (job.phase !== 'cancelled' || job.cleaned.freed || job.cleaned.moved)) return doneText(job.cleaned);
+  if (isPlain(job) && job.kind !== 'clean') return verb;
   if (job.phase === 'cancelled') return '작업을 그만두었습니다';
+  if (job.kind === 'tidy') return `‘${job.firstName.normalize('NFC')}’ 폴더를 ${verb}`;
   if (job.kind === 'bundle') return `${quoted(nameOf(job.results[0] ?? '').normalize('NFC'), toward)} ${verb}`;
   const what = job.count === 1 ? `‘${job.firstName.normalize('NFC')}’` : `${count(job.count)}개`;
   return `${what} 항목을 ${verb}`;

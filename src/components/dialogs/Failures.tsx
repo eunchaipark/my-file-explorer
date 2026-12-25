@@ -37,26 +37,28 @@ export function Failures({ id }: { id: number }) {
   };
   const done = job.filesDone;
   const bundling = job.kind === 'bundle';
+  // 디스크 정리에서 찾은 뒤에 바뀐 것은 다시 해도 지우지 않는다.
+  const changed = job.kind === 'clean' && failures.every((failure) => failure.error.code === 'verifyFailed');
   const body = bundling ? (failures.some((failure) => isUnread(job, failure)) ? '읽을 수 없는 파일이 있어 zip을 만들지 않았습니다.' : undefined)
     : has('noRecycleBin') ? '휴지통에 넣을 수 없는 위치입니다. 완전히 삭제하면 되돌릴 수 없습니다.'
     : done > 0 ? `${count(done)}개는 끝났습니다.` : undefined;
   return (
     <Dialog
-      title={bundling ? '묶지 못했습니다' : `${count(failures.length)}개를 처리하지 못했습니다`}
+      title={bundling ? '묶지 못했습니다' : `${count(failures.length)}개를 ${changed ? '그대로 두었습니다' : '처리하지 못했습니다'}`}
       body={body}
       onClose={closeDialog}
-      footer={
+      footer={changed ? <Button kind="primary" autoFocus onClick={run(dismiss)}>확인</Button> : (
         <>
           <Button onClick={run(dismiss)}>{bundling ? '닫기' : '건너뛰기'}</Button>
           {has('noRecycleBin') ? <Button kind="danger" onClick={run(deleteForever)}>완전히 삭제</Button>
-            : has('accessDenied') && core().onWindows && !bundling && !failures.some((failure) => isRemote(failure.path)) ? (
+            : has('accessDenied') && core().onWindows && !bundling && job.kind !== 'clean' && !failures.some((failure) => isRemote(failure.path)) ? (
               <>
                 <Button onClick={run(() => host.retryJob(id))}>다시 시도</Button>
                 <Button kind="primary" autoFocus onClick={run(() => host.elevateJob(id))}>관리자 권한으로 계속</Button>
               </>
             ) : <Button kind="primary" autoFocus onClick={run(() => host.retryJob(id))}>다시 시도</Button>}
         </>
-      }
+      )}
     >
       {failures.slice(0, MOST).map((failure, i) => (
         <div key={i} className="failure">

@@ -36,7 +36,7 @@ describe('센 크기를 목록에 맞추기', () => {
 it('차례는 두고 내용만 바꾸며, 없어진 것은 빼고 새것은 끝에 놓는다', () => {
   const before = ['가', '나', '다'].map((name) => make(name));
   const now = [make('라', { size: 9 }), make('다', { size: 5 }), make('가', { size: 1 })];
-  const next = inOrderOf(before, now);
+  const next = inOrderOf(before, now, ({ path }) => path);
   expect(names(next)).toEqual(['가', '다', '라']);
   expect(next[1]!.size).toBe(5);
 });

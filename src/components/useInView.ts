@@ -21,6 +21,8 @@ export interface Long {
 
 /** 그릴 줄. `to`번째는 들어가지 않는다. */
 type Span = readonly [from: number, to: number];
+/** 스크롤한 자리를 알린다. `changes`는 곧이어 줄도 바뀐다는 뜻이다. 그때 새 자리에서 한 번만 그리고, 그때까지 보이던 줄은 그대로 둔다. */
+export type Look = (at: number, changes?: boolean) => void;
 
 /** 가는 쪽과 지나온 쪽에 더 그려 두는 만큼. 보이는 길이에 견준 것이다. */
 const AHEAD = 0.6;
@@ -53,7 +55,7 @@ export const isRolling = () => performance.now() - movedAt < 150;
  * 그릴 줄과, 스크롤할 때마다 불러 줄 것을 돌려준다. `from`은 처음에 스크롤해 둘 자리다.
  * `to`는 이번에 스크롤을 옮길 자리다. 옮긴 다음에 그리면 잠깐 비어 보이므로 미리 알려 준다.
  */
-export function useInView(long: Long, { from = 0, to = null }: { from?: number; to?: number | null } = {}): [Span, (at: number) => void] {
+export function useInView(long: Long, { from = 0, to = null }: { from?: number; to?: number | null } = {}): [Span, Look] {
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const now = useRef({ long, at: from, back: false, span: [0, 0] as Span }).current;
   // 옮길 자리는 목록에서 새로 받았을 때 한 번만 쓴다. 스크롤해서 다시 그릴 때도 쓰면 떠나온 자리를 그려서, 보는 데가 빈다.
@@ -64,11 +66,10 @@ export function useInView(long: Long, { from = 0, to = null }: { from?: number; 
   if (now.long.starts !== long.starts || now.span[1] === 0) now.span = spanOf(long, now.at, SPARE);
   else if (!holds(now.span, spanOf(long, now.at, SPARE))) now.span = now.back ? spanOf(long, now.at, AHEAD, BEHIND) : spanOf(long, now.at, BEHIND, AHEAD);
   now.long = long;
-  const look = (at: number) => {
+  const look: Look = (at, changes = false) => {
     movedAt = performance.now();
-    if (at === now.at) return;
-    now.back = at < now.at;
-    now.at = at;
+    if (at !== now.at) [now.at, now.back] = [at, at < now.at];
+    if (changes) return;
     // 벌써 빈 데가 보일 만큼 멀리 왔으면 이번 장면에 그리고, 아직 남았으면 틈이 날 때 그린다.
     if (!holds(now.span, spanOf(now.long, at))) flushSync(redraw);
     else if (!holds(now.span, spanOf(now.long, at, SPARE))) redraw();

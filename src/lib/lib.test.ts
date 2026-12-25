@@ -99,6 +99,13 @@ describe('적는 방법', () => {
       '엑셀로', '워드로', '한글로', '메모장으로', '그림판으로', 'PowerPoint로', 'Chrome으로', 'Edge로', 'Visual Studio Code로',
     ]);
     expect([object('파일'), object('폴더')]).toEqual(['파일을', '폴더를']);
+    const closed = ['노래.mp3', '자료.zip', '자료.ZIP', 'page.html', '사진.jpeg', '계약서.doc', 'KakaoTalk', 'Facebook', 'Slack', 'Internet', 'Photoshop', 'backup', 'app', 'web', 'Music', 'Setting', 'Google', 'type', 'M', '사진 (1)'];
+    const open = [
+      '바다.jpg', '로고.png', '계약서.hwp', '보고서.pdf', '메모.txt', '영상.mp4', '일정.xlsx', '설치.exe', '표.csv', '앱.apk', 'Downloads', 'OneDrive', 'GitHub', 'YouTube', 'Sheet', 'Word', 'log', 'PC', 'IP', 'USB', 'v2', 'A', '새 폴더 (2)', '회의'.normalize('NFD'),
+    ];
+    expect(closed.filter((word) => object(word) !== `${word}을`)).toEqual([]);
+    expect(open.filter((word) => object(word) !== `${word}를`)).toEqual([]);
+    expect(['HR', '사진 (1)', '사진.jpeg', '문서'].map(toward)).toEqual(['HR로', '사진 (1)로', '사진.jpeg으로', '문서로']);
   });
 });
 

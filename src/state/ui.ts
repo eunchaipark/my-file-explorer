@@ -19,6 +19,8 @@ export interface At {
   y: number;
   width?: number;
   height?: number;
+  /** 버튼의 오른쪽 끝이 아니라 왼쪽 끝에 맞춘다. 고른 것이 적힌 버튼은 적힌 말과 메뉴의 말이 나란해야 읽기 쉽다. */
+  start?: boolean;
 }
 
 export interface OpenMenu {

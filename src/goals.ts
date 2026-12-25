@@ -135,14 +135,14 @@ function* everyItem(entries: MenuEntry[], over: MenuItem[] = []): Generator<{ it
 export async function thingsToDo(): Promise<Goal[]> {
   const goals = new Map<string, Goal>();
   for (const { on, entries } of await commands()) {
-    for (const { item: { label, icon, keys, checked, run }, over } of everyItem(entries)) {
+    for (const { item: { label, icon, keys, checked, run, also = [] }, over } of everyItem(entries)) {
       const parent = over.at(-1);
       const name = parent && !label.includes(parent.label) ? `${parent.label}: ${label}` : label;
       const key = `command ${on} ${name}`;
       // 메뉴 두 곳에 함께 있는 것
       if (goals.has(key)) continue;
       goals.set(key, {
-        key, name, verb: parent?.folders ? parent.label : undefined, also: [], over: over.map((item) => item.label),
+        key, name, verb: parent?.folders ? parent.label : undefined, also, over: over.map((item) => item.label),
         icon: checked ? Check : (icon ?? parent?.icon ?? over[0]?.icon ?? SquareChevronRight),
         note: on || (keys ?? ''), source: '명령', count: 0, last: 0, run: () => run!(),
       });

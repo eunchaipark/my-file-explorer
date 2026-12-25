@@ -128,6 +128,12 @@ export function placeName(state: Named, path: string): string {
   return named?.name ?? nameOf(path).normalize('NFC');
 }
 
+/** 어디인지 짧게. 문서나 다운로드처럼 이름이 있는 곳에서부터 적는다. ‘다운로드 › 여행’ */
+export function shortPlace(state: CoreState, path: string): string {
+  const from = startOf(state, path);
+  return trail(state, path).filter((crumb) => isInside(crumb.path, from)).map(({ name }) => name).join(' › ');
+}
+
 /** 이 경로가 있는 연결. 안쪽 폴더를 따로 등록했으면 더 안쪽 것이다. */
 export const connectionOf = (state: Pick<CoreState, 'connections'>, path: string): Connection | undefined =>
   state.connections.filter((item) => isInside(path, item.path)).sort((a, b) => b.path.length - a.path.length)[0];

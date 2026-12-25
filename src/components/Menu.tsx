@@ -191,7 +191,7 @@ function SubPopup({ items, swapped, onEnter, replaced }: SubProps) {
 }
 
 function Popup({ at, items }: OpenMenu) {
-  const { width, height } = at;
+  const { width, height, start } = at;
   const box = useLeave<HTMLDivElement>('roll');
   return (
     <DropdownMenu.Content
@@ -199,7 +199,7 @@ function Popup({ at, items }: OpenMenu) {
       className="menu"
       // 누른 자리에서 열 때는 아래가 모자라면 위로 밀어 올린다.
       side={height ? 'bottom' : 'right'}
-      align={width ? 'end' : 'start'}
+      align={width && !start ? 'end' : 'start'}
       sideOffset={height ? 4 : 0}
       collisionPadding={8}
       {...watchInput}

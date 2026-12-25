@@ -4,7 +4,7 @@ import { ArrowDown, ChevronDown, ChevronsDownUp, ChevronsUpDown } from 'lucide-r
 import { Popover } from 'radix-ui';
 import { useEffect, useRef, type ReactNode } from 'react';
 import * as act from '../actions';
-import type { FolderView, SortKey } from '../bindings/core';
+import type { FolderView } from '../bindings/core';
 import { host } from '../lib/host';
 import { useLeave, useSoftChange } from '../lib/motion';
 import { samePath } from '../lib/paths';
@@ -111,7 +111,7 @@ interface ChoicesProps<T extends string> {
   side?: ReactNode;
 }
 
-function Choices<T extends SortKey | 'none'>({ label, value, options, onChange, side }: ChoicesProps<T>) {
+export function Choices<T extends string>({ label, value, options, onChange, side }: ChoicesProps<T>) {
   return (
     <section>
       <header><h4>{label}</h4>{side}</header>

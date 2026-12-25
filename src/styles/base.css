@@ -125,12 +125,15 @@ input::-ms-reveal, input::-ms-clear { display: none; }
   border: 1px solid var(--text-tertiary);
   border-radius: var(--radius-xs);
   background: var(--bg-surface);
-  color: var(--on-accent);
   transition: background var(--t-hover), border-color var(--t-hover), opacity var(--t-hover);
 }
-.check > svg { opacity: 0; scale: 0.6; transition: opacity var(--t-hover), scale var(--t-move) var(--ease); }
+/* 목록의 아이콘은 줄마다 색이 달라서, 그 색을 물려받지 않게 선의 색으로 적는다. */
+.check > svg { opacity: 0; scale: 0.6; stroke: var(--on-accent); transition: opacity var(--t-hover), scale var(--t-move) var(--ease); }
+.check > svg > path { transition: d var(--t-hover) var(--ease); }
 .check:is([data-state="checked"], [data-state="indeterminate"]) { border-color: var(--accent); background: var(--accent); }
 .check:is([data-state="checked"], [data-state="indeterminate"]) > svg { opacity: 1; scale: 1; }
+/* 일부만 고른 것은 가로줄로 */
+.check[data-state="indeterminate"] > svg > path { d: path("M19 12L12 12L5 12"); }
 
 /* 고르는 버튼을 한데 묶은 것. 고른 것의 바탕은 버튼 사이를 미끄러져 다닌다. */
 .segmented {

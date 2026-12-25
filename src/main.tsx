@@ -8,6 +8,8 @@ import './styles/list.css';
 import './styles/home.css';
 import './styles/overlay.css';
 import './styles/jump.css';
+import './styles/tidy.css';
+import './styles/clean.css';
 import './styles/preview.css';
 
 import { createRoot } from 'react-dom/client';

@@ -42,12 +42,12 @@ export function countedIn(entries: Entry[], items: SizedItem[], done: boolean): 
 }
 
 /** 차례는 `before`대로 두고 내용만 `now`의 것으로 바꾼다. 없어진 것은 빼고, 새로 생긴 것은 끝에 놓는다. */
-export function inOrderOf(before: readonly Entry[], now: readonly Entry[]): Entry[] {
-  const left = new Map(now.map((entry) => [entry.path, entry]));
-  const kept = before.flatMap(({ path }) => {
-    const entry = left.get(path);
-    left.delete(path);
-    return entry ? [entry] : [];
+export function inOrderOf<T>(before: readonly T[], now: readonly T[], keyOf: (one: T) => unknown): T[] {
+  const left = new Map(now.map((one) => [keyOf(one), one]));
+  const kept = before.flatMap((old) => {
+    const [key, one] = [keyOf(old), left.get(keyOf(old))];
+    left.delete(key);
+    return one === undefined ? [] : [one];
   });
   return [...kept, ...left.values()];
 }

@@ -12,6 +12,7 @@ import type {
   BuildPlan,
   BundleExtras,
   BundlePlan,
+  CleanView,
   Connection,
   ConnectionDraft,
   CoreEvent,
@@ -38,6 +39,9 @@ import type {
   TableHits,
   TableInfo,
   TableOptions,
+  TidyDetail,
+  TidyLook,
+  TidyPlan,
   TableRow,
   TableSum,
   TextPart,
@@ -112,6 +116,26 @@ export const host = {
   surveyReread: (id: number, dir: string) => invoke<void>('survey_reread', { id, dir }),
   surveyPause: (id: number, paused: boolean) => invoke<void>('survey_pause', { id, paused }),
   surveyForget: (id: number) => invoke<void>('survey_forget', { id }),
+
+  // 폴더 정리. `root` 안의 자리는 모두 `root`에서부터 `/`로 이어 적은 것이다.
+  tidyLook: (id: number, root: string) => ask<TidyLook>('tidy_look', { id, root }),
+  /** 이름을 짓는 데 쓸, 파일 안에 적힌 것. 차례는 `paths`와 같다. */
+  tidyDetails: (id: number, root: string, paths: string[]) => invoke<TidyDetail[]>('tidy_details', { id, root, paths }),
+  /** 크기가 같은 파일 가운데 내용까지 똑같은 것끼리 */
+  tidySame: (id: number, root: string, paths: string[]) => invoke<string[][]>('tidy_same', { id, root, paths }),
+  tidy: (root: string, plan: TidyPlan) => ask<void>('tidy', { root, plan }),
+
+  // 디스크 정리. 지울 때는 찾아 준 것의 번호만 보낸다.
+  cleanStart: (id: number, disk: string) => invoke<void>('clean_start', { id, disk }),
+  /** `since` 뒤로 달라진 것. 찾는 중이면 잠깐 기다렸다가 온다. 핵심이 이미 버렸으면 null이다. */
+  cleanLook: (id: number, since: number) => invoke<CleanView | null>('clean_look', { id, since }),
+  /** 찾은 것이 아직 그대로인지 다시 보게 한다. 달라진 것은 `cleanLook`으로 가져온다. */
+  cleanRecheck: (id: number) => invoke<void>('clean_recheck', { id }),
+  cleanForget: (id: number) => invoke<void>('clean_forget', { id }),
+  clean: (id: number, picks: number[]) => invoke<void>('clean', { id, picks }),
+  openStorageSettings: () => invoke<void>('open_storage_settings'),
+  openDriveOptimizer: () => invoke<void>('open_drive_optimizer'),
+
   /** 하위 폴더까지 찾기 시작하고 먼저 찾은 것을 받는다. 다 찾은 것이 아니면 `searchMore`로 이어서 받는다. `text`가 비어 있으면 파일을 모두 모은다. */
   search: (id: number, root: string, text: string, includeHidden: boolean) =>
     ask<SearchProgress>('search_in', { id, root, text, includeHidden }),

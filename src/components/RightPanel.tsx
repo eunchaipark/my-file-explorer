@@ -8,11 +8,12 @@ import { diskIcon, isProgram, kindOf } from '../lib/kinds';
 import { useSoftChange } from '../lib/motion';
 import { extOf, nameOf, parentOf, samePath } from '../lib/paths';
 import { openConnectionMenu, openDiskMenu, openPanelMenu } from '../menus';
+import { canClean } from '../state/clean';
 import { connectionOf, placeName, shownName, useCore } from '../state/core';
 import { chosenOne, usePanel } from '../state/panel';
 import { programsOf, startMeasuring, stopMeasuring, useMeasured, useProgramNames } from '../state/places';
 import { canSurvey, seenBy, useSurvey } from '../state/survey';
-import { activePane, activeTab, folder, go, openSurvey, pathOf, previewed, useTabs } from '../state/tabs';
+import { activePane, activeTab, folder, go, openClean, openSurvey, pathOf, previewed, useTabs } from '../state/tabs';
 import { useUi, type At } from '../state/ui';
 import { isNarrow } from '../state/widths';
 import { Bar, Button, FileIcon, levelOf, LevelText } from './parts';
@@ -105,9 +106,10 @@ function DiskCard({ disk, icon: Icon, first, onMenu }: DiskCardProps) {
       <div className="disk-note">사용 가능</div>
       <Bar value={used / disk.total} level={level} label={`${disk.name} 사용량`} />
       <div className="disk-total"><span>사용 {diskSize(used)}</span><span>전체 {diskSize(disk.total)}</span></div>
-      {canSurvey(disk.path) && (
-        <button type="button" className="link" onClick={() => openSurvey(activePane().id, disk.path)}>용량 살펴보기</button>
-      )}
+      <div className="disk-links">
+        {canSurvey(disk.path) && <button type="button" className="link" onClick={() => openSurvey(activePane().id, disk.path)}>용량 살펴보기</button>}
+        {canClean(disk.path) && <button type="button" className="link" onClick={() => openClean(activePane().id, disk.path)}>디스크 정리</button>}
+      </div>
     </div>
   );
 }

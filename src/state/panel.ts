@@ -6,8 +6,9 @@
  */
 
 import { create } from 'zustand';
+import { isMark } from '../lib/clean';
 import { core, useCore } from './core';
-import { activePane, activeTab, lineOf, placeOf, useTabs } from './tabs';
+import { activePane, activeTab, lineOf, placeOf, tidyOf, useTabs } from './tabs';
 import { useUi } from './ui';
 import { isNarrow, useWidths } from './widths';
 
@@ -29,8 +30,11 @@ const LINGERS = 150;
 export function chosenOne(tabs = useTabs.getState()): string | null {
   if (!tabs.tabs.length) return null;
   const pane = activePane(tabs);
-  if (!pane.selected.size || ['trash', 'network'].includes(placeOf(pane).kind)) return null;
-  return pane.cursor !== null && pane.selected.has(pane.cursor) ? pane.cursor : [...pane.selected].at(-1)!;
+  // 폴더를 정리하는 동안에는 그림과 이름을 나란히 놓을 자리가 있어야 한다.
+  if (!pane.selected.size || ['trash', 'network'].includes(placeOf(pane).kind) || tidyOf(pane) !== undefined) return null;
+  const path = pane.cursor !== null && pane.selected.has(pane.cursor) ? pane.cursor : [...pane.selected].at(-1)!;
+  // 디스크 정리에서 고른 것 가운데 미리 볼 만한 것은 내 파일뿐이다.
+  return isMark(path) ? null : path;
 }
 
 export const useBeside = () => {

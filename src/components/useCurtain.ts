@@ -9,13 +9,23 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 import type { Entry } from '../bindings/core';
 import { glide } from '../lib/glide';
-import { stripSize, type Layout } from '../lib/layout';
 import { PANEL, play, shade, still } from '../lib/motion';
 import { openingOf, type Opening } from '../state/tabs';
 import { lineAt } from './useInView';
 
+/** 줄이 놓인 자리. `count`가 0이면 묶음의 제목처럼 이름만 있는 줄이다. */
+interface Rows {
+  mode: string;
+  sideways: boolean;
+  /** 줄 하나의 높이 */
+  row: number;
+  strips: readonly { label: string | null; from: number; count: number }[];
+  /** 줄마다 시작하는 자리. 마지막은 전체 길이다. */
+  starts: readonly number[];
+}
+
 interface Lines {
-  layout: Layout;
+  layout: Rows;
   entries: Entry[];
   /** 무엇을 펼쳐 두었는지. 이것이 바뀌었을 때만 움직인다. */
   open: string;
@@ -53,7 +63,7 @@ function firstChange(a: Lines, b: Lines): number {
   return at;
 }
 
-const heightOf = ({ starts }: Layout, to = starts.length - 1) => starts[to]!;
+const heightOf = ({ starts }: Rows, to = starts.length - 1) => starts[to]!;
 
 /** 화면에 있는 줄 가운데 `from`번째부터 `to`번째 앞까지를 베낀 것 */
 const copy = (rows: HTMLElement, from: number, to: number) =>
@@ -126,10 +136,10 @@ export function useCurtain(
     const seen = { top: view.scrollTop + roof - list.offsetTop, bottom: view.scrollTop + view.clientHeight - list.offsetTop };
     // 줄이 줄어 스크롤이 당겨졌으면 목록 전체도 그만큼 미끄러져 내려온다.
     const pulled = Math.max(made.scrolled - view.scrollTop, 0);
-    // 화면 맨 아래의 폴더를 펼쳤으면 안에 든 것이 보이게 올린다. 그 폴더가 위로 사라질 만큼 올리지는 않는다.
+    // 화면 맨 아래의 폴더나 묶음을 펼쳤으면 안에 든 것이 보이게 올린다. 그것이 위로 사라질 만큼 올리지는 않는다.
     const peek = layout.row * PEEK;
-    const hidden = Math.min(start + Math.min(height, peek) - seen.bottom, start - stripSize(layout, from - 1) - seen.top);
-    if (opening?.paths.size === 1 && hidden > 0) glide(view, view.scrollTop + hidden);
+    const hidden = Math.min(start + Math.min(height, peek) - seen.bottom, layout.starts[from - 1]! - seen.top);
+    if (adds && (!opening || opening.paths.size === 1) && hidden > 0) glide(view, view.scrollTop + hidden);
 
     // 올리는 중에 새로 보일 자리까지 덮는다.
     const room = adds ? Math.min(seen.bottom + peek, heightOf(layout)) - start : seen.bottom - start + pulled;

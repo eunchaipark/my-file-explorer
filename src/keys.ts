@@ -5,13 +5,17 @@ import type { ViewMode } from './bindings/core';
 import { glide, heading } from './lib/glide';
 import { appWindow } from './lib/host';
 import { findLabel } from './lib/preview';
+import { openCleanMenu, openFinding, ownPaths, previewFinding, selectKind, stepKind, turnRows } from './clean';
 import { openListMenu, openPreviewMenu, refresh, selectAll, VIEW_MODES } from './menus';
+import { startClean } from './state/clean';
 import { core } from './state/core';
 import { closePreview, isPreviewing, openPreview, stepPreview, useViewer } from './state/preview';
 import { focusList, shownList } from './state/shown';
 import * as tabs from './state/tabs';
+import { applyTidy, redoWish, undoWish } from './state/tidy';
 import { expandTo } from './state/tree';
-import { useUi } from './state/ui';
+import { useUi, type At } from './state/ui';
+import { editRow, leaveRows, openRowMenu } from './tidy';
 
 type Run = (event: KeyboardEvent) => void;
 
@@ -22,6 +26,7 @@ const isTrash = () => tabs.placeOf(pane()).kind === 'trash';
 const isHome = () => tabs.placeOf(pane()).kind === 'home';
 /** 네트워크의 컴퓨터나 공유 폴더는 열기만 한다. */
 const isNetwork = () => tabs.placeOf(pane()).kind === 'network';
+const isWorking = () => tabs.isWorking(pane());
 
 /** 어디에서나 되는 것. 글자를 치는 중에도 된다. */
 const ANYWHERE: Record<string, Run> = {
@@ -42,14 +47,14 @@ const ANYWHERE: Record<string, Run> = {
   'Alt+ArrowLeft': () => back(),
   'Alt+ArrowRight': () => tabs.step(pane().id, 1),
   'Alt+ArrowUp': () => (isPreviewing() ? closePreview() : tabs.goUp(pane().id)),
-  'Alt+KeyV': () => isPreviewing() || dir() === null || useUi.setState((ui) => ({ viewing: ui.viewing === null ? pane().id : null })),
+  'Alt+KeyV': () => isPreviewing() || dir() === null || isWorking() || useUi.setState((ui) => ({ viewing: ui.viewing === null ? pane().id : null })),
   'Alt+KeyP': () => isPreviewing() || act.togglePart('panelPreview'),
   'Alt+Shift+KeyP': () => isPreviewing() || act.togglePart('panelInfo'),
   'Ctrl+Shift+KeyE': () => {
     const path = tabs.pathOf(pane());
     if (path) expandTo(path);
   },
-  'Ctrl+Shift+KeyH': () => isPreviewing() || tabs.showFlat(pane().id, !tabs.isFlat(pane())),
+  'Ctrl+Shift+KeyH': () => isPreviewing() || isWorking() || tabs.showFlat(pane().id, !tabs.isFlat(pane())),
   F5: () => refresh(tabs.placeOf(pane())),
   F6: (event) => nextArea(event.shiftKey ? -1 : 1),
   'Shift+F6': () => nextArea(-1),
@@ -109,6 +114,55 @@ const IN_LIST: Record<string, Run> = {
   'Shift+F10': () => menu(),
   ContextMenu: () => menu(),
 };
+
+/** 폴더를 정리하는 중일 때 되는 것. 되돌리기는 고친 것을 되돌리고, Delete는 지우지 않고 정리에서 뺀다. */
+const IN_TIDY: Record<string, Run> = {
+  Enter: () => void open(),
+  'Ctrl+Enter': () => void applyTidy(pane().id, tabs.tidyOf(pane())!),
+  'Ctrl+KeyZ': () => undoWish(tabs.tidyOf(pane())!),
+  'Ctrl+KeyY': () => redoWish(tabs.tidyOf(pane())!),
+  'Ctrl+Shift+KeyZ': () => redoWish(tabs.tidyOf(pane())!),
+  'Ctrl+KeyA': () => selectAll(pane().id),
+  F2: () => editRow(pane()),
+  Delete: () => leaveRows(pane()),
+  Backspace: () => back(),
+  Escape: () => letGo(),
+  'Shift+F10': () => rowMenu(openRowMenu),
+  ContextMenu: () => rowMenu(openRowMenu),
+};
+
+/** 디스크를 정리하는 동안. 여기서 Delete는 지우는 것이 아니라 지울 것에 넣고 빼는 것이다. */
+const IN_CLEAN: Record<string, Run> = {
+  Enter: () => openFinding(pane()),
+  'Alt+Enter': () => void (ownPaths(pane()).length && act.showProperties(ownPaths(pane()))),
+  'Ctrl+Enter': () => void startClean(tabs.cleanOf(pane())!),
+  'Ctrl+KeyC': () => act.copyFiles(ownPaths(pane()), false),
+  'Ctrl+KeyZ': act.undo,
+  'Ctrl+KeyY': act.redo,
+  'Ctrl+KeyA': () => selectKind(pane()),
+  ArrowRight: () => stepKind(pane(), true),
+  ArrowLeft: () => stepKind(pane(), false),
+  Space: () => void ((pane().selected.size === 1 && previewFinding(pane())) || turnRows(pane(), pane().selected)),
+  'Ctrl+Space': () => turnRows(pane(), [pane().cursor].filter((key) => key !== null)),
+  Delete: () => turnRows(pane(), pane().selected),
+  Backspace: () => back(),
+  Escape: () => letGo(),
+  'Shift+F10': () => rowMenu(openCleanMenu),
+  ContextMenu: () => rowMenu(openCleanMenu),
+};
+
+/** 정리하는 동안 떠 있던 것부터 하나씩 거둔다. */
+function letGo() {
+  if (useUi.getState().panelOver) useUi.setState({ panelOver: false });
+  else if (pane().query) tabs.setQuery(pane().id, '');
+  else if (pane().selected.size) tabs.setSelection(pane().id, [], pane().cursor);
+}
+
+function rowMenu(open: (now: tabs.Pane, at: At) => void) {
+  const list = shownList(pane().id);
+  const at = list?.entries.findIndex((entry) => entry.path === pane().cursor) ?? -1;
+  if (at >= 0) open(pane(), list!.pointOf(at));
+}
 
 /** 크게 미리 보는 중일 때 되는 것. 목록에서 되던 것은 이때 되지 않는다. */
 const IN_PREVIEW: Record<string, Run> = {
@@ -303,7 +357,7 @@ function byNumber(event: KeyboardEvent): boolean {
     return n < 9;
   }
   if (event.ctrlKey && event.shiftKey) {
-    if (!isPreviewing() && VIEW_MODES[n]) tabs.changeMode(pane().id, VIEW_MODES[n][0]);
+    if (!isPreviewing() && !isWorking() && VIEW_MODES[n]) tabs.changeMode(pane().id, VIEW_MODES[n][0]);
     return true;
   }
   if (event.ctrlKey && !event.altKey && n < 9) {
@@ -349,6 +403,12 @@ function onKey(event: KeyboardEvent) {
       if (!IN_PREVIEW[key]) return;
       IN_PREVIEW[key](event);
     }
+  } else if (tabs.tidyOf(pane()) !== undefined) {
+    if (IN_TIDY[key]) IN_TIDY[key](event);
+    else if (!(moveCursor(event) || pressSpace(event))) return;
+  } else if (tabs.cleanOf(pane()) !== undefined) {
+    if (IN_CLEAN[key]) IN_CLEAN[key](event);
+    else if (!moveCursor(event)) return;
   } else if (IN_LIST[key]) IN_LIST[key](event);
   else if (!(turnFold(event) || turnColumn(event) || moveCursor(event) || pressSpace(event))) return;
   event.preventDefault();
@@ -363,7 +423,7 @@ function onWheel(event: WheelEvent) {
   if (isPreviewing()) return useViewer.getState().viewer?.wheel?.(event);
   wheel += event.deltaY;
   // 용량을 살펴볼 때는 보기가 하나뿐이다. 휠을 굴리다 끝나면 센 것이 갑자기 사라진다.
-  if (!dir() || tabs.surveyOf(pane()) || Math.abs(wheel) < 60) return;
+  if (!dir() || tabs.surveyOf(pane()) || isWorking() || Math.abs(wheel) < 60) return;
   const at = SIZES.indexOf(tabs.paneView(core(), pane()).mode);
   const next = SIZES[Math.min(Math.max(at + Math.sign(wheel), 0), SIZES.length - 1)]!;
   wheel = 0;

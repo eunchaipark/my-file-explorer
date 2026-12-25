@@ -10,6 +10,8 @@ export interface MenuItem {
   disabled?: boolean;
   run?: () => void;
   items?: MenuEntry[];
+  /** 이름으로 찾을 때 함께 맞춰 볼 다른 말 */
+  also?: string[];
   /** 안에 든 것이 할 일이 아니라 고를 폴더의 이름인지. ‘이동’ 안의 ‘사진’이 그렇다. */
   folders?: boolean;
 }

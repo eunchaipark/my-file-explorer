@@ -189,7 +189,7 @@
   .shell[data-moving] > .slab::after { bottom: 8px; background: radial-gradient(circle at 0 0, var(--round)); }
 
   /* 목록 오른쪽의 여백도 패널과 함께 움직이며, 고른 줄의 바탕이 패널에 닿기 전에 끝나 보이게 한다. */
-  .shell[data-moving] .pane-body::after {
+  .shell[data-moving] :is(.pane-body, .tidy-side[data-edge])::after {
     content: "";
     position: absolute;
     z-index: 4;
@@ -199,7 +199,7 @@
     pointer-events: none;
   }
   /* 스크롤 막대의 손잡이. 길이와 자리는 lib/passage.ts가 잰다. */
-  .shell[data-moving] .pane-body::before {
+  .shell[data-moving] :is(.pane-body, .tidy-side[data-edge])::before {
     content: "";
     position: absolute;
     z-index: 6;
@@ -225,14 +225,15 @@
     > .main { margin-right: calc(-1 * var(--w-tuck)); padding-right: var(--w-tuck); }
     :is(.dock, .pane-body > .empty) { right: var(--w-tuck); }
     .pane > :is(.toolbar, .survey) { right: calc(-1 * var(--w-tuck)); padding-right: calc(8px + var(--w-tuck)); }
+    .pane > .clean-over { margin-right: calc(-1 * var(--w-tuck)); padding-right: calc(24px + var(--w-tuck)); }
     .pane > .pane-body { margin-right: calc(-1 * var(--w-tuck)); }
     .pane-body::before { right: calc(3px + var(--w-tuck)); }
     .pane-body::after { right: var(--w-tuck); }
     .pane-body > :is(.steps, .scroller), .pane-body > .list > .scroller { padding-right: var(--w-tuck); }
     .pane-body > .list > .scroller > .columns { margin-right: calc(16px - var(--w-tuck)); padding-right: calc(8px + var(--w-tuck)); }
-    .pane-body > .list:is([data-mode="details"], [data-mode="tree"], [data-mode="content"]) .rows > :is(.strip, .hold) { right: calc(16px - var(--w-tuck)); }
+    .pane-body > .list:is([data-mode="details"], [data-mode="tree"], [data-mode="content"], [data-mode="clean"]) .rows > :is(.strip, .hold) { right: calc(16px - var(--w-tuck)); }
     .pane-body > .list:is([data-mode="details"], [data-mode="tree"]) .row { padding-right: var(--w-tuck); }
-    .pane-body > .list[data-mode="content"] .row { padding-right: calc(8px + var(--w-tuck)); }
+    .pane-body > .list:is([data-mode="content"], [data-mode="clean"]) .row { padding-right: calc(8px + var(--w-tuck)); }
     .home .recent { width: calc(100% + 16px + var(--w-tuck)); margin-right: calc(-8px - var(--w-tuck)); padding-right: calc(8px + var(--w-tuck)); }
   }
 }
@@ -275,7 +276,7 @@
 .disk-card:has(.disk-head > button:active) { scale: 0.99; }
 .disk-head > button { flex: 1; min-width: 0; text-align: left; }
 .disk-head > button::after { content: ""; position: absolute; inset: 0; }
-.disk-card > .link { position: relative; z-index: 1; margin-top: var(--s-8); font-size: var(--f-12); }
+.disk-links { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 4px var(--s-16); width: fit-content; margin-top: var(--s-8); font-size: var(--f-12); }
 .disk-head { display: flex; align-items: center; gap: var(--s-8); min-height: 24px; font-weight: 500; }
 .disk-head > svg { color: var(--text-secondary); }
 .disk-free { margin-top: 10px; font-size: var(--f-16); font-weight: 600; line-height: 1.4; }

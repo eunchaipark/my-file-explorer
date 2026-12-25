@@ -7,12 +7,14 @@ import { stripIndex, useDrag } from './drag';
 import { host, onCore, toAppError } from './lib/host';
 import { finished } from './lib/messages';
 import { parentOf } from './lib/paths';
+import { wakeCleaning } from './state/clean';
 import { onConnections } from './state/connections';
 import { core, useCore } from './state/core';
 import { onDirsChanged, onListingPart, onMoved } from './state/dirs';
 import { onMeasured, refreshHome, refreshTrash } from './state/places';
 import { applyTextScale } from './state/scale';
 import { wakeSurveys } from './state/survey';
+import { wakeTidying } from './state/tidy';
 import {
   activePane, dropFound, followMoved, forgetOrders, gatherAgain, isBesides, isListed, onInsideChanged, receiveTab, type SavedTab,
 } from './state/tabs';
@@ -48,7 +50,8 @@ function finishJobs(jobs: Job[]) {
     }
     if (handled.has(job.id)) continue;
     handled.add(job.id);
-    const canUndo = job.kind !== 'delete' && job.kind !== 'undo' && job.kind !== 'redo' && core().history.undo !== null;
+    // 디스크 정리에서 되돌릴 수 있는 것은 휴지통으로 옮긴 내 파일뿐이다.
+    const canUndo = job.kind !== 'delete' && job.kind !== 'undo' && job.kind !== 'redo' && (job.cleaned === null || job.cleaned.moved > 0) && core().history.undo !== null;
     if (job.phase === 'done' || job.filesDone > 0 || job.kind !== 'copy') {
       const undoes = canUndo && job.phase === 'done' ? { label: '실행 취소', run: undo } : undefined;
       // 묶은 파일은 보통 프로젝트 폴더의 바깥에 생긴다. 보이지 않으면 거기로 데려다준다.
@@ -68,7 +71,8 @@ function isInView({ results }: Job): boolean {
 }
 
 function selectResults(job: Job) {
-  if (job.kind === 'trash' || !isInView(job)) return;
+  // 정리한 것은 여러 폴더에 흩어져 있어 하나만 골라 줄 까닭이 없다.
+  if (['trash', 'tidy', 'clean'].includes(job.kind) || !isInView(job)) return;
   const dir = parentOf(job.results[0]!)!;
   selectWhenListed(dir, job.results.filter((path) => parentOf(path) === dir), begun.get(job.id)!.since.picks);
 }
@@ -90,8 +94,11 @@ function handle(event: CoreEvent) {
     case 'dirs':
       onDirsChanged(event.data);
       wakeSurveys();
+      wakeTidying(event.data);
+      wakeCleaning();
       return onInsideChanged(event.data);
     case 'moved':
+      wakeCleaning();
       onMoved(event.data);
       return followMoved(event.data);
     case 'favorites':
@@ -114,6 +121,7 @@ function handle(event: CoreEvent) {
       return refreshHome();
     case 'trash':
       wakeSurveys();
+      wakeCleaning();
       return refreshTrash();
     case 'textScale':
       useCore.setState({ textScale: event.data });

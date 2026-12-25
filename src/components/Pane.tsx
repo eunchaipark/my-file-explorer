@@ -19,11 +19,12 @@ import { changeView, connectionOf, placeName, useCore } from '../state/core';
 import { retryDir, useDirs, type Dir } from '../state/dirs';
 import { seenBy, useSurvey } from '../state/survey';
 import {
-  cancelSearch, folderOf, focusPane, gatherAgain, go, goUp, HOME, isFlat, isScattered, pathOf, placeOf, searchDeep, setQuery, showFlat, showLargest,
-  sortBy, step, surveyOf, unfolded, useTabs, viewShown,
+  cancelSearch, cleanOf, folderOf, focusPane, gatherAgain, go, goUp, HOME, isFlat, isScattered, isWorking, pathOf, placeOf, searchDeep, setQuery, showFlat,
+  showLargest, sortBy, step, surveyOf, tidyOf, unfolded, useTabs, viewShown,
   type Pane,
 } from '../state/tabs';
 import { openDialog, openMenu, report, useUi } from '../state/ui';
+import { Clean } from './Clean';
 import { FileList } from './FileList';
 import type { ListColumn } from './FileRow';
 import { Fold } from './Fold';
@@ -32,11 +33,13 @@ import { Network } from './Network';
 import { Button } from './parts';
 import { Steps } from './Steps';
 import { SurveyBar } from './SurveyBar';
+import { Tidy } from './tidy/Tidy';
 import { Toolbar } from './Toolbar';
 import { Trash } from './Trash';
 import { useSteady } from './useSteady';
 
 const NONE: Entry[] = [];
+const pathOfEntry = ({ path }: Entry) => path;
 
 const TEXT: Record<Exclude<SortKey, 'name'>, Pick<ListColumn, 'text' | 'tip' | 'end'>> = {
   modified: { text: (entry) => when(entry.modified), tip: (entry) => fullDate(entry.modified) },
@@ -50,11 +53,11 @@ const label = (key: SortKey) => SORT_KEYS.find(([sort]) => sort === key)![1];
 /** `covered`는 큰 미리보기에 덮여 있는지. 그동안은 누르거나 키보드로 갈 수 없다. */
 export function PaneView({ id, split, covered }: { id: string; split: boolean; covered: boolean }) {
   const pane = useTabs((state) => state.panes[id]);
-  const inSteps = useCore((state) => pane !== undefined && placeOf(pane).kind === 'folder' && viewShown(state, pane).mode === 'columns');
+  const inSteps = useCore((state) => pane !== undefined && placeOf(pane).kind === 'folder' && !isWorking(pane) && viewShown(state, pane).mode === 'columns');
   if (!pane) return null;
   const place = placeOf(pane);
   // 옮길 때마다 새로 그려서 스크롤이 섞이지 않게 하고, 들어오는 움직임을 보여 준다.
-  const survey = surveyOf(pane);
+  const [survey, tidy, clean] = [surveyOf(pane), tidyOf(pane), cleanOf(pane)];
   const key = `${pane.turn}${isFlat(pane) ? 'flat' : pane.found ? 'found' : survey ? `sizes ${survey.largest}` : ''}`;
   return (
     <section
@@ -63,7 +66,9 @@ export function PaneView({ id, split, covered }: { id: string; split: boolean; c
     >
       <Toolbar pane={pane} split={split} />
       {survey && <SurveyBar pane={pane} survey={survey} />}
-      {inSteps ? <Steps key="steps" pane={pane} />
+      {tidy !== undefined ? <Tidy key={`${pane.turn} tidy`} pane={pane} root={tidy} />
+        : clean !== undefined ? <Clean key={`${pane.turn} clean`} pane={pane} root={clean} />
+        : inSteps ? <Steps key="steps" pane={pane} />
         : pane.found || place.kind === 'folder' ? <Folder key={key} pane={pane} split={split} />
         : place.kind === 'home' ? <Home key={key} pane={pane} />
         : place.kind === 'network' ? <Network key={key} pane={pane} path={place.path} />
@@ -113,7 +118,7 @@ function Folder({ pane, split }: { pane: Pane; split: boolean }) {
   const counted = useMemo(() => (survey && !largest ? countedIn(seen ? listed : NONE, seen?.items ?? [], seen?.done === true) : null), [survey, largest, listed, seen]);
   const arrange = useArrange(view, survey !== undefined);
   const inTurn = arrange((counted ? counted.entries : largest ? seen?.largest : scattered ? (found?.before ?? found?.entries) : listed) ?? NONE);
-  const { entries: sorted, moved } = useSteady(inTurn, survey !== undefined, counting, `${path} ${view.sort} ${view.descending}`);
+  const { entries: sorted, moved } = useSteady(inTurn, survey !== undefined, counting, `${path} ${view.sort} ${view.descending}`, pathOfEntry);
   const wanted = found?.text ? '' : query.trim();
   const matched = useMemo(() => (wanted ? sorted.filter((entry) => matches(entry.name, wanted)) : sorted), [sorted, wanted]);
 

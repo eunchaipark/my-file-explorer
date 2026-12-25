@@ -14,9 +14,9 @@
 @starting-style { .pane + .pane[data-motion="forward"] { translate: 100% 0; } }
 
 /* 안으로 들어가면 오른쪽에서, 밖으로 나오거나 뒤로 가면 왼쪽에서 들어온다. */
-.pane[data-motion="forward"] :is(.rows, .home, .empty:not(.slow)) { animation: from-right var(--t-panel) var(--ease-out); }
-.pane[data-motion="back"] :is(.rows, .home, .empty:not(.slow)) { animation: from-left var(--t-panel) var(--ease-out); }
-.pane[data-motion="fade"] :is(.rows, .home, .empty:not(.slow)) { animation: appear var(--t-move) var(--ease-out); }
+.pane[data-motion="forward"] :is(.rows, .home, .tidy, .clean-over, .empty:not(.slow)) { animation: from-right var(--t-panel) var(--ease-out); }
+.pane[data-motion="back"] :is(.rows, .home, .tidy, .clean-over, .empty:not(.slow)) { animation: from-left var(--t-panel) var(--ease-out); }
+.pane[data-motion="fade"] :is(.rows, .home, .tidy, .clean-over, .empty:not(.slow)) { animation: appear var(--t-move) var(--ease-out); }
 .pane-body { position: relative; flex: 1; min-height: 0; }
 .scroller { height: 100%; overflow: hidden auto; padding-top: var(--lid, var(--h-bar)); }
 .scroller::-webkit-scrollbar-track { margin-top: var(--lid, var(--h-bar)); }

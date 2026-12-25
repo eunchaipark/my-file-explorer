@@ -84,7 +84,7 @@
 .dock {
   position: absolute;
   z-index: 15;
-  inset: auto 0 calc(16px + 2rem);
+  inset: auto 0 calc(16px + 2rem + var(--lift, 0px));
   display: flex;
   flex-direction: column;
   align-items: center;

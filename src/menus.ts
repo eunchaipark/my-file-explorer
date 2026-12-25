@@ -1,11 +1,11 @@
 /** 우클릭 메뉴. 누른 곳에 맞는 항목을 고른다. */
 
 import {
-  AppWindow, Archive, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpDown, Calculator, ChartBarDecreasing, Check, ChevronDown,
+  AppWindow, Archive, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpDown, BrushCleaning, Calculator, ChartBarDecreasing, Check, ChevronDown,
   ChevronsDownUp, ChevronsUpDown, ChevronUp, ClipboardPaste, Columns2, Compass, Copy, CopyPlus, Download, ExternalLink,
   FileSymlink, FilePlus, FolderInput, FolderOpen, FolderPlus, Group, History, Image, Inbox, LayoutGrid, Link, ListChecks, Network,
   PanelRightClose, Pencil, Pin, PinOff, Plus, RefreshCw, RotateCcw, Rows3, Scissors, Settings2, ShieldCheck, SlidersHorizontal,
-  Package, ScrollText, Smartphone, SquareTerminal, Star, StarOff, Store, Trash2, Undo2, Unplug, X, Ellipsis, Eye, EyeOff, ZoomIn, ZoomOut,
+  Package, ScrollText, Smartphone, SquareTerminal, Star, StarOff, Store, Trash2, Undo2, Unplug, WandSparkles, X, Ellipsis, Eye, EyeOff, ZoomIn, ZoomOut,
 } from 'lucide-react';
 import * as act from './actions';
 import type {
@@ -21,6 +21,7 @@ import { isLinux, parentOf, samePath, serverOf, volumeOf } from './lib/paths';
 import { hasPreview } from './lib/preview';
 import { GOALS, KINDS } from './lib/projects';
 import { directionOf, SORT_KEYS, startsDescending } from './lib/views';
+import { canClean, searchAgain } from './state/clean';
 import { changeSettings, changeView, connectionOf, core, isFavorite, isRemote, placeName } from './state/core';
 import { readDir } from './state/dirs';
 import { askProgramsAgain, programsOf, refreshHome, refreshTrash } from './state/places';
@@ -30,6 +31,7 @@ import { shownList } from './state/shown';
 import { canSurvey, wakeSurveys } from './state/survey';
 import * as tabs from './state/tabs';
 import type { Pane, Place, Tab } from './state/tabs';
+import { canTidy, lookAgain } from './state/tidy';
 import { confirm, openDialog, openMenu, report, useUi, type At } from './state/ui';
 
 const ELLIPSIS: MenuItem = { label: 'Windows 메뉴', icon: Ellipsis, keys: 'Shift+우클릭' };
@@ -41,7 +43,7 @@ const ELLIPSIS: MenuItem = { label: 'Windows 메뉴', icon: Ellipsis, keys: 'Shi
 const windowsMenu = (pane: Pane, at: At | null): MenuItem | false =>
   at !== null && core().onWindows && !act.isLocked(tabs.pathOf(pane) ?? '') && { ...ELLIPSIS, run: () => act.windowsMenu(pane, at.x, at.y) };
 
-const properties = (paths: string[]): MenuItem | false =>
+export const properties = (paths: string[]): MenuItem | false =>
   core().onWindows && { label: '속성', icon: SlidersHorizontal, keys: 'Alt+Enter', run: () => act.showProperties(paths) };
 
 const terminal = (dir: string): MenuItem | false =>
@@ -62,6 +64,20 @@ const favoriteItem = (path: string): MenuItem =>
 const surveyItem = (path: string): MenuItem | false =>
   canSurvey(path) && { label: '용량 살펴보기', icon: ChartBarDecreasing, run: () => tabs.openSurvey(tabs.activePane().id, path) };
 
+/** 파일 이름과 폴더를 어떻게 정리할지 그려 보이고, 고친 다음 한 번에 바꾼다. */
+const tidyItem = (path: string): MenuItem | false =>
+  canTidy(path) && {
+    label: '폴더 정리', icon: WandSparkles, also: ['이름 정리', '파일 정리', '정리 추천', '이름 추천', '이름 맞추기'],
+    run: () => tabs.openTidy(tabs.activePane().id, path),
+  };
+
+/** 지워도 되는 것을 찾아 보여 주고, 고른 것만 비운다. 디스크를 통째로 본다. */
+const cleanItem = (path: string): MenuItem | false =>
+  canClean(path) && {
+    label: '디스크 정리', icon: BrushCleaning, also: ['용량 늘리기', '공간 확보', '임시 파일 지우기', '캐시 지우기', '불필요한 파일', '디스크 최적화', '저장 공간'],
+    run: () => tabs.openClean(tabs.activePane().id, path),
+  };
+
 /** 보기 전용으로 연결한 곳의 것인지. 그러면 바꾸는 일은 메뉴에 내지 않는다. */
 const locked = (paths: string[]) => paths.some((path) => act.isLocked(path));
 
@@ -73,7 +89,7 @@ const cutAndCopy = (paths: string[]): (MenuItem | false)[] => [
 const download = (paths: string[]): MenuItem | false =>
   paths.every((path) => connectionOf(core(), path)) && { label: '내려받기', icon: Download, run: () => act.download(paths) };
 
-const copyPath = (paths: string[]): MenuItem => ({
+export const copyPath = (paths: string[]): MenuItem => ({
   label: paths.every(act.isAddress) ? '주소 복사' : '경로 복사', icon: Link, run: () => void act.copyPath(paths),
 });
 
@@ -118,7 +134,7 @@ const projectItem = (project: Project | null): MenuItem | false =>
 export const openProjectMenu = (project: Project, at: At) => openMenu(at, projectChoices(project));
 
 /** 즐겨찾기와 최근에 옮긴 폴더가 먼저 나온다. */
-async function elsewhere(paths: string[]): Promise<MenuItem | false> {
+export async function elsewhere(paths: string[]): Promise<MenuItem | false> {
   if (locked(paths)) return false;
   const recent = await host.moveTargets().catch(() => []);
   const favorites = core().favorites.filter((favorite) => favorite.isDir);
@@ -240,7 +256,7 @@ async function folderMenu(pane: Pane, entry: Entry, at: At | null) {
     '-',
     favoriteItem(entry.path), terminal(entry.path),
     { label: '크기 계산', icon: Calculator, run: () => act.measureFolder(entry.path) },
-    surveyItem(entry.path),
+    surveyItem(entry.path), tidyItem(entry.path),
     projectItem(project),
     '-',
     download(paths), ...cutAndCopy(paths),
@@ -399,7 +415,7 @@ async function blankMenu(pane: Pane, dir: string, at: At | null) {
       : { label: '모두 펼치기', icon: ChevronsUpDown, run: () => act.toggleAll(pane.id) }),
     { label: '새로 고침', icon: RefreshCw, keys: 'F5', run: () => refresh(tabs.folder(dir)) },
     '-',
-    surveyItem(dir), terminal(dir), projectItem(knownProject(dir)), properties([dir]),
+    surveyItem(dir), tidyItem(dir), cleanItem(dir), terminal(dir), projectItem(knownProject(dir)), properties([dir]),
     '-',
     windowsMenu({ ...pane, selected: new Set() }, at),
   );
@@ -466,7 +482,7 @@ async function moreItems(pane: Pane): Promise<MenuEntry[]> {
       { label: '모두 선택', icon: ListChecks, keys: 'Ctrl+A', run: () => selectAll(pane.id) },
       { label: '선택 반전', icon: Rows3, run: () => invertSelection(pane.id) },
       '-' as const,
-      surveyItem(dir), terminal(dir), projectItem(knownProject(dir)), inExplorer(dir),
+      surveyItem(dir), tidyItem(dir), cleanItem(dir), terminal(dir), projectItem(knownProject(dir)), inExplorer(dir),
       '-' as const,
     ]),
     place.kind === 'home' && {
@@ -515,6 +531,8 @@ export async function commands(): Promise<{ on: string; entries: MenuEntry[] }[]
       shelf.length > 0 && {
         label: '모아 둔 것', icon: Inbox, items: menu(...send('copy', '복사'), ...send('move', '옮기기'), { label: '모두 비우기', run: () => void act.clearShelf() }),
       },
+      // 디스크 안의 폴더를 보고 있어도 부를 수 있게 한다. 메뉴에는 디스크를 볼 때만 둔다.
+      cleanItem(volumeOf(dir ?? core().home)),
       { label: '폴더 등록', icon: Star, run: () => openDialog({ kind: 'addFavorite', path: null }) },
       { label: '주소 연결', icon: Network, run: () => void act.connectTo(null) },
       emptyTrash(),
@@ -558,6 +576,8 @@ export function refresh(place: Place) {
   for (const path of tabs.alongside(tabs.activePane())) void readDir(path);
   tabs.gatherAgain(tabs.activePane().id);
   wakeSurveys(true);
+  lookAgain(tabs.tidyOf(tabs.activePane()));
+  searchAgain(tabs.cleanOf(tabs.activePane()));
   if ('path' in place) void readDir(place.path, false, false);
   else if (place.kind === 'home') refreshHome(true);
   else refreshTrash(true);
@@ -637,7 +657,7 @@ export function openConnectionMenu(connection: Connection, at: At) {
 export function openDiskMenu(disk: Disk, at: At) {
   const place = tabs.folder(disk.path);
   openMenu(at, menu(
-    openHere(place), ...openElsewhere(place), surveyItem(disk.path),
+    openHere(place), ...openElsewhere(place), surveyItem(disk.path), cleanItem(disk.path),
     '-',
     favoriteItem(disk.path), properties([disk.path]),
     '-',

@@ -84,30 +84,40 @@ export function duration(seconds: number): string {
 
 export const count = (n: number) => n.toLocaleString('ko');
 
-/** 받침이 있는지. 영어 이름은 소리 나는 끝 글자로 어림한다. */
-function endsWithConsonant(word: string): { any: boolean; rieul: boolean } {
-  const last = word.trim().at(-1) ?? '';
+/** 우리말로 읽을 때 받침이 남는 영어의 끝. ‘Internet’은 ‘인터넷’이고, ‘Sheet’는 ‘시트’다. */
+const CLOSED = /(?:[lmn]e?|[aeiou]ng|(?:^|[^aeiou])[aeiou](?:pp?|(?<!hu)b|c|tt?)|(?:oo|[aeiou]c|o|tal)k|peg|type)$/;
+
+/** 받침이 있는지. 영어는 소리로 어림하고, `png`나 `PC`처럼 줄여 쓴 것은 한 글자씩 읽는다. 괄호로 끝나면 그 안의 글자를 본다. */
+export function finalSound(word: string): { any: boolean; rieul: boolean } {
+  const text = word.normalize('NFC').replace(/[^\p{L}\p{N}]+$/u, '');
+  const last = text.at(-1) ?? '';
   const code = last.charCodeAt(0) - 0xac00;
   if (code >= 0 && code < 11172) return { any: code % 28 !== 0, rieul: code % 28 === 8 };
   if (/[0-9]/.test(last)) return { any: '013678'.includes(last), rieul: '178'.includes(last) };
-  const sound = /(.)e$/i.test(word) && !/(ge|ce|se|te|de|ke|ue|ie|ee)$/i.test(word) ? word.at(-2)! : last;
-  return { any: /[mnpbclg]/i.test(sound), rieul: /l/i.test(sound) };
+  const run = /[a-z]*$/i.exec(text)![0];
+  const heard = run.toLowerCase();
+  if (!/[aeiouy]/.test(heard) || (run.length < 4 && run === run.toUpperCase() && heard !== 'zip')) return { any: /[lmnr]$/.test(heard), rieul: /[lr]$/.test(heard) };
+  const any = CLOSED.test(heard);
+  return { any, rieul: any && /le?$/.test(heard) };
 }
 
 /** `엑셀로`, `메모장으로` */
 export function toward(word: string): string {
-  const { any, rieul } = endsWithConsonant(word);
+  const { any, rieul } = finalSound(word);
   return `${word}${any && !rieul ? '으로' : '로'}`;
 }
 
 /** `집 NAS와`, `자료실과` */
-export const withAnd = (word: string) => `${word}${endsWithConsonant(word).any ? '과' : '와'}`;
+export const withAnd = (word: string) => `${word}${finalSound(word).any ? '과' : '와'}`;
 
 /** `자바가`, `Android 스튜디오가`, `버전이` */
-export const subject = (word: string) => `${word}${endsWithConsonant(word).any ? '이' : '가'}`;
+export const subject = (word: string) => `${word}${finalSound(word).any ? '이' : '가'}`;
+
+/** `영수증은`, `사진첩은`, `회의는` */
+export const topic = (word: string) => `${word}${finalSound(word).any ? '은' : '는'}`;
 
 /** `파일을`, `폴더를` */
-export const object = (word: string) => `${word}${endsWithConsonant(word).any ? '을' : '를'}`;
+export const object = (word: string) => `${word}${finalSound(word).any ? '을' : '를'}`;
 
 /** 따옴표로 묶은 이름에 조사를 붙인다. `quoted('사진.zip', toward)`는 `‘사진.zip’으로` */
 export const quoted = (word: string, attach: (word: string) => string) => `‘${word}’${attach(word).slice(word.length)}`;

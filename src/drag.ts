@@ -18,12 +18,15 @@ import { openDropMenu } from './menus';
 import { core, isRemote, placeName } from './state/core';
 import * as tabs from './state/tabs';
 import { report } from './state/ui';
+import { sendRows } from './tidy';
 
 export type Payload =
   /** `shelf`이면 모아 둔 것을 통째로 끄는 것이다. */
   | { kind: 'files'; paths: string[]; allFolders: boolean; name: string; icon: Icon; byRight: boolean; shelf?: boolean }
   | { kind: 'place'; place: tabs.Place; name: string; icon: Icon; favorite?: Favorite; connection?: Connection }
-  | { kind: 'tab'; id: string; name: string; icon: Icon };
+  | { kind: 'tab'; id: string; name: string; icon: Icon }
+  /** 폴더 정리에서 다른 폴더로 보내려는 것. `paths`는 `root`에서부터의 자리다. */
+  | { kind: 'tidy'; root: string; paths: string[]; name: string; icon: Icon };
 
 interface Drag {
   payload: Payload | null;
@@ -56,7 +59,9 @@ type Target =
   | { kind: 'window'; element: Element }
   | { kind: 'favorite'; at: number }
   | { kind: 'connection'; at: number }
-  | { kind: 'split' };
+  | { kind: 'split' }
+  /** 정리한 뒤의 폴더 */
+  | { kind: 'tidy'; key: string; name: string; element: Element };
 
 type Action = 'move' | 'copy' | 'link' | 'menu';
 
@@ -107,6 +112,12 @@ function targetAt(payload: Payload, x: number, y: number): Target | null {
     if (y < strip.bottom) return { kind: 'strip', at: keys.ctrl ? newTabAt(x) : stripIndex(x, true) };
     const main = closest('main')?.getBoundingClientRect();
     return main && x > main.right - main.width * 0.3 ? { kind: 'split' } : null;
+  }
+
+  if (payload.kind === 'tidy') {
+    const place = closest('tidy');
+    const same = place?.closest<HTMLElement>('[data-tidy]')?.dataset.tidy === payload.root;
+    return place && same ? { kind: 'tidy', key: value(place, 'tidy'), name: value(place, 'name'), element: place } : null;
   }
 
   const over = closest('connection');
@@ -225,6 +236,10 @@ function update(x: number, y: number) {
     } else if (next?.kind === 'trash') text = `${count} ${payload.paths.some(isRemote) ? '삭제' : '휴지통으로 이동'}`;
     else if (next?.kind === 'shelf') text = `${count} 모아 두기`;
   }
+  if (payload.kind === 'tidy') {
+    if (payload.paths.length > 1) text = `${payload.paths.length}개 선택`;
+    if (next?.kind === 'tidy') text = `${payload.paths.length}개 넣기 · ${next.name}`;
+  }
   if (next?.kind === 'favorite' && !(payload.kind === 'place' && payload.favorite)) text = '즐겨찾기에 등록';
   if (next?.kind === 'window') text = '새 창으로 열기';
   const stripAt = next?.kind === 'strip' && (payload.kind !== 'tab' || keys.ctrl) ? next.at : null;
@@ -255,6 +270,9 @@ function highlight(next: Target | null) {
   target = next;
 }
 
+/** 창 밖에 놓으면 새 창이 되는 것 */
+const goesOut = (payload: Payload): payload is Payload & { kind: 'place' | 'tab' } => payload.kind === 'place' || payload.kind === 'tab';
+
 const NEAR = 48;
 /** 어느 끝에 가까운 만큼. 양쪽에서 모두 멀면 0 */
 const past = (at: number, from: number, to: number) => (at < from + NEAR ? at - from - NEAR : at > to - NEAR ? at - to + NEAR : 0);
@@ -274,7 +292,7 @@ function scrollNearEdge() {
 
 function begin(payload: Payload, x: number, y: number) {
   useDrag.setState({ ...IDLE, payload, label: payload.name });
-  if (payload.kind !== 'files') ghost.ask(payload.name, false);
+  if (goesOut(payload)) ghost.ask(payload.name, false);
   update(x, y);
   requestAnimationFrame(scrollNearEdge);
 }
@@ -303,6 +321,9 @@ function drop() {
     case 'tab':
       if (to.kind === 'split') tabs.splitWithTab(payload.id);
       if (to.kind === 'strip' && keys.ctrl) tabs.duplicateTab(payload.id, to.at);
+      return;
+    case 'tidy':
+      if (to.kind === 'tidy') sendRows(payload.root, payload.paths, to.key);
   }
 }
 
@@ -405,7 +426,7 @@ export function watchDrag(event: ReactPointerEvent, payload: () => Payload | nul
       point = { x: e.clientX, y: e.clientY };
       highlight(null);
       useDrag.setState({ stripAt: null, favoriteAt: null, connectionAt: null, split: false, outside: true });
-      ghost.ask(now.name, true);
+      if (goesOut(now)) ghost.ask(now.name, true);
     }
     outside = !inside;
   };
@@ -430,7 +451,7 @@ export function watchDrag(event: ReactPointerEvent, payload: () => Payload | nul
     stop();
     if (!started) return;
     const now = useDrag.getState().payload;
-    if (outside && now && now.kind !== 'files') {
+    if (outside && now && goesOut(now)) {
       end();
       void dropOutside(now);
     } else drop();

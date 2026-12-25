@@ -30,7 +30,7 @@ import { useDockRoom } from './Dock';
 import { FileRow, type LabelFit, type ListColumn } from './FileRow';
 import { takeLeft, useAnchor, type Pointed } from './useAnchor';
 import { useCurtain } from './useCurtain';
-import { scrollToSee, useInView, type Long } from './useInView';
+import { scrollToSee, useInView, type Long, type Look } from './useInView';
 import { useRoom } from './useSize';
 
 export interface FileListProps {
@@ -209,7 +209,7 @@ export function FileList(props: FileListProps) {
   const side = layout.sideways ? 'scrollLeft' : 'scrollTop';
   const long: Long = { starts: layout.starts, lead: sight.lead, room: width && (layout.sideways ? width : height), most: farthest };
   const tail = layout.sideways ? EDGE : below;
-  const look = useRef<(at: number) => void>(() => {});
+  const look = useRef<Look>(() => {});
   /** 펼친 폴더의 안을 보고 있으면, 위에 붙어 있을 폴더들의 줄 */
   const pinnedOver = (first: number) => {
     const strip = tree && layout.strips[first];
@@ -287,6 +287,8 @@ export function FileList(props: FileListProps) {
       const home = homeOf(Math.min(...pinned));
       jumped.current = home - scroller.current!.scrollTop;
       scroller.current!.scrollTop = home;
+      // 스크롤했다는 알림은 접은 다음에 온다. 기다리면 접히는 동안 아래에서 올라올 줄이 그려지지 않는다.
+      look.current(home, true);
     },
     focus: () => typed.current?.focus({ preventScroll: true }),
     nodes: tree?.nodes,
@@ -650,7 +652,7 @@ interface RowsProps {
   long: Long;
   from: number;
   to: number | null;
-  look: RefObject<(at: number) => void>;
+  look: RefObject<Look>;
   /** 보이는 첫 줄보다 위에 있지만 함께 그려야 하는 줄 */
   over: (first: number) => number[];
   draw: (strip: number) => ReactNode;

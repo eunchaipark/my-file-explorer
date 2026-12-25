@@ -13,15 +13,18 @@ import { fadeOut, PANEL, PASS, play, type Gone } from './motion';
  */
 const PARTS: readonly (readonly [selector: string, at: number])[] = [
   ['.slab, .home > *', 0],
-  ['.toolbar > :not(.path), .values, .aside, .home-head > *, .recent > small', 1],
-  ['.crumbs > *, .star, .survey > *, .status > *, .columns > .column, .values > .cell, .step, .folder-card, .home-start > *', 0],
+  ['.toolbar > :not(.path), .values, .aside, .home-head > *, .recent > small, .tidy-ask > button, .tidy-foot > button, .clean-over > button, .clean-end', 1],
+  ['.crumbs > *, .star, .survey > *, .status > *, .columns > .column, .values > .cell, .step, .folder-card, .home-start > *, .tidy-ask > .segmented, .tidy-say, .tidy-asks > button, .tidy-side, .clean-bar, .clean-legend > li', 0],
+  ['.tidy-tools > .segmented, .tidy-acts', 1],
   ['.dock > *, .empty > *, .list:is([data-mode="medium"], [data-mode="large"], [data-mode="extraLarge"]) .row', 0.5],
   ['.list:is([data-mode="small"], [data-mode="tiles"]) .row', 0],
 ];
 /** 여기에 든 것이 새로 나오거나 없어지면 흐릿하게 바뀐다. */
-const SOFT = '.crumbs, .columns, .values, .strip';
+const SOFT = '.crumbs, .columns, .values, .strip, .tidy-ask';
 /** 테두리가 있어 너비가 바뀌는 것이 보이는 것. 앞뒤의 모습을 겹쳐 바꾼다. */
-const FRAMED = '.folder-card';
+const FRAMED = '.folder-card, .tidy-say';
+/** 안에 글자가 없어 옆으로 늘이고 줄여도 되는 것 */
+const BARE = '.clean-bar';
 
 interface Part {
   element: HTMLElement;
@@ -38,6 +41,8 @@ export interface Scene {
   /** 여러 줄에 걸쳐 놓이는 칸은 줄이 바뀌면 새로 만들어지므로, 그것이 아니라 번호로 알아본다. */
   parts: Map<Element | string, Part>;
   rows: Element | null;
+  /** 패널과 맞닿는 것. 폴더 정리에서는 오른쪽에 놓인 칸이다. */
+  body: HTMLElement | null;
   /** 보고 있는 목록의 오른쪽 끝 */
   edge: number;
   whole: boolean;
@@ -55,7 +60,9 @@ export function look(shell: HTMLElement, whole: boolean): Scene {
       if (box.width) parts.set(element.dataset.i ?? element, { element, bed: element.parentElement!, box, at, seen });
     }
   }
-  return { parts, rows: shell.querySelector('.rows'), edge: shell.querySelector('.pane')!.getBoundingClientRect().right, whole };
+  const pane = shell.querySelector('.pane')!;
+  const body = pane.querySelector<HTMLElement>('.pane-body, .tidy-side[data-edge]');
+  return { parts, rows: shell.querySelector('.rows'), body, edge: pane.getBoundingClientRect().right, whole };
 }
 
 /** 앞의 자리에서 지금 자리까지 옮긴다. */
@@ -91,6 +98,8 @@ export function follow(shell: HTMLElement, before: Scene): Animation[] {
     if (Math.abs(old.box.width - box.width) > 1 && element.matches(FRAMED)) {
       moves.push(play(element, [{ transform: from(own), opacity: 0 }, { transform: 'none', opacity: 1 }], PANEL));
       gone.push({ element: element.cloneNode(true) as Element, bed, box: old.box, x: -shift.x, y: -shift.y, time: PANEL });
+    } else if (element.matches(BARE)) {
+      moves.push(play(element, [{ transform: `${from(own)} scaleX(${old.box.width / box.width})`, transformOrigin: '0 0' }, { transform: 'none', transformOrigin: '0 0' }], PANEL));
     } else move(element, own);
   }
 
@@ -104,15 +113,18 @@ export function follow(shell: HTMLElement, before: Scene): Animation[] {
     else if (bed.matches(SOFT) && beds.has(bed)) moves.push(play(element, [{ opacity: 0 }, { opacity: 1 }], PANEL));
   }
 
-  const body = pane.querySelector<HTMLElement>('.pane-body');
+  const { body } = now;
   if (!before.whole || !body) return moves.filter((one) => one !== null);
   const slab = shifts.get(shell.querySelector('.slab')!)?.x ?? 0;
   // 큰 미리보기가 덮은 목록은 패널이 오가도 제자리에 있다.
   const edge = Math.abs(before.edge - now.edge) > 0.5 ? slab : 0;
-  const view = body.querySelector<HTMLElement>(':scope > .scroller, :scope > .list > .scroller');
-  const lid = view ? Number.parseFloat(getComputedStyle(view).paddingTop) : 0;
-  drawThumb(body, view, lid);
-  for (const part of ['::before', '::after']) move(body, { x: edge, y: 0 }, part);
+  const view = body.querySelector<HTMLElement>(':scope > .scroller, :scope > :is(.list, .tidy-pane) > .scroller');
+  const lid = view && body.matches('.pane-body') ? Number.parseFloat(getComputedStyle(view).paddingTop) : 0;
+  // 폴더 정리에서 옆 칸이 새로 나오거나 비켜나면 막대도 그 칸과 함께 간다.
+  const stays = body.matches('.pane-body') || body === before.body;
+  body.style.setProperty('--hem', stays ? '' : '0px');
+  drawThumb(body, stays ? view : null, lid);
+  if (stays) for (const part of ['::before', '::after']) move(body, { x: edge - carried(body).x, y: 0 }, part);
 
   const path: Gone[] = [];
   for (const [key, { element, bed, box, seen }] of before.parts) {
@@ -131,6 +143,7 @@ function drawThumb(body: HTMLElement, view: HTMLElement | null, lid: number) {
   const over = view && view.offsetWidth > view.clientWidth ? view.scrollHeight - view.clientHeight : 0;
   const track = view ? view.clientHeight - lid : 0;
   const length = over > 0 ? (track * view!.clientHeight) / view!.scrollHeight : 0;
+  const start = view ? view.getBoundingClientRect().top - body.getBoundingClientRect().top + lid : 0;
   body.style.setProperty('--thumb', `${length}px`);
-  body.style.setProperty('--thumb-top', `${lid + (over > 0 ? ((track - length) * view!.scrollTop) / over : 0)}px`);
+  body.style.setProperty('--thumb-top', `${start + (over > 0 ? ((track - length) * view!.scrollTop) / over : 0)}px`);
 }

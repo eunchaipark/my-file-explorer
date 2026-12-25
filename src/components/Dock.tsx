@@ -13,7 +13,7 @@ import { GOALS, madeName, warningFor } from '../lib/projects';
 import { openMoveMenu } from '../menus';
 import { connectionOf, isRemote, useCore } from '../state/core';
 import { grow, useScale } from '../state/scale';
-import { activePane, isListed, placeOf, previewed, setSelection, useTabs, type Pane } from '../state/tabs';
+import { activePane, isListed, isWorking, placeOf, previewed, setSelection, useTabs, type Pane } from '../state/tabs';
 import { openDialog, report, useUi } from '../state/ui';
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
@@ -30,7 +30,8 @@ const useJobs = () => useCore(useShallow((state) => state.jobs.filter((job) => j
 const useMany = () =>
   useTabs((state) => {
     const pane = state.tabs.length ? activePane(state) : null;
-    return pane && !['home', 'network'].includes(placeOf(pane).kind) && pane.selected.size > 1 ? pane : null;
+    // 정리하는 화면에서 고른 것은 바뀔 이름이나 지울 것이라, 파일을 옮기고 지우는 버튼을 두지 않는다.
+    return pane && !['home', 'network'].includes(placeOf(pane).kind) && !isWorking(pane) && pane.selected.size > 1 ? pane : null;
   });
 
 /** 아래에 떠 있는 막대가 마지막 줄을 가리지 않게 남길 높이 */
@@ -43,17 +44,17 @@ export function useDockRoom(): number {
   return pills ? 24 + pills * grow(28, 20, scale) : 0;
 }
 
-/** 크게 미리 보는 중에 그 형식의 도구막대가 들어올 자리와, 맨 아래에 있는 것을 가리지 않게 띄우는 높이 */
-export const useDockSlot = create<{ element: HTMLElement | null; lift: number }>()(() => ({ element: null, lift: 0 }));
+/** 크게 미리 보는 중에 그 형식의 도구막대가 들어올 자리와, 맨 아래에 있는 것을 가리지 않게 띄우는 높이. `foot`은 미리보기의 뒤에 있는 화면의 것이다. */
+export const useDockSlot = create<{ element: HTMLElement | null; lift: number; foot: number }>()(() => ({ element: null, lift: 0, foot: 0 }));
 const setSlot = (element: HTMLElement | null) => useDockSlot.setState({ element });
 
 /** 시트 탭이나 발표자 노트처럼 맨 아래에 붙은 것이 있는 동안, 막대를 그 높이(`by`)만큼 띄운다. */
-export function useLift(by: number) {
+export function useLift(by: number, under: 'lift' | 'foot' = 'lift') {
   useEffect(() => {
     if (!by) return;
-    useDockSlot.setState({ lift: by });
-    return () => useDockSlot.setState({ lift: 0 });
-  }, [by]);
+    useDockSlot.setState({ [under]: by });
+    return () => useDockSlot.setState({ [under]: 0 });
+  }, [by, under]);
 }
 
 export function Dock() {
@@ -61,7 +62,7 @@ export function Dock() {
   const many = useMany();
   const previewing = useTabs((state) => previewed(state) !== null);
   const holds = useCore((state) => state.shelf.length > 0);
-  const lift = useDockSlot((state) => state.lift);
+  const lift = useDockSlot((state) => (previewing ? state.lift : state.foot));
   // 끄는 동안에는 버튼을 누를 수 없으므로 담을 자리가 대신 나온다.
   const dragging = useDrag(({ payload, outside }) => payload?.kind === 'files' && !payload.shelf && !outside);
   // 아래에 새 막대가 나오면 위에 있던 것들이 자리를 비켜 올라간다.

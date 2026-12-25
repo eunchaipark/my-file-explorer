@@ -17,6 +17,24 @@ const CLOSE = 130;
 /** 앞뒤의 목록이 겹쳐 보이는 시간 */
 export const PASS = 120;
 
+/** `EASE`가 지나는 자리. 시간을 고르게 나눠 미리 셈해 둔다. */
+const CURVE = (() => {
+  const bend = (t: number, a: number, b: number) => 3 * (1 - t) ** 2 * t * a + 3 * (1 - t) * t * t * b + t ** 3;
+  let t = 0;
+  return Float32Array.from({ length: 257 }, (_, i) => {
+    while (t < 1 && bend(t, 0.3, 0.2) < i / 256) t += 1 / 2048;
+    return bend(t, 0.2, 1);
+  });
+})();
+
+/** `EASE`와 같은 빠르기로, 시간이 `part`만큼 지났을 때 얼마나 갔는지. 캔버스에 그리는 것처럼 직접 움직일 때 쓴다. */
+export function easeAt(part: number): number {
+  if (!(part > 0)) return 0;
+  if (part >= 1) return 1;
+  const at = Math.floor(part * 256);
+  return CURVE[at]! + (CURVE[at + 1]! - CURVE[at]!) * (part * 256 - at);
+}
+
 /** 설정에서 ‘부드럽게 움직이기’를 껐는지 */
 export const still = () => document.documentElement.hasAttribute('data-still');
 
@@ -204,7 +222,7 @@ export function fadeOut(pane: Element, all: Gone[], clip: string) {
     const place = bed.cloneNode(false) as HTMLElement;
     Object.assign(place.style, {
       position: 'absolute', inset: 'auto', left: `${box.left - left}px`, top: `${box.top - top}px`, width: `${box.width}px`, height: `${box.height}px`,
-      display: 'grid', gridTemplate: 'none', margin: '0', padding: '0', background: 'none',
+      display: 'grid', gridTemplate: 'minmax(0, 1fr) / minmax(0, 1fr)', minHeight: '0', margin: '0', padding: '0', background: 'none',
     });
     place.append(element);
     root.append(place);
