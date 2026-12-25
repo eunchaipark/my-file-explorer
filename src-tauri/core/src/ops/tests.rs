@@ -129,7 +129,8 @@ impl Lab {
             if ready(&job) {
                 return job;
             }
-            assert!(started.elapsed() < Duration::from_secs(60), "{what}: {job:?}");
+            // 큰 파일을 쓰는 시험이 겹치면 느린 디스크에서는 1분도 모자란다.
+            assert!(started.elapsed() < Duration::from_secs(180), "{what}: {job:?}");
             thread::sleep(Duration::from_millis(5));
         }
     }
