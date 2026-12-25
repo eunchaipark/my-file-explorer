@@ -386,6 +386,7 @@ if (previous) {
     // 엑셀은 그림이라 고른 칸의 합계로 본다.
     const tabs = page.getByRole('tablist', { name: '시트' }).getByRole('tab');
     await expect(tabs).toHaveText(['매출', '주문 목록'], patient);
+    await expect(view.locator('.cells canvas').first()).toBeVisible(patient);
     await page.keyboard.press('Control+a');
     await expect(page.locator('.pill')).toContainText('2,080,000');
     await shoot('엑셀');
@@ -412,12 +413,13 @@ if (previous) {
 
     await app.go(app.path('큰 것'));
     await page.keyboard.press('Control+Shift+6');
+    // 창이 넓으면 고르기만 해도 오른쪽 패널이 같은 문서를 작게 그린다. 그것이 끝나고 잰다.
+    const beside = await page.evaluate(() => window.innerWidth >= 1080);
     const lines: string[] = [];
     for (const round of ['처음', '다시']) {
       for (const name of ['가.hwp', '나.docx', '다.pptx', '라.xlsx']) {
-        // 고르면 작은 미리보기도 같은 문서를 그리기 시작한다. 그것이 끝나고 잰다.
         await app.row(name).click();
-        await expect(page.locator('.panel .small-take[data-look="ready"]')).toHaveCount(1, patient);
+        if (beside) await expect(page.locator('.panel .small-take[data-look="ready"]'), `${name}의 작은 미리보기`).toHaveCount(1, patient);
         await page.waitForTimeout(1000);
         const since = Date.now();
         await page.keyboard.press('Space');
