@@ -2,7 +2,7 @@
 
 use crate::{
     app::{emit, no_window},
-    preview, system, update,
+    preview, project, system, update,
     windows::{self, owner, Dropped},
     App,
 };
@@ -46,7 +46,7 @@ fn reach_all(app: &App, list: &[String]) -> Result<Vec<PathBuf>> {
 }
 
 /// 바꾸거나 지우는 것. 보기 전용으로 연결한 곳이면 거절한다.
-fn change(app: &App, path: &str) -> Result<PathBuf> {
+pub fn change(app: &App, path: &str) -> Result<PathBuf> {
     app.connections.check_writable(&to_path(path)?)?;
     reach(app, path)
 }
@@ -773,7 +773,7 @@ fn apart<R: Runtime>(
     /// 나중에 부른 것이 이겨야 하는 일. 모두 금방 끝나므로 한 스레드에서 부른 차례대로 한다.
     const IN_TURN: [&str; 5] = ["save_tabs", "watch", "set_settings", "set_view", "set_every_view"];
     /// 되돌릴 수 있는 일. 부르는 대로 적어 두어서, 바로 이어서 되돌리면 이것이 끝나기를 기다린다.
-    const UNDOABLE: [&str; 10] = [
+    const UNDOABLE: [&str; 11] = [
         "transfer",
         "paste",
         "link",
@@ -783,6 +783,7 @@ fn apart<R: Runtime>(
         "rename_many",
         "new_folder",
         "new_file",
+        "bundle",
         "remove_favorite",
     ];
     let run = Arc::new(run);
@@ -910,6 +911,14 @@ fn all<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
         preview::sum_table,
         preview::copy_table,
         preview::close_table,
+        project::project_at,
+        project::plan_build,
+        project::build,
+        project::build_log,
+        project::allowed_builds,
+        project::forget_builds,
+        project::plan_bundle,
+        project::bundle,
     ]
 }
 

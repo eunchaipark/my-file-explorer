@@ -1,17 +1,38 @@
-import { ArrowUp, ChevronLeft, ChevronRight, Ellipsis, PanelRight, Search, X } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Package, PanelRight, Search, X } from 'lucide-react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { togglePanel } from '../actions';
-import { openMoreMenu } from '../menus';
+import { fadeAway } from '../lib/motion';
+import { KINDS } from '../lib/projects';
+import { openMoreMenu, openProjectMenu } from '../menus';
+import { useProject } from '../state/projects';
 import { focusList } from '../state/shown';
 import { folderOf, focusPane, goUp, parentPlace, placeOf, searchDeep, setQuery, step, type Pane } from '../state/tabs';
-import { useUi } from '../state/ui';
+import { useUi, type At } from '../state/ui';
 import { IconButton } from './parts';
 import { PathBar } from './PathBar';
 import { ViewButton, ViewToggle } from './ViewSettings';
 
+/** 누르면 메뉴가 바로 아래에 붙어 나오는 버튼 */
+function useMenuButton(pane: Pane, open: (at: At) => void) {
+  const [at, setAt] = useState<At | null>(null);
+  const shown = useUi((state) => at !== null && state.menu?.at === at);
+  return {
+    'aria-haspopup': 'menu' as const,
+    'aria-expanded': shown,
+    onClick: (event: MouseEvent<HTMLElement>) => {
+      focusPane(pane.id);
+      const { x, y, width, height } = event.currentTarget.getBoundingClientRect();
+      const now = { x, y, width, height };
+      setAt(now);
+      open(now);
+    },
+  };
+}
+
 export function Toolbar({ pane, split }: { pane: Pane; split: boolean }) {
   const place = placeOf(pane);
   const isFolder = folderOf(pane) !== null;
+  const more = useMenuButton(pane, (at) => void openMoreMenu(pane.id, at));
   return (
     <div className="toolbar" onPointerDown={() => focusPane(pane.id)}>
       <IconButton icon={ChevronLeft} label="뒤로" keys="Alt+←" disabled={pane.at === 0} onClick={() => step(pane.id, -1)} />
@@ -20,19 +41,25 @@ export function Toolbar({ pane, split }: { pane: Pane; split: boolean }) {
         <IconButton icon={ArrowUp} label="상위 폴더" keys="Alt+↑" disabled={parentPlace(pane) === null} onClick={() => goUp(pane.id)} />
       )}
       <PathBar pane={pane} />
+      <ProjectButton pane={pane} />
       <SearchField pane={pane} />
       {isFolder && <span data-wide=""><ViewToggle pane={pane} /></span>}
       {isFolder && <ViewButton pane={pane} />}
-      <IconButton
-        icon={Ellipsis} label="더보기"
-        onClick={(event) => {
-          focusPane(pane.id);
-          const { x, y, width, height } = event.currentTarget.getBoundingClientRect();
-          void openMoreMenu(pane.id, { x, y, width, height });
-        }}
-      />
+      <IconButton icon={Ellipsis} label="더보기" {...more} />
       {!split && <IconButton icon={PanelRight} label="오른쪽 패널" onClick={togglePanel} />}
     </div>
+  );
+}
+
+/** 보고 있는 폴더가 프로젝트일 때만 나온다. 앱으로 만들거나 보내기 좋게 묶는다. */
+function ProjectButton({ pane }: { pane: Pane }) {
+  const project = useProject(folderOf(pane));
+  const button = useMenuButton(pane, (at) => project && openProjectMenu(project, at));
+  if (!project) return null;
+  return (
+    <button ref={fadeAway} type="button" className="icon-button project-open" aria-label="프로젝트" data-tip={KINDS[project.kind]} {...button}>
+      <Package size={16} strokeWidth={1.5} /><span>프로젝트</span><ChevronDown size={14} strokeWidth={1.5} />
+    </button>
   );
 }
 

@@ -118,13 +118,13 @@ test('옮기던 파일이 있으면 다 옮길 때까지 기다리고, 그동안
   await app.invoke('pause_job', { id: (await started)[0]!.id, paused: true });
   await expect(app.page.locator('.jobs')).toContainText('일시 정지');
   await card(app).getByRole('button', { name: '업데이트' }).click();
-  await expect(card(app)).toContainText('파일 작업이 끝나면 설치합니다');
+  await expect(card(app)).toContainText('하던 작업이 끝나면 설치합니다');
   await card(app).getByRole('button', { name: '업데이트 취소' }).click();
   await expect(card(app)).toContainText(`새 버전 ${NEW}`);
   await expect(app.toast()).toHaveCount(0);
 
   await card(app).getByRole('button', { name: '업데이트' }).click();
-  await expect(card(app)).toContainText('파일 작업이 끝나면 설치합니다');
+  await expect(card(app)).toContainText('하던 작업이 끝나면 설치합니다');
   expect(app.has('받은 설치 파일.exe')).toBe(false);
   await app.page.getByRole('button', { name: '계속' }).click();
   await app.over();

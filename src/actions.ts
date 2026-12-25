@@ -350,7 +350,8 @@ export function chooseFolder(mode: TransferMode, paths: string[]) {
   });
 }
 
-export async function copyText(text: string, done: string) {
+/** 클립보드에 글자를 넣는다. */
+export async function putText(text: string) {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
@@ -361,6 +362,10 @@ export async function copyText(text: string, done: string) {
     document.execCommand('copy');
     area.remove();
   }
+}
+
+export async function copyText(text: string, done: string) {
+  await putText(text);
   notify(done);
 }
 

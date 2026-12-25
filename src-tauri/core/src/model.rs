@@ -553,6 +553,10 @@ pub enum JobKind {
     Restore,
     Undo,
     Redo,
+    /// 프로젝트를 앱으로 만들기
+    Build,
+    /// 프로젝트를 zip으로 묶기
+    Bundle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -646,6 +650,215 @@ pub struct Job {
     pub failures: Vec<Failure>,
     /// 끝난 뒤에 생긴 항목의 경로. 화면이 새로 온 것을 골라 준다
     pub results: Vec<String>,
+    /// 빌드일 때만 있다
+    pub build: Option<BuildProgress>,
+}
+
+// ── 프로젝트 ──────────────────────────────────────────────────
+
+/// 무엇으로 만든 프로젝트인지. 여러 가지가 섞여 있으면 여기에 먼저 적은 것으로 부른다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub enum ProjectKind {
+    Flutter,
+    ReactNative,
+    Android,
+    Unity,
+    Rust,
+    Dotnet,
+    Java,
+    Go,
+    Php,
+    Ruby,
+    Python,
+    Web,
+    Cpp,
+    /// 무엇인지는 모르지만 Git으로 관리하는 폴더
+    Git,
+}
+
+/// 앱 프로젝트로 만들 수 있는 것. 화면은 이 가운데 하나만 시킬 수 있고, 실행할 명령은 핵심이 정한다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub enum BuildGoal {
+    /// 만드는 동안 휴대폰에 넣어 보는 APK
+    TestApk,
+    /// 다른 사람에게 나눠 주는 APK
+    ReleaseApk,
+    /// 스토어에 올리는 묶음(AAB)
+    StoreBundle,
+}
+
+/// 앱 프로젝트인데도 만들 수 없는 까닭
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub enum Unbuildable {
+    /// android 폴더가 없음
+    NoAndroid,
+    /// 빌드를 시작하는 파일(gradlew)이 없음
+    NoWrapper,
+    /// 다른 컴퓨터에 있음
+    Far,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct Project {
+    /// 프로젝트의 맨 위 폴더
+    pub path: String,
+    pub name: String,
+    pub kind: ProjectKind,
+    /// 만들 수 있는 것. 권하는 것이 맨 앞이다
+    pub goals: Vec<BuildGoal>,
+    pub unbuildable: Option<Unbuildable>,
+}
+
+/// 빌드하기 전에 사용자가 갖춰야 하는 것
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub enum BuildNeeds {
+    /// 이 프로젝트의 Gradle이 돌아가는 자바. `from`부터 `to`까지고, `to`가 없으면 더 새로운 것도 된다
+    Java {
+        gradle: String,
+        from: u32,
+        to: Option<u32>,
+        found: Vec<u32>,
+    },
+    AndroidSdk,
+    Flutter,
+    /// 아직 내려받지 않은 라이브러리. `command`를 터미널에서 실행하면 받는다
+    Libraries {
+        command: String,
+    },
+    /// Windows의 Android 빌드 도구는 경로에 한글이 있으면 멈춘다
+    PlainPath,
+}
+
+/// 빌드하면 무엇을 실행하는지. 처음에는 이것을 보여 주고 묻는다.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct BuildPlan {
+    pub project: Project,
+    pub goal: BuildGoal,
+    /// 명령을 실행할 폴더
+    pub folder: String,
+    pub command: String,
+    /// 이 프로젝트에서 이 명령을 실행해도 된다고 했는지
+    pub allowed: bool,
+    /// 인터넷에서 받은 프로젝트인지
+    pub downloaded: bool,
+    pub needs: Option<BuildNeeds>,
+}
+
+/// 빌드가 실패한 까닭 가운데 알아볼 수 있는 것
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub enum BuildTrouble {
+    /// 코드에 고칠 곳이 있음
+    Code,
+    Network,
+    /// Android SDK의 약관에 아직 동의하지 않음
+    License,
+    AndroidSdk,
+    Java,
+    Signing,
+    DiskFull,
+    Unknown,
+}
+
+/// 만든 파일을 쓰기 전에 알아야 하는 것
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub enum BuildCaution {
+    /// 서명하지 않아 휴대폰에 설치하거나 스토어에 올릴 수 없음
+    Unsigned,
+    /// 시험용 열쇠로 서명해 스토어에 올릴 수 없음
+    TestKey,
+    /// 컴퓨터에서 개발 서버를 켜 두어야 열림
+    DevServer,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct BuildProgress {
+    /// 프로젝트의 맨 위 폴더
+    pub project: String,
+    pub goal: BuildGoal,
+    /// 시작한 때
+    pub since: i64,
+    /// 빌드 도구가 방금 적은 줄
+    pub line: String,
+    pub trouble: Option<BuildTrouble>,
+    pub caution: Option<BuildCaution>,
+}
+
+/// 빌드 도구가 적은 것
+#[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct BuildLog {
+    /// `lines`의 첫 줄이 몇 번째 줄인지. 오래된 줄은 버리므로 물어본 것보다 뒤일 수 있다
+    pub first: u64,
+    pub lines: Vec<String>,
+}
+
+/// 파일 수와 크기의 합
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct Amount {
+    pub files: u64,
+    pub size: u64,
+}
+
+/// 묶을 때 빼는 것. 이름이 같은 것은 한데 센다
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct LeftOut {
+    pub name: String,
+    pub count: u32,
+}
+
+/// 프로젝트를 zip으로 묶으면 무엇이 들어가고 빠지는지
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct BundlePlan {
+    pub project: Project,
+    /// 만들 zip의 이름. 같은 이름이 있으면 뒤에 번호가 붙는다
+    pub file: String,
+    /// zip을 둘 폴더
+    pub dest: String,
+    /// 늘 들어가는 것
+    pub contents: Amount,
+    /// 빌드하거나 내려받으면 다시 생겨서 빼는 것
+    pub left_out: Vec<LeftOut>,
+    /// 링크는 가리키는 것이 다른 컴퓨터에 없어서 뺀다
+    pub links: u32,
+    /// Git 기록. 없으면 비어 있다
+    pub git: Amount,
+    /// 비밀번호나 열쇠가 들어 있어 보이는 파일의 경로. 프로젝트 폴더에서부터 적는다
+    pub secrets: Vec<String>,
+    pub secret: Amount,
+}
+
+/// 묶을 때 더 넣을 것
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct BundleExtras {
+    pub git: bool,
+    pub secrets: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]

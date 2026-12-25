@@ -324,7 +324,8 @@ test('영역을 끌어 고르고, 선택을 반전하고, 글자로 찾아간다
 });
 
 test('끌어서 폴더에 넣고, Ctrl을 누르면 복사하고, 다른 디스크로도 옮긴다', async ({ app }) => {
-  app.files({ 'A/폴더/': '', 'A/가.txt': '가', 'A/나.txt': '나', 'A/다.txt': '다' });
+  const long = `${'긴 이름 '.repeat(12)}.txt`;
+  app.files({ 'A/폴더/': '', 'A/가.txt': '가', 'A/나.txt': '나', 'A/다.txt': '다', [`A/${long}`]: '' });
   const other = mkdtempSync('/dev/shm/explorer-');
   try {
     await app.start();
@@ -334,6 +335,15 @@ test('끌어서 폴더에 넣고, Ctrl을 누르면 복사하고, 다른 디스�
     await app.drag(app.row('가.txt'), app.row('폴더'), { before: () => expect(label).toHaveText('1개 이동 · 폴더') });
     await expect.poll(() => app.has('A/폴더/가.txt') && !app.has('A/가.txt')).toBe(true);
     await expect(app.row('가.txt')).toHaveCount(0);
+
+    // 표시의 글자가 짧아져도 포인터 바로 옆에 남고, 창의 오른쪽 끝에서는 밖으로 나가지 않는다.
+    await app.drag(app.row(long), { x: 900, y: 20 }, { before: async () => {
+      expect((await label.boundingBox())!.x).toBeCloseTo(914, 0);
+      await page.mouse.move(page.viewportSize()!.width - 6, 400);
+      const box = (await label.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+      await page.keyboard.press('Escape');
+    } });
     await app.drag(app.row('나.txt'), app.row('폴더'), { keys: ['Control'], before: () => expect(label).toHaveText('1개 복사 · 폴더') });
     await expect.poll(() => app.has('A/폴더/나.txt') && app.has('A/나.txt')).toBe(true);
 

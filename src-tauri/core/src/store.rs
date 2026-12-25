@@ -52,6 +52,16 @@ const MIGRATIONS: &[&str] = &[
         position INTEGER NOT NULL
     );
 ",
+    // 사용자가 실행해도 된다고 한 빌드 명령. `created`는 그 프로젝트 폴더를 만든 때다.
+    "
+    CREATE TABLE allowed_builds (
+        path_key TEXT NOT NULL,
+        path TEXT NOT NULL,
+        created INTEGER NOT NULL,
+        command TEXT NOT NULL,
+        PRIMARY KEY (path_key, command)
+    );
+",
 ];
 
 pub fn now_ms() -> i64 {
@@ -440,6 +450,36 @@ impl Store {
         Ok(())
     }
 
+    // ── 빌드 허락 ─────────────────────────────────────────────
+
+    pub fn allow_build(&self, project: &Path, created: i64, command: &str) -> Result<()> {
+        self.0.lock().execute(
+            "INSERT OR REPLACE INTO allowed_builds (path_key, path, created, command) VALUES (?1, ?2, ?3, ?4)",
+            params![paths::key(project), paths::display(project), created, command],
+        )?;
+        Ok(())
+    }
+
+    pub fn is_build_allowed(&self, project: &Path, created: i64, command: &str) -> Result<bool> {
+        let db = self.0.lock();
+        let mut query =
+            db.prepare("SELECT 1 FROM allowed_builds WHERE path_key = ?1 AND created = ?2 AND command = ?3")?;
+        Ok(query.exists(params![paths::key(project), created, command])?)
+    }
+
+    /// 빌드해도 된다고 한 프로젝트들의 경로
+    pub fn allowed_builds(&self) -> Result<Vec<String>> {
+        let db = self.0.lock();
+        let mut query = db.prepare("SELECT MIN(path) FROM allowed_builds GROUP BY path_key ORDER BY 1")?;
+        let rows = query.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn forget_builds(&self) -> Result<()> {
+        self.0.lock().execute("DELETE FROM allowed_builds", [])?;
+        Ok(())
+    }
+
     fn is_excluded(&self, path: &Path) -> Result<bool> {
         Ok(self.excluded()?.iter().any(|dir| paths::is_inside(path, Path::new(dir))))
     }
@@ -697,6 +737,24 @@ mod tests {
         store.add_recent(&dir("비밀").join("a.txt"), now_ms()).unwrap();
         store.add_recent(&dir("비밀아님").join("a.txt"), now_ms()).unwrap();
         assert_eq!(store.recent().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_build_is_allowed_for_one_project_and_one_command() {
+        let store = Store::in_memory().unwrap();
+        let (app, other) = (dir("앱"), dir("다른 앱"));
+        let allowed = |path: &Path, created, command| store.is_build_allowed(path, created, command).unwrap();
+        store.allow_build(&app, 7, "gradlew assembleDebug").unwrap();
+        store.allow_build(&app, 7, "gradlew bundleRelease").unwrap();
+        assert!(allowed(&app, 7, "gradlew assembleDebug"));
+        assert!(!allowed(&app, 7, "gradlew assembleRelease"));
+        assert!(!allowed(&other, 7, "gradlew assembleDebug"));
+        // 같은 자리에 새로 받은 다른 프로젝트
+        assert!(!allowed(&app, 8, "gradlew assembleDebug"));
+        assert_eq!(store.allowed_builds().unwrap(), [app.to_string_lossy()]);
+        store.forget_builds().unwrap();
+        assert!(!allowed(&app, 7, "gradlew assembleDebug"));
+        assert!(store.allowed_builds().unwrap().is_empty());
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 import { selectWhenListed, undo } from './actions';
 import type { CoreEvent, Job } from './bindings/core';
+import { onBuilt, showResults, sinceNow, type Since } from './build';
 import { stripIndex, useDrag } from './drag';
 import { host, onCore, toAppError } from './lib/host';
 import { finished } from './lib/messages';
@@ -12,24 +13,31 @@ import { onDirsChanged, onListingPart, onMoved } from './state/dirs';
 import { onMeasured, refreshHome, refreshTrash } from './state/places';
 import { applyTextScale } from './state/scale';
 import {
-  activePane, dropFound, followMoved, forgetOrders, gatherAgain, isBesides, isListed, onInsideChanged, pickCount, receiveTab, type SavedTab,
+  activePane, dropFound, followMoved, forgetOrders, gatherAgain, isBesides, isListed, onInsideChanged, receiveTab, type SavedTab,
 } from './state/tabs';
 import { notify, openDialog, useUi } from './state/ui';
 
 const handled = new Set<number>();
 const failed = new Set<number>();
-/** 일마다, 시작할 때까지 사용자가 고른 횟수와 그때 골라 둔 것 */
-const begun = new Map<number, { picks: number; chosen: string[] }>();
+/** 일마다, 시작할 때 보고 있던 것과 그때 골라 둔 것 */
+const begun = new Map<number, { since: Since; chosen: string[] }>();
 
 /** 이 창에서 시작한 일이 끝났다. 새로 생긴 항목을 골라 주고 알린 다음 목록에서 치운다. */
 function finishJobs(jobs: Job[]) {
   for (const seen of [handled, begun]) for (const id of seen.keys()) if (!jobs.some((job) => job.id === id)) seen.delete(id);
   for (const job of jobs) {
     if (job.window !== core().window) continue;
-    if (!begun.has(job.id)) begun.set(job.id, { picks: pickCount(), chosen: activePane().found ? [...activePane().selected] : [] });
     const over = job.phase === 'done' || job.phase === 'cancelled';
+    // 닫은 창에서 끝나 있던 빌드를 넘겨받은 것이면 아래 막대에 보이는 것으로 충분하다.
+    if (over && job.build && !begun.has(job.id)) handled.add(job.id);
+    if (!begun.has(job.id)) begun.set(job.id, { since: sinceNow(), chosen: activePane().found ? [...activePane().selected] : [] });
     if (!over) {
       failed.delete(job.id);
+      continue;
+    }
+    if (job.build) {
+      if (!handled.has(job.id)) onBuilt(job, begun.get(job.id)!.since);
+      handled.add(job.id);
       continue;
     }
     if (job.failures.length) {
@@ -41,7 +49,10 @@ function finishJobs(jobs: Job[]) {
     handled.add(job.id);
     const canUndo = job.kind !== 'delete' && job.kind !== 'undo' && job.kind !== 'redo' && core().history.undo !== null;
     if (job.phase === 'done' || job.filesDone > 0 || job.kind !== 'copy') {
-      notify(finished(job), canUndo && job.phase === 'done' ? { label: '실행 취소', run: undo } : undefined);
+      const undoes = canUndo && job.phase === 'done' ? { label: '실행 취소', run: undo } : undefined;
+      // 묶은 파일은 보통 프로젝트 폴더의 바깥에 생긴다. 보이지 않으면 거기로 데려다준다.
+      const goes = job.kind === 'bundle' && job.results.length > 0 && !isInView(job);
+      notify(finished(job), goes ? { label: '폴더에서 보기', run: () => showResults(job) } : undoes);
     }
     selectResults(job);
     if (job.kind === 'trash' || job.kind === 'delete' || job.kind === 'move') void dropGone(begun.get(job.id)!.chosen);
@@ -49,11 +60,16 @@ function finishJobs(jobs: Job[]) {
   }
 }
 
-/** 보고 있는 폴더나 트리에서 펼친 폴더, 옆 단에 나와 있는 폴더에 새로 들어온 것을 골라 준다. */
+/** 새로 생긴 것이 보고 있는 폴더나 트리에서 펼친 폴더, 옆 단에 나와 있는 폴더에 있는지 */
+function isInView({ results }: Job): boolean {
+  const dir = parentOf(results[0] ?? '');
+  return dir !== null && (isListed(activePane(), dir) || isBesides(activePane(), dir));
+}
+
 function selectResults(job: Job) {
-  const dir = parentOf(job.results[0] ?? '');
-  if (dir === null || job.kind === 'trash' || !(isListed(activePane(), dir) || isBesides(activePane(), dir))) return;
-  selectWhenListed(dir, job.results.filter((path) => parentOf(path) === dir), begun.get(job.id)!.picks);
+  if (job.kind === 'trash' || !isInView(job)) return;
+  const dir = parentOf(job.results[0]!)!;
+  selectWhenListed(dir, job.results.filter((path) => parentOf(path) === dir), begun.get(job.id)!.since.picks);
 }
 
 /** 찾은 결과는 폴더를 다시 읽어도 바뀌지 않으므로 없어진 것을 직접 뺀다. 많이 지웠으면 새로 찾는 편이 빠르다. */

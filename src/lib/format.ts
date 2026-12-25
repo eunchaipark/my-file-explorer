@@ -68,6 +68,12 @@ export function remaining(seconds: number): string {
   return `${Math.floor(seconds / 3600)}시간 ${Math.round((seconds % 3600) / 60)}분 남음`;
 }
 
+/** 일을 시작하고 지난 시간. 45초, 1분 20초, 1시간 2분 */
+export function spent(seconds: number): string {
+  const [h, m, s] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, Math.floor(seconds) % 60];
+  return (h ? [[h, '시간'], [m, '분']] : [[m, '분'], [s, '초']]).filter(([n], i) => n || i).map(([n, unit]) => `${n}${unit}`).join(' ');
+}
+
 /** 영상과 음악의 길이. 1:02:03 */
 export function duration(seconds: number): string {
   const whole = Math.floor(seconds);
@@ -97,5 +103,11 @@ export function toward(word: string): string {
 /** `집 NAS와`, `자료실과` */
 export const withAnd = (word: string) => `${word}${endsWithConsonant(word).any ? '과' : '와'}`;
 
+/** `자바가`, `Android 스튜디오가`, `버전이` */
+export const subject = (word: string) => `${word}${endsWithConsonant(word).any ? '이' : '가'}`;
+
 /** `파일을`, `폴더를` */
 export const object = (word: string) => `${word}${endsWithConsonant(word).any ? '을' : '를'}`;
+
+/** 따옴표로 묶은 이름에 조사를 붙인다. `quoted('사진.zip', toward)`는 `‘사진.zip’으로` */
+export const quoted = (word: string, attach: (word: string) => string) => `‘${word}’${attach(word).slice(word.length)}`;

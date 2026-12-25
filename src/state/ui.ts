@@ -1,9 +1,10 @@
 /** 이 창 위에 잠깐 뜨는 것들. 메뉴, 알림, 입력 창 */
 
 import { create } from 'zustand';
-import type { Address, AppError, Connection } from '../bindings/core';
+import type { Address, AppError, BuildGoal, BuildPlan, BundleExtras, BundlePlan, Connection, Project } from '../bindings/core';
 import type { MenuEntry } from '../lib/menu';
 import { explain } from '../lib/messages';
+import type { Obstacle } from '../lib/projects';
 import { toAppError } from '../lib/host';
 
 export interface Toast {
@@ -33,9 +34,16 @@ export type Dialog =
   | { kind: 'connect'; address: Address | null; pane: string | null }
   | { kind: 'editConnection'; connection: Connection }
   | { kind: 'relocate'; path: string }
-  | { kind: 'pickFolder'; title: string; action: string; start: string | null; done: (path: string) => void }
+  /** `back`이 있으면 고르지 않고 닫았을 때 보던 창으로 돌아간다. */
+  | { kind: 'pickFolder'; title: string; action: string; start: string | null; done: (path: string) => void; back?: () => void }
   | { kind: 'renameMany'; paths: string[]; name: string }
   | { kind: 'failures'; job: number }
+  | { kind: 'askBuild'; plan: BuildPlan }
+  /** `tries`는 다시 확인했는데도 그대로인 횟수 */
+  | { kind: 'obstacle'; project: Project; goal: BuildGoal | null; obstacle: Obstacle; tries: number }
+  | { kind: 'record'; job: number }
+  /** 아직 살펴보는 중이면 `plan`이 없다. `task`는 그 일을 그만둘 때 쓰는 번호다. */
+  | { kind: 'bundle'; task: number; name: string; plan: BundlePlan | null; extras: BundleExtras }
   | { kind: 'settings' }
   | { kind: 'closing' };
 
@@ -76,8 +84,27 @@ export function notify(text: string, action?: Toast['action']): () => void {
   return () => set((state) => (state.toast === toast ? { toast: null } : state));
 }
 
-export const openMenu = (at: At, items: MenuEntry[]) => set({ menu: { id: ++last, at, items } });
+/** 메뉴를 연 버튼을 다시 눌러서 닫았으면 그 버튼의 자리 */
+let shut: At | null = null;
+/** 누르는 동안에는 버튼이 조금 작아져 자리가 꼭 같지 않다. */
+const near = (a: At, b: At) => Math.abs(a.x - b.x) < 4 && Math.abs(a.y - b.y) < 4;
+
+export function openMenu(at: At, items: MenuEntry[]) {
+  const again = shut !== null && near(shut, at);
+  shut = null;
+  if (!again) set({ menu: { id: ++last, at, items } });
+}
+
 export const closeMenu = () => set({ menu: null });
+
+/** 떠 있는 메뉴의 바깥에 있는 버튼을 눌렀다. 그 메뉴를 연 버튼이면, 누를 때 닫힌 메뉴가 손을 떼면서 다시 열리지 않게 한다. */
+export function pressOutside(at: At, button: Element | null) {
+  if (!at.height || !button || !near(at, button.getBoundingClientRect())) return;
+  shut = at;
+  const forget = () => void (shut = null);
+  for (const type of ['pointerdown', 'keydown']) addEventListener(type, forget, { capture: true, once: true });
+}
+
 export const openDialog = (dialog: Dialog) => set({ dialog, menu: null });
 export const closeDialog = () => set({ dialog: null });
 

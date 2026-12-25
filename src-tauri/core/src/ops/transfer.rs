@@ -60,6 +60,28 @@ pub fn copy_file(from: &Path, to: &Path, replace: bool, verify: bool, progress: 
     Ok(replaced)
 }
 
+/// 새 파일을 만든다. `write`가 다 적은 뒤에야 `name`을 갖고, 그 이름이 이미 있으면 번호를 붙인다.
+/// `write`가 `false`를 돌려주면 아무것도 남기지 않는다.
+pub fn create_file(dir: &Path, name: &str, write: impl FnOnce(&Path) -> Result<bool>) -> Result<Option<PathBuf>> {
+    let mut partial = Partial(Some(partial_path(dir)));
+    let path = partial.0.clone().unwrap();
+    if !write(&path)? {
+        return Ok(None);
+    }
+    loop {
+        let to = paths::free_name(dir, name, false, &|_| false);
+        match settle(&path, &to, false) {
+            // 그사이에 다른 프로그램이 같은 이름을 만들었다.
+            Err(error) if error.code == ErrorCode::AlreadyExists => {}
+            Err(error) => return Err(error),
+            Ok(_) => {
+                partial.0 = None;
+                return Ok(Some(to));
+            }
+        }
+    }
+}
+
 /// `source`를 `to` 자리에 놓는다. `replace`가 아니면 이미 있는 파일을 절대 건드리지 않는다.
 pub fn settle(source: &Path, to: &Path, replace: bool) -> Result<Option<Action>> {
     if !replace || !paths::exists(to) {

@@ -1,14 +1,20 @@
 import { CircleAlert } from 'lucide-react';
 import { useEffect } from 'react';
+import type { Failure, Job } from '../../bindings/core';
 import { count } from '../../lib/format';
 import { host } from '../../lib/host';
-import { explain } from '../../lib/messages';
+import { explain, explainPreview } from '../../lib/messages';
+import { samePath } from '../../lib/paths';
 import { core, isRemote, useCore } from '../../state/core';
 import { closeDialog, report } from '../../state/ui';
 import { Button, Name } from '../parts';
 import { Dialog } from './Dialog';
 
 const MOST = 200;
+
+/** 묶을 때는 프로젝트의 파일을 읽기만 한다. 저장할 곳에서 생긴 문제가 아니면 읽지 못한 것이다. */
+const isUnread = (job: Job, { path, error }: Failure) =>
+  job.kind === 'bundle' && !samePath(path, job.dest ?? '') && ['accessDenied', 'inUse', 'notFound'].includes(error.code);
 
 /** 다 하지 못한 일. 끝난 것과 실패한 것을 나누어 알리고, 실패한 것만 다시 시도한다. */
 export function Failures({ id }: { id: number }) {
@@ -30,16 +36,20 @@ export function Failures({ id }: { id: number }) {
     await host.delete(paths);
   };
   const done = job.filesDone;
+  const bundling = job.kind === 'bundle';
+  const body = bundling ? (failures.some((failure) => isUnread(job, failure)) ? '읽을 수 없는 파일이 있어 zip을 만들지 않았습니다.' : undefined)
+    : has('noRecycleBin') ? '휴지통에 넣을 수 없는 위치입니다. 완전히 삭제하면 되돌릴 수 없습니다.'
+    : done > 0 ? `${count(done)}개는 끝났습니다.` : undefined;
   return (
     <Dialog
-      title={`${count(failures.length)}개를 처리하지 못했습니다`}
-      body={has('noRecycleBin') ? '휴지통에 넣을 수 없는 위치입니다. 완전히 삭제하면 되돌릴 수 없습니다.' : done > 0 ? `${count(done)}개는 끝났습니다.` : undefined}
+      title={bundling ? '묶지 못했습니다' : `${count(failures.length)}개를 처리하지 못했습니다`}
+      body={body}
       onClose={closeDialog}
       footer={
         <>
-          <Button onClick={run(dismiss)}>건너뛰기</Button>
+          <Button onClick={run(dismiss)}>{bundling ? '닫기' : '건너뛰기'}</Button>
           {has('noRecycleBin') ? <Button kind="danger" onClick={run(deleteForever)}>완전히 삭제</Button>
-            : has('accessDenied') && core().onWindows && !failures.some((failure) => isRemote(failure.path)) ? (
+            : has('accessDenied') && core().onWindows && !bundling && !failures.some((failure) => isRemote(failure.path)) ? (
               <>
                 <Button onClick={run(() => host.retryJob(id))}>다시 시도</Button>
                 <Button kind="primary" autoFocus onClick={run(() => host.elevateJob(id))}>관리자 권한으로 계속</Button>
@@ -53,7 +63,7 @@ export function Failures({ id }: { id: number }) {
           <CircleAlert size={16} strokeWidth={1.5} />
           <div>
             <Name text={failure.name.normalize('NFC')} />
-            <small>{explain(failure.error)}</small>
+            <small>{isUnread(job, failure) ? explainPreview(failure.error) : explain(failure.error)}</small>
           </div>
         </div>
       ))}

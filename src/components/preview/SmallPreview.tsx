@@ -45,14 +45,18 @@ export function SmallPreview({ entry, shown }: { entry: Entry; shown: boolean })
     return () => clearTimeout(begin);
   }, [id, shown, asks]);
 
+  const look = (which: string, next: Take['look']) => setTakes((all) => all.map((take) => (take.id === which ? { ...take, look: next } : take)));
   useEffect(() => {
     if (!top) return;
-    const late = top.look === 'hidden';
-    // 다 바뀐 다음에 아래에 깔린 것을 치운다.
-    const timer = setTimeout(() => (late ? look(top.id, 'icon') : setTakes((all) => all.slice(-1))), late ? PATIENCE - RESTS : MOVE);
+    const waiting = top.look === 'hidden';
+    // 바쁜 컴퓨터에서는 다 그렸거나 다른 파일로 넘어간 다음에 울리기도 한다. 그러면 아무것도 바꾸지 않는다.
+    const change = (next: (all: Take[]) => Take[]) => setTakes((all) => (all.at(-1) === top ? next(all) : all));
+    const timer = waiting
+      ? setTimeout(() => change((all) => [...all.slice(0, -1), { ...top, look: 'icon' }]), PATIENCE - RESTS)
+      // 다 바뀐 다음에 아래에 깔린 것을 치운다.
+      : setTimeout(() => change((all) => all.slice(-1)), MOVE);
     return () => clearTimeout(timer);
-  }, [top?.id, top?.look]);
-  const look = (which: string, next: Take['look']) => setTakes((all) => all.map((take) => (take.id === which ? { ...take, look: next } : take)));
+  }, [top]);
 
   return (
     <div className="small">

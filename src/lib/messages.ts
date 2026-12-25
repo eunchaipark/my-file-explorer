@@ -1,7 +1,7 @@
 /** 문제가 생겼을 때 보여 줄 말. 무엇이 안 되는지 한 줄로 적는다. */
 
 import type { AppError, Job } from '../bindings/core';
-import { count, withAnd } from './format';
+import { count, quoted, toward, withAnd } from './format';
 import { computerOf, isLinux, nameOf, serverOf } from './paths';
 
 /** 파일을 옮기거나 고치다 생긴 문제 */
@@ -113,6 +113,8 @@ const VERB: Record<Job['kind'], [doing: string, done: string]> = {
   restore: ['복원 중', '원래 자리로 되돌렸습니다'],
   undo: ['실행 취소 중', '실행을 취소했습니다'],
   redo: ['다시 실행 중', '다시 실행했습니다'],
+  build: ['만드는 중', '만들었습니다'],
+  bundle: ['묶는 중', '묶었습니다'],
 };
 
 /** 되돌리기와 다시 실행은 무엇을 했는지 이름 대신 일로 말한다. */
@@ -146,6 +148,8 @@ export function doing(job: Job): [what: string, doing: string] {
 export function finished(job: Job): string {
   const verb = VERB[job.kind][1];
   if (isPlain(job)) return verb;
+  if (job.phase === 'cancelled') return '작업을 그만두었습니다';
+  if (job.kind === 'bundle') return `${quoted(nameOf(job.results[0] ?? '').normalize('NFC'), toward)} ${verb}`;
   const what = job.count === 1 ? `‘${job.firstName.normalize('NFC')}’` : `${count(job.count)}개`;
-  return job.phase === 'cancelled' ? '작업을 그만두었습니다' : `${what} 항목을 ${verb}`;
+  return `${what} 항목을 ${verb}`;
 }

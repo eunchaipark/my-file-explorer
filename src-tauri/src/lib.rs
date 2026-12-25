@@ -3,6 +3,7 @@
 mod app;
 mod commands;
 mod preview;
+mod project;
 mod system;
 mod update;
 mod windows;

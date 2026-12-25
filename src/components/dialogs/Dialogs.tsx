@@ -6,9 +6,12 @@ import { splitName } from '../../lib/paths';
 import { useCore } from '../../state/core';
 import { activePane, folder, go } from '../../state/tabs';
 import { closeDialog, notify, report, useUi, type Dialog as Open } from '../../state/ui';
+import { AskBuild, ObstacleDialog } from './BuildDialogs';
+import { BuildRecord } from './BuildRecord';
+import { BundleDialog } from './BundleDialog';
 import { Conflicts } from './Conflicts';
 import { ConnectDialog } from './ConnectDialog';
-import { Dialog, Scrim } from './Dialog';
+import { Cancel, Dialog, Scrim } from './Dialog';
 import { Failures } from './Failures';
 import { checkFolder, FolderPicker } from './FolderPicker';
 import { LoginDialog } from './LoginDialog';
@@ -68,14 +71,20 @@ function One({ dialog }: { dialog: Open }) {
       return <RenameMany paths={dialog.paths} name={dialog.name} />;
     case 'failures':
       return <Failures id={dialog.job} />;
+    case 'askBuild':
+      return <AskBuild {...dialog} />;
+    case 'obstacle':
+      return <ObstacleDialog {...dialog} />;
+    case 'record':
+      return <BuildRecord id={dialog.job} />;
+    case 'bundle':
+      return <BundleDialog {...dialog} />;
     case 'settings':
       return <SettingsDialog />;
     case 'closing':
       return <Closing />;
   }
 }
-
-const Cancel = ({ onClick = closeDialog }: { onClick?: () => void }) => <Button onClick={onClick}>취소</Button>;
 
 function Confirm({ title, body, action, danger, answer }: Open & { kind: 'confirm' }) {
   return (
@@ -135,7 +144,7 @@ function Label({ name, body, hint, done }: Open & { kind: 'label' }) {
   );
 }
 
-function PickFolder({ title, action, start, done }: Open & { kind: 'pickFolder' }) {
+function PickFolder({ title, action, start, done, back = closeDialog }: Open & { kind: 'pickFolder' }) {
   const [value, setValue] = useState(start ?? '');
   const [problem, setProblem] = useState<string | null>(null);
   const submit = async () => {
@@ -145,7 +154,7 @@ function PickFolder({ title, action, start, done }: Open & { kind: 'pickFolder' 
     done(checked.path);
   };
   return (
-    <Dialog title={title} onSubmit={() => void submit()} footer={<><Cancel /><Button type="submit" kind="primary">{action}</Button></>}>
+    <Dialog title={title} onClose={back} onSubmit={() => void submit()} footer={<><Cancel onClick={back} /><Button type="submit" kind="primary">{action}</Button></>}>
       <FolderPicker value={value} problem={problem} onChange={(next) => { setValue(next); setProblem(null); }} />
     </Dialog>
   );
@@ -200,7 +209,8 @@ function RenameMany({ paths, name }: { paths: string[]; name: string }) {
 
 function Closing() {
   const jobs = useCore((state) => state.jobs);
-  const count = jobs.filter((job) => job.phase !== 'done' && job.phase !== 'cancelled').length;
+  const left = jobs.filter((job) => job.phase !== 'done' && job.phase !== 'cancelled');
+  const count = left.length;
   const failed = jobs.some((job) => job.failures.length > 0);
   const leave = (finish: boolean) => {
     closeDialog();
@@ -215,7 +225,9 @@ function Closing() {
   return (
     <Dialog
       title="아직 끝나지 않은 작업이 있습니다"
-      body={`${count}개 작업을 마저 끝내고 닫을까요? 그만두면 이미 끝난 파일은 그대로 두고, 남은 파일은 원래 자리에 남습니다.`}
+      body={left.every((job) => job.build)
+        ? '빌드를 마저 끝내고 닫을까요? 그만두면 앱이 만들어지지 않습니다.'
+        : `${count}개 작업을 마저 끝내고 닫을까요? 그만두면 이미 끝난 파일은 그대로 두고, 남은 파일은 원래 자리에 남습니다.`}
       footer={
         <>
           <span data-start=""><Cancel /></span>

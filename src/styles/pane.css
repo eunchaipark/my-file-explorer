@@ -107,8 +107,19 @@
 /* 네 갈래 버튼이 옆에 나와 있으면 화살표만으로 알 수 있다. */
 .view-open > svg:first-child { display: none; }
 
+/* 프로젝트 폴더를 열면 살며시 나타난다. */
+.project-open { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: auto; margin-right: 4px; padding: 0 8px; white-space: nowrap; transition: background var(--t-hover), scale var(--t-hover), opacity var(--t-move) var(--ease); }
+@starting-style { .project-open { opacity: 0; } }
+.project-open > svg { flex: none; }
+.project-open > svg:last-child { color: var(--text-secondary); transition: rotate var(--t-move) var(--ease); }
+.project-open[aria-expanded="true"] > svg:last-child { rotate: 180deg; }
+.toolbar .icon-button[aria-expanded="true"] { background: var(--bg-hover); }
+
 /* 자리가 모자라면 찾기 칸은 돋보기만 남기고, 누르면 경로 자리에 펼친다. */
-@container pane (width < 80rem) { .search { width: calc(32px + 10.4rem); } }
+@container pane (width < 80rem) {
+  .search { width: calc(32px + 10.4rem); }
+  .project-open > span { display: none; }
+}
 @container pane (width < 60rem) {
   .toolbar [data-wide] { display: none; }
   .toolbar .view-open { width: 40px; }
@@ -120,7 +131,8 @@
 }
 @container pane (width < 36rem) {
   .toolbar .view-open { width: 32px; }
-  .view-open > svg:last-child { display: none; }
+  .project-open { margin-right: 0; }
+  :is(.view-open, .project-open) > svg:last-child { display: none; }
 }
 
 /* ── 맨 아래 줄 ──────────────────────────────────────────── */

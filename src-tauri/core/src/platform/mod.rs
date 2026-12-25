@@ -52,6 +52,16 @@ pub enum Login {
     },
 }
 
+/// 앱을 만드는 도구가 흔히 깔리는 자리
+#[derive(Debug, Clone, Default)]
+pub struct UsualPlaces {
+    /// 자바(JDK) 하나가 든 폴더. 앞에 있는 것부터 쓴다
+    pub jdks: Vec<PathBuf>,
+    /// 자바가 버전마다 하나씩 들어 있는 폴더
+    pub jdk_folders: Vec<PathBuf>,
+    pub android_sdks: Vec<PathBuf>,
+}
+
 /// 끌어 놓는 동안 눌려 있는 키와 마우스 오른쪽 버튼
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]

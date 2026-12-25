@@ -1,8 +1,9 @@
 /** Windows에서만 되는 것. 여기서는 본보기 자료로 화면이 올바른 일을 시키는지까지 본다. */
 
-import { expect, test } from '@playwright/test';
-import { HOME, sample, SITE } from './sample';
-import { job } from './scenes';
+import { expect, test, type Page } from '@playwright/test';
+import type { BuildGoal } from '../src/bindings/core';
+import { APP, bundleOf, HOME, LONG, LONGS, planOf, sample, SITE } from './sample';
+import { buildJob, job } from './scenes';
 import { connect, settled } from './shim';
 import { at, calls, expectMenu, open, row, side } from './windows';
 
@@ -142,6 +143,17 @@ test('탭과 즐겨찾기를 창 밖에 놓으면 새 창으로 넘긴다', asyn
   const favorite = (await side(page, '다운로드').boundingBox())!;
   await out(favorite.x + 60, favorite.y + 16);
   await expect.poll(async () => (await calls(page, 'drop_tab')).at(-1)).toMatchObject({ tab: { panes: [{ visits: [{ place: { path: `${HOME}\\Downloads` } }] }] } });
+
+  // Ctrl을 누르고 놓으면 같은 곳이 새 창에 하나 더 열리고, 원래 탭은 남는다. 탭이 하나뿐이어도 창을 옮기지 않는다.
+  await expect(page.locator('.tab')).toHaveCount(1);
+  await page.keyboard.down('Control');
+  const last = (await page.locator('.tab').first().boundingBox())!;
+  await out(last.x + 40, last.y + 16);
+  await page.keyboard.up('Control');
+  await expect.poll(async () => (await calls(page, 'drop_tab')).length).toBe(3);
+  expect((await calls(page, 'drop_tab')).at(-1)).toMatchObject({ only: false });
+  await page.waitForTimeout(300);
+  await expect(page.locator('.tab')).toHaveCount(1);
 });
 
 test('탭을 여는 동안 앞의 탭은 제자리에 있다', async ({ page }) => {
@@ -205,6 +217,121 @@ test('닫을지 묻는 동안 작업이 끝나면 그대로 닫는다', async ({
   await expect.poll(() => calls(page, 'leave')).toEqual([{ finish: true }]);
 });
 
+const inProject = async (page: Page, item: string) => {
+  await page.getByRole('button', { name: '프로젝트', exact: true }).click();
+  await page.locator('.menu-item', { hasText: item }).first().click();
+};
+
+test('인터넷에서 받은 프로젝트는 실수로 Enter를 눌러도 빌드하지 않는다', async ({ page }) => {
+  let downloaded = true;
+  await open(page, at(APP), { plan_build: ({ path, goal }: { path: string; goal: BuildGoal }) => planOf(path, goal, { downloaded }) });
+  const dialog = page.getByRole('dialog');
+  await inProject(page, 'APK 만들기');
+  await expect(dialog).toContainText('인터넷에서 받은 프로젝트입니다');
+  await expect(dialog.locator('code')).toHaveText(planOf(APP, 'releaseApk').command);
+  await expect(dialog.getByRole('button', { name: '취소' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  expect(await calls(page, 'build')).toEqual([]);
+
+  // 읽고 직접 눌러야 실행한다. 보여 준 명령을 그대로 넘겨, 그사이 달라졌으면 핵심이 거절한다.
+  await inProject(page, 'APK 만들기');
+  await dialog.getByRole('button', { name: '빌드 실행' }).click();
+  await expect.poll(() => calls(page, 'build')).toEqual([{ path: APP, goal: 'releaseApk', agreed: planOf(APP, 'releaseApk').command }]);
+
+  downloaded = false;
+  await inProject(page, 'APK 만들기');
+  await expect(dialog.getByRole('button', { name: '빌드 실행' })).toBeFocused();
+  await expect(dialog).not.toContainText('인터넷에서 받은');
+});
+
+test('큰 프로젝트를 묶을 때는 살펴보는 동안 알리고, 다 보면 Enter로 묶는다', async ({ page }) => {
+  let show = () => {};
+  const seen = new Promise<void>((done) => (show = done));
+  await open(page, at(APP), { plan_bundle: async () => { await seen; return bundleOf(APP); }, bundle: () => null });
+  const dialog = page.getByRole('dialog');
+  await inProject(page, '보내기용으로 묶기');
+  await expect(dialog).toContainText('들어갈 파일을 살펴보는 중입니다');
+  await expect(dialog.getByRole('button', { name: '묶기' })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: '취소' })).toBeFocused();
+  show();
+  await expect(dialog).toContainText('빼는 것');
+  await expect(dialog.getByRole('button', { name: '묶기' })).toBeFocused();
+  // 비밀 파일과 Git 기록은 고르지 않으면 들어가지 않는다.
+  await page.keyboard.press('Enter');
+  await expect.poll(() => calls(page, 'bundle')).toMatchObject([{ path: APP, dest: 'C:\\dev', extras: { git: false, secrets: false } }]);
+  await expect(dialog).toHaveCount(0);
+});
+
+test('살펴보는 동안 그만두면 핵심도 멈춘다', async ({ page }) => {
+  await open(page, at(APP), { plan_bundle: () => new Promise(() => {}) });
+  await inProject(page, '보내기용으로 묶기');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const [{ id }] = await calls(page, 'plan_bundle') as [{ id: number }];
+  await expect.poll(() => calls(page, 'cancel')).toEqual([{ id }]);
+});
+
+test('빌드하는 동안 앱을 닫으면 무엇이 멈추는지 알려 준다', async ({ page }) => {
+  const { core } = await open(page, { ...at(APP), jobs: [buildJob({})] });
+  const dialog = page.getByRole('dialog');
+  core.emit({ type: 'closing' });
+  await expect(dialog).toContainText('빌드를 마저 끝내고 닫을까요? 그만두면 앱이 만들어지지 않습니다.');
+  await dialog.getByRole('button', { name: '그만두고 닫기' }).click();
+  await expect.poll(() => calls(page, 'leave')).toEqual([{ finish: false }]);
+});
+
+test('묻지 않기로 한 빌드는 설정에서 모두 되돌린다', async ({ page }) => {
+  let allowed = [APP, SITE];
+  await open(page, at(APP), { allowed_builds: () => allowed, forget_builds: () => { allowed = []; return null; } });
+  await page.getByRole('button', { name: '더보기' }).first().click();
+  await page.locator('.menu-item', { hasText: '설정' }).last().click();
+  const line = page.locator('.setting', { hasText: '모두 다시 묻기' });
+  await expect(line).toContainText('프로젝트 2개에서 앱을 만들 때 묻지 않고 바로 실행합니다.');
+  await line.getByRole('button', { name: '모두 다시 묻기' }).click();
+  await expect(line).toContainText('프로젝트마다 처음 한 번은 실행할 명령을 보여 주고 묻습니다.');
+  await expect(line.getByRole('button', { name: '모두 다시 묻기' })).toBeDisabled();
+});
+
+test('컴퓨터가 바빠도 작은 미리보기가 아이콘에 멈추지 않는다', async ({ page }) => {
+  await open(page, at(LONGS));
+  // 화면이 밀리면 다 그린 바로 다음에 기다리던 타이머가 울리기도 한다. 늘 그 차례로 울리게 한다.
+  await page.evaluate(() => {
+    const { setTimeout: start, clearTimeout: stop } = window;
+    const waiting = new Map<number, () => void>();
+    window.setTimeout = ((run: (...args: unknown[]) => void, delay = 0, ...args: unknown[]) => {
+      const ring = () => {
+        waiting.delete(id);
+        run(...args);
+      };
+      const id = start(ring, delay);
+      if (delay > 100) waiting.set(id, ring);
+      return id;
+    }) as typeof setTimeout;
+    window.clearTimeout = (id) => {
+      waiting.delete(id as number);
+      stop(id);
+    };
+    new MutationObserver((changes) => {
+      if (!changes.some(({ target }) => (target as Element).getAttribute('data-look') === 'ready')) return;
+      for (const [id, ring] of [...waiting]) {
+        stop(id);
+        ring();
+      }
+    }).observe(document, { subtree: true, attributes: true, attributeFilter: ['data-look'] });
+  });
+  const take = page.locator('.small-take');
+  for (const ext of ['md', 'csv', 'zip', 'txt']) {
+    await row(page, `${LONG}.${ext}`).click();
+    await expect(take.locator('.shot').last()).toBeVisible();
+    await expect(take).toHaveCount(1);
+    await expect(take).toHaveAttribute('data-look', 'ready');
+    await page.waitForTimeout(400);
+    await expect(take, `${ext}: 나온 다음에도 그대로 있다`).toHaveAttribute('data-look', 'ready');
+  }
+});
+
 test('키보드만으로 영역을 오가고 메뉴를 연다', async ({ page }) => {
   await open(page, at(SITE));
   const area = () => page.evaluate(() => {
@@ -213,7 +340,8 @@ test('키보드만으로 영역을 오가고 메뉴를 연다', async ({ page })
   });
   await row(page, '일정.xlsx').click();
   expect(await area()).toBe('pane-body');
-  await expect(page.locator('.shell[data-panel]')).toHaveCount(1);
+  // 오른쪽 패널이 다 나와야 거기로도 간다.
+  await expect(page.locator('.panel button').first()).toBeVisible();
   const seen: unknown[] = [];
   for (let i = 0; i < 4; i++) {
     await page.keyboard.press('F6');

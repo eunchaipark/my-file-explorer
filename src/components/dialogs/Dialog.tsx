@@ -1,10 +1,11 @@
 import { Dialog as Radix } from 'radix-ui';
 import type { LucideIcon } from 'lucide-react';
-import type { FormEvent, ReactNode, RefObject } from 'react';
+import type { FormEvent, ReactNode, Ref, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { fadeAway, useLeave } from '../../lib/motion';
 import { returnFocus } from '../../state/shown';
 import { closeDialog, useUi } from '../../state/ui';
+import { Button } from '../parts';
 
 interface Props {
   title: string;
@@ -21,9 +22,11 @@ interface Props {
   keep?: boolean;
   /** 다른 입력 창 위에 뜨는 창. 닫히면 포커스가 아래 창으로 돌아간다. */
   top?: boolean;
+  /** 긴 줄을 읽어야 하는 창 */
+  wide?: boolean;
 }
 
-export function Dialog({ title, body, icon: Icon, children, footer, onClose = closeDialog, onSubmit, start, keep, top }: Props) {
+export function Dialog({ title, body, icon: Icon, children, footer, onClose = closeDialog, onSubmit, start, keep, top, wide }: Props) {
   const box = useLeave<HTMLFormElement>();
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -50,7 +53,7 @@ export function Dialog({ title, body, icon: Icon, children, footer, onClose = cl
             returnFocus();
           }}
         >
-          <form ref={box} className="dialog" data-top={top ? '' : undefined} onSubmit={submit}>
+          <form ref={box} className="dialog" data-top={top ? '' : undefined} data-wide={wide ? '' : undefined} onSubmit={submit}>
             <header data-icon={Icon ? '' : undefined}>
               {Icon && <Icon size={20} strokeWidth={1.5} />}
               <div>
@@ -66,6 +69,9 @@ export function Dialog({ title, body, icon: Icon, children, footer, onClose = cl
     </Radix.Root>
   );
 }
+
+export const Cancel = ({ onClick = closeDialog, ref }: { onClick?: () => void; ref?: Ref<HTMLButtonElement> }) =>
+  <Button ref={ref} onClick={onClick}>취소</Button>;
 
 /** 입력 창 뒤를 어둡게 덮는 막. 창이 다른 창으로 바뀌어도 막은 그대로 남아 깜빡이지 않는다. */
 export const Scrim = ({ top }: { top?: boolean }) =>

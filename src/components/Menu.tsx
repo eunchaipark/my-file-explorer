@@ -4,7 +4,7 @@ import { Fragment, useEffect, useRef, useState, type PointerEvent, type RefObjec
 import type { MenuEntry, MenuItem } from '../lib/menu';
 import { useLeave } from '../lib/motion';
 import { returnFocus } from '../state/shown';
-import { closeMenu, useUi, type OpenMenu } from '../state/ui';
+import { closeMenu, pressOutside, useUi, type OpenMenu } from '../state/ui';
 
 const Arrow = () => (
   <svg width="5" height="6" viewBox="0 0 5 6" fill="currentColor"><path d="M0 0 5 3 0 6z" /></svg>
@@ -136,9 +136,10 @@ function useSide() {
 
 function Items({ items }: { items: MenuEntry[] }) {
   const { side, latest, turn, reach, pass, stay } = useSide();
-  const icons = items.some((item) => item !== '-' && (item.icon || item.checked !== undefined));
+  const icons = items.some((item) => item !== '-' && !('title' in item) && (item.icon || item.checked !== undefined));
   return items.map((item, i) => {
     if (item === '-') return <DropdownMenu.Separator key={i} className="menu-line" />;
+    if ('title' in item) return <DropdownMenu.Label key={i} className="menu-title cut">{item.title}</DropdownMenu.Label>;
     if (item.items) {
       return (
         <DropdownMenu.Sub key={i} open={side.at === i} onOpenChange={(open) => turn(i, open)}>
@@ -189,7 +190,8 @@ function SubPopup({ items, swapped, onEnter, replaced }: SubProps) {
   );
 }
 
-function Popup({ at: { width, height }, items }: OpenMenu) {
+function Popup({ at, items }: OpenMenu) {
+  const { width, height } = at;
   const box = useLeave<HTMLDivElement>('roll');
   return (
     <DropdownMenu.Content
@@ -201,6 +203,9 @@ function Popup({ at: { width, height }, items }: OpenMenu) {
       sideOffset={height ? 4 : 0}
       collisionPadding={8}
       {...watchInput}
+      onPointerDownOutside={({ detail: { originalEvent: { target, button } } }) => {
+        if (button === 0 && target instanceof Element) pressOutside(at, target.closest('button'));
+      }}
       onContextMenu={(event) => event.preventDefault()}
       onCloseAutoFocus={(event) => {
         event.preventDefault();

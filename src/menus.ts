@@ -1,29 +1,32 @@
 /** 우클릭 메뉴. 누른 곳에 맞는 항목을 고른다. */
 
 import {
-  AppWindow, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpDown, Calculator, Check, ChevronDown, ChevronsDownUp,
+  AppWindow, Archive, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpDown, Calculator, Check, ChevronDown, ChevronsDownUp,
   ChevronsUpDown, ChevronUp,
   ClipboardPaste, Columns2, Copy, CopyPlus, Download, ExternalLink,
   FileSymlink, FilePlus, FolderOpen, FolderPlus, Group, History, LayoutGrid, Link, ListChecks, Network,
   PanelRightClose, Pencil, Pin, PinOff, Plus, RefreshCw, RotateCcw, Rows3, Scissors, Settings2, ShieldCheck, SlidersHorizontal,
-  SquareTerminal, Star, StarOff, Trash2, Undo2, Unplug, X, Ellipsis, Eye, EyeOff, ZoomIn, ZoomOut,
+  Package, ScrollText, Smartphone, SquareTerminal, Star, StarOff, Store, Trash2, Undo2, Unplug, X, Ellipsis, Eye, EyeOff, ZoomIn, ZoomOut,
 } from 'lucide-react';
 import * as act from './actions';
 import type {
-  Connection, Disk, Entry, Favorite, FolderView, FrequentFolder, NewTemplate, Programs, RecentItem, SidebarSectionId, TransferMode,
+  Connection, Disk, Entry, Favorite, FolderView, FrequentFolder, NewTemplate, Programs, Project, RecentItem, SidebarSectionId, TransferMode,
   TrashEntry, ViewMode,
 } from './bindings/core';
+import { build, planBundle } from './build';
 import { host } from './lib/host';
 import { toward } from './lib/format';
 import { isProgram, isShortcut, kindOf } from './lib/kinds';
 import { menu, type MenuEntry, type MenuItem } from './lib/menu';
 import { isLinux, parentOf, samePath, serverOf, volumeOf } from './lib/paths';
 import { hasPreview } from './lib/preview';
+import { GOALS, KINDS } from './lib/projects';
 import { directionOf, SORT_KEYS, startsDescending } from './lib/views';
 import { changeSettings, changeView, connectionOf, core, isFavorite, isRemote, placeName } from './state/core';
 import { readDir } from './state/dirs';
 import { askProgramsAgain, programsOf, refreshHome, refreshTrash } from './state/places';
 import { canStep, closePreview, previewFile, stepPreview, useViewer } from './state/preview';
+import { buildingIn, findProject, knownProject } from './state/projects';
 import { shownList } from './state/shown';
 import * as tabs from './state/tabs';
 import type { Pane, Place, Tab } from './state/tabs';
@@ -77,6 +80,35 @@ const register = (path: string): MenuItem | false => {
 /** 네트워크에서 되지 않는 일은 원래 탐색기에서 한다. */
 const inExplorer = (path: string): MenuItem | false =>
   core().onWindows && { label: '기본 탐색기로 열기', icon: ExternalLink, run: () => void host.openInExplorer(path).catch(report) };
+
+/** 프로젝트에서 할 수 있는 일. 만들고 있는 동안에는 새로 시키는 대신 그것을 보거나 그만둔다. */
+function projectChoices(project: Project): MenuEntry[] {
+  const { path, name, kind, goals: [first, ...others], unbuildable } = project;
+  const running = buildingIn(path);
+  return menu(
+    { title: KINDS[kind] },
+    ...(running ? [
+      { label: '빌드 진행 보기', icon: ScrollText, run: () => openDialog({ kind: 'record', job: running.id }) },
+      { label: '빌드 그만두기', icon: X, run: () => void host.cancelJob(running.id).catch(report) },
+    ] : [
+      first && { label: 'APK 만들기', icon: Smartphone, keys: GOALS[first].tag, run: () => void build(path, first) },
+      ...others.map((goal): MenuItem => ({
+        label: `${GOALS[goal].name} 만들기`, icon: goal === 'storeBundle' ? Store : Smartphone,
+        keys: goal === 'storeBundle' ? GOALS[goal].tag : undefined, run: () => void build(path, goal),
+      })),
+      // 왜 안 되는지와 어떻게 하면 되는지는 눌렀을 때 알려 준다.
+      unbuildable && { label: 'APK 만들기', icon: Smartphone, run: () => void build(path, null) },
+    ]),
+    '-',
+    { label: '보내기용으로 묶기', icon: Archive, keys: 'ZIP', run: () => void planBundle(path, name) },
+  );
+}
+
+const projectItem = (project: Project | null): MenuItem | false =>
+  project !== null && { label: '프로젝트', icon: Package, items: projectChoices(project) };
+
+/** 위쪽 막대의 ‘프로젝트’ */
+export const openProjectMenu = (project: Project, at: At) => openMenu(at, projectChoices(project));
 
 /** 즐겨찾기와 최근에 옮긴 폴더가 먼저 나온다. */
 async function elsewhere(paths: string[]): Promise<MenuItem | false> {
@@ -175,6 +207,7 @@ async function folderMenu(pane: Pane, entry: Entry, at: At) {
   const place = tabs.folder(entry.path);
   // 트리에서는 그 안을 바로 보고 있으므로 거기에 새로 만들 수도 있다.
   const node = shownList(pane.id)?.nodes?.get(entry.path);
+  const [project, move] = await Promise.all([findProject(entry.path), elsewhere(paths)]);
   return menu(
     { label: '열기', icon: FolderOpen, keys: 'Enter', run: () => void act.openEntry(pane.id, entry) },
     ...openElsewhere(place),
@@ -190,12 +223,13 @@ async function folderMenu(pane: Pane, entry: Entry, at: At) {
     '-',
     favoriteItem(entry.path), terminal(entry.path),
     { label: '크기 계산', icon: Calculator, run: () => act.measureFolder(entry.path) },
+    projectItem(project),
     '-',
     download(paths), ...cutAndCopy(paths),
     !locked(paths) && {
       label: '붙여넣기', icon: ClipboardPaste, keys: 'Ctrl+V', disabled: !act.canPaste(), run: () => act.pasteInto(entry.path),
     },
-    await elsewhere(paths), copyPath(paths), renameItem(pane, paths),
+    move, copyPath(paths), renameItem(pane, paths),
     '-',
     trashItem(paths), properties(paths),
     '-',
@@ -340,7 +374,7 @@ async function blankMenu(pane: Pane, dir: string, at: At) {
       : { label: '모두 펼치기', icon: ChevronsUpDown, run: () => act.toggleAll(pane.id) }),
     { label: '새로 고침', icon: RefreshCw, keys: 'F5', run: () => refresh(tabs.folder(dir)) },
     '-',
-    terminal(dir), properties([dir]),
+    terminal(dir), projectItem(knownProject(dir)), properties([dir]),
     '-',
     windowsMenu({ ...pane, selected: new Set() }, at),
   );
@@ -402,7 +436,7 @@ export async function openMoreMenu(paneId: string, at: At) {
       { label: '모두 선택', icon: ListChecks, keys: 'Ctrl+A', run: () => selectAll(paneId) },
       { label: '선택 반전', icon: Rows3, run: () => invertSelection(paneId) },
       '-' as const,
-      terminal(dir), inExplorer(dir),
+      terminal(dir), projectItem(knownProject(dir)), inExplorer(dir),
       '-' as const,
     ]),
     place.kind === 'home' && {
@@ -636,7 +670,7 @@ export function openTabMenu(tab: Tab, at: At) {
   const last = state.tabs.length === 1;
   openMenu(at, menu(
     { label: '새 탭', icon: Plus, keys: 'Ctrl+T', run: () => void tabs.openTab(tabs.HOME) },
-    { label: '복제', icon: CopyPlus, run: () => tabs.duplicateTab(tab.id) },
+    { label: '복제', icon: CopyPlus, keys: 'Ctrl+끌기', run: () => tabs.duplicateTab(tab.id) },
     tab.pinned
       ? { label: '고정 풀기', icon: PinOff, run: () => tabs.pinTab(tab.id, false) }
       : { label: '고정', icon: Pin, run: () => tabs.pinTab(tab.id, true) },

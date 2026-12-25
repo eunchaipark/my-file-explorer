@@ -47,6 +47,7 @@ export const MusicIcon = page('music', <>{line('M7 11.7V7l3.6-.7v4.7', 1.2)}<cir
 export const ArchiveIcon = page('archive', <>{solid('M6.7 1H8v1H6.7ZM8 2h1.3v1H8ZM6.7 3H8v1H6.7ZM8 4h1.3v1H8ZM6.7 5H8v1H6.7ZM8 6h1.3v1H8Z')}<path fillRule="evenodd" d="M7.2 7.8h1.6a.9.9 0 0 1 .9.9v3a1.1 1.1 0 0 1-1.1 1.1H7.4a1.1 1.1 0 0 1-1.1-1.1v-3a.9.9 0 0 1 .9-.9Zm.1 2.7v1.2h1.4v-1.2Z" fill={WHITE} /></>);
 export const DiscIcon = page('text', <><circle cx="8" cy="9.7" r="2.9" fill="none" stroke={WHITE} strokeWidth="1.2" /><circle cx="8" cy="9.7" r=".9" fill={WHITE} /></>);
 export const ProgramIcon = page('code', <>{line('M4.5 6.5h7v6h-7Z', 1)}{solid('M4.5 6.5h7v2h-7Z')}</>);
+export const AppIcon = page('code', <><rect x="5.6" y="5.9" width="4.8" height="7.2" rx="1.2" fill="none" stroke={WHITE} strokeWidth="1.1" />{line('M7.3 11.4h1.4', 1)}</>);
 export const CommandIcon = page('code', line('m4.8 7.5 2.2 2.2-2.2 2.2M8.6 12.3h2.7', 1.2));
 export const CodeIcon = page('code', line('M6.3 7.4 4 9.7 6.3 12M9.7 7.4 12 9.7 9.7 12', 1.2));
 export const LinkIcon = page('text', line('m5.5 12.2 5-5M6.7 7h4v4', 1.25));

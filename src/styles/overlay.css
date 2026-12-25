@@ -33,6 +33,7 @@
 .menu-item[data-highlighted], .menu-item[data-state="open"] { background: var(--bg-hover); }
 .menu-item[data-disabled] { opacity: 0.4; }
 .menu-line { height: 1px; margin: 4px 8px; background: var(--border); }
+.menu-title { padding: 5px 8px 3px; color: var(--text-secondary); font-size: var(--f-11); }
 .menu-anchor { position: fixed; pointer-events: none; }
 
 /* ── 보기 설정 ───────────────────────────────────────────── */
@@ -117,6 +118,15 @@
 .job > small { flex: none; font-size: var(--f-12); }
 .job > div:last-child { display: flex; flex: none; align-items: center; margin-left: auto; }
 .job .button { min-height: 24px; padding: 0 var(--s-8); font-size: var(--f-12); white-space: nowrap; }
+/* 빌드는 방금 적은 줄이 계속 바뀐다. 그때마다 막대가 늘고 줄지 않도록 너비를 정해 둔다. */
+.job[data-build] { min-height: calc(12px + 3.4rem); }
+.build-text { flex: 1 1 0; min-width: 0; line-height: 1.7rem; }
+.build-text > p { display: flex; gap: 0.4em; min-width: 0; font-weight: 500; font-size: var(--f-12); }
+/* 자리가 모자라면 이름부터 줄인다. 그래도 무엇인지는 알아볼 만큼 남긴다. */
+.build-text > p > .cut { flex: 0 1 auto; }
+.build-text > p > .cut + .cut { flex-shrink: 0; max-width: calc(100% - 4em); }
+.build-text > small { display: block; color: var(--text-secondary); font-size: var(--f-11); }
+.build-text > small[data-warns] { color: var(--warning); }
 
 @container main (width < 64rem) { .pill[data-tools] .button > span { display: none; } }
 @container main (width < 40rem) { .job > small { display: none; } }
@@ -195,6 +205,7 @@ body:has(.ghost) { background: none; }
   box-shadow: var(--shadow-lg);
   animation: from-below var(--t-move) var(--ease-out);
 }
+.dialog[data-wide] { width: min(760px, calc(100vw - 32px)); }
 /* 누를 것이 없는 창은 창 자체가 포커스를 받는다. */
 .dialog:focus-visible { outline: none; }
 .scrim[data-top] { z-index: 52; }
@@ -242,6 +253,30 @@ body:has(.ghost) { background: none; }
 .setting .cut { flex: 1; }
 .dialog-body h3 { margin: 16px 0 4px; color: var(--text-secondary); font-size: var(--f-12); font-weight: 500; }
 .dialog-body h3:first-child { margin-top: 0; }
+
+/* ── 프로젝트에서 띄우는 창 ──────────────────────────────── */
+
+.dialog-body p { word-break: keep-all; overflow-wrap: anywhere; }
+.command { display: flex; align-items: center; gap: var(--s-8); min-height: 40px; padding: 4px 4px 4px var(--s-12); border-radius: var(--radius-md); background: var(--bg-subtle); }
+.command > code { flex: 1; min-width: 0; padding: 4px 0; font-family: var(--mono); font-size: var(--f-12); overflow-wrap: anywhere; user-select: text; cursor: text; }
+.command > code:last-child { padding-right: var(--s-8); }
+.caution { display: flex; gap: var(--s-8); margin-bottom: var(--s-12); padding: var(--s-8) var(--s-12); border-radius: var(--radius-md); background: color-mix(in srgb, var(--warning) 12%, transparent); }
+.caution > svg { flex: none; margin-top: calc(1rem - 8px); color: var(--warning); }
+.caution:not(:first-child) { margin: var(--s-8) 0 0; }
+.terms { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px var(--s-12); margin: var(--s-12) 0; font-size: var(--f-12); }
+.terms > dt { color: var(--text-secondary); }
+.terms > dd { margin: 0; word-break: keep-all; overflow-wrap: anywhere; }
+.helps { display: flex; margin-top: var(--s-8); }
+.helps:first-child { margin-top: 0; }
+.made { display: flex; align-items: center; gap: var(--s-8); min-height: var(--h-control); }
+:is(.reason, .log) { margin: 0; border-radius: var(--radius-md); background: var(--bg-subtle); font-family: var(--mono); font-size: var(--f-12); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; cursor: text; }
+.reason { max-height: 24vh; margin-top: var(--s-8); overflow: hidden auto; padding: var(--s-8) var(--s-12); }
+.log { height: min(36vh, 40rem); overflow: hidden auto; padding: var(--s-8) var(--s-12); color: var(--text-secondary); font-size: var(--f-11); }
+.log:focus-visible { outline: none; }
+.dialog .turn { margin: var(--s-8) 0 4px -6px; }
+.left-out { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.left-out > li { max-width: 100%; padding: 2px var(--s-8); border-radius: var(--radius-sm); background: var(--bg-subtle); font-size: var(--f-12); overflow-wrap: anywhere; }
+.left-out small { margin-left: 4px; color: var(--text-secondary); font-size: var(--f-11); }
 
 /* 새 버전에서 바뀐 점 */
 .changes { margin: 0 0 var(--s-8); padding: var(--s-8) var(--s-12) var(--s-8) calc(var(--s-12) + 1.4rem); border-radius: var(--radius-md); background: var(--bg-subtle); font-size: var(--f-12); word-break: keep-all; overflow-wrap: anywhere; }

@@ -1,12 +1,14 @@
 /** 여러 화면에서 함께 쓰는 작은 부품 */
 
-import { Check, type LucideIcon } from 'lucide-react';
+import { Check, Copy, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { putText } from '../actions';
 import type { Disk, Entry } from '../bindings/core';
 import { iconUrl } from '../lib/host';
 import { hasOwnIcon, kindOf } from '../lib/kinds';
 import { useMark } from '../lib/motion';
 import { core, shownName, useCore } from '../state/core';
+import { report } from '../state/ui';
 
 type ButtonProps = ComponentProps<'button'>;
 
@@ -45,6 +47,23 @@ export function Button({ kind, icon: Icon, children, ...rest }: TextButtonProps)
       <span className="cut">{children}</span>
     </button>
   );
+}
+
+/**
+ * 글자를 복사하는 버튼. 알림은 입력 창에 가려지므로, 복사했다는 것을 버튼에 잠깐 적는다.
+ * `children`이 없으면 아이콘만 있는 버튼이다.
+ */
+export function CopyButton({ text, children }: { text: () => string | Promise<string>; children?: string }) {
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    if (!done) return;
+    const timer = setTimeout(() => setDone(false), 2000);
+    return () => clearTimeout(timer);
+  }, [done]);
+  const copy = () => void Promise.resolve(text()).then(putText).then(() => setDone(true), report);
+  const icon = done ? Check : Copy;
+  const label = done ? '복사했습니다' : (children ?? '복사');
+  return children ? <Button icon={icon} onClick={copy}>{label}</Button> : <IconButton icon={icon} label={label} onClick={copy} />;
 }
 
 interface CheckProps {
@@ -174,6 +193,18 @@ export function useLate(on: boolean): boolean {
     };
   }, [on]);
   return on && late;
+}
+
+/** `since`부터 지난 초. `on`인 동안 1초마다 바뀐다. */
+export function useElapsed(since: number, on: boolean): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!on) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [since, on]);
+  return Math.max(0, Math.floor((now - since) / 1000));
 }
 
 export function LevelText({ level }: { level: Level }) {

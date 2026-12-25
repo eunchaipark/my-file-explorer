@@ -6,6 +6,7 @@ mod files;
 mod locations;
 mod pictures;
 mod registry;
+mod run;
 mod share;
 mod shell;
 mod sta;
@@ -21,6 +22,7 @@ pub use files::{
 };
 pub use locations::{locations, network};
 pub use pictures::{decode_picture, small_picture};
+pub use run::{is_downloaded, local_time, usual_places, vars_now, Group};
 pub use share::{connect, disconnect, forget_password, save_password, saved_password, share_of, space};
 pub use shell::{
     change_program, choose_program, create_shortcut, elevated, empty_trash, icon, open, open_in_explorer,

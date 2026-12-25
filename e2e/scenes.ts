@@ -1,8 +1,8 @@
 /** 겹침 검사와 눈으로 보는 비교에 함께 쓰는 화면들. 이름은 아주 길게, 상태는 여러 가지로 둔다. */
 
 import { expect, type Page } from '@playwright/test';
-import type { AppError, Boot, Conflict, Job } from '../src/bindings/core';
-import { CONNECTIONS, HOME, KINDS, LONG, LONGS, NEWER, NOW, PHOTOS, PICTURES, SITE } from './sample';
+import type { AppError, Boot, BuildProgress, Conflict, Job } from '../src/bindings/core';
+import { APP, CONNECTIONS, HOME, KINDS, LONG, LONG_APP, LONGS, NEWER, NOW, PHOTOS, PICTURES, planOf, projectAt, SITE } from './sample';
 import { problem, row } from './windows';
 
 const visit = (path: string | null, kind = 'folder', open: string[] = []) =>
@@ -10,7 +10,14 @@ const visit = (path: string | null, kind = 'folder', open: string[] = []) =>
 const tab = (...panes: ReturnType<typeof visit>[]) => ({ panes, focus: 0, pinned: false });
 export const job = (more: Partial<Job>): Job => ({
   id: 1, kind: 'copy', phase: 'running', window: 'w1', count: 4, firstName: '강의 1편.mp4', dest: 'D:\\', filesDone: 1, filesTotal: 4, progress: 0.62,
-  etaSecs: 20, verifying: false, conflicts: [], failures: [], results: [], ...more,
+  etaSecs: 20, verifying: false, conflicts: [], failures: [], results: [], build: null, ...more,
+});
+/** 빌드. `made`는 만든 파일의 이름이고, `why`는 실패한 까닭이다. */
+export const buildJob = (more: Partial<Job>, build: Partial<BuildProgress> = {}, made: string[] = [], why?: string): Job => job({
+  kind: 'build', count: 1, firstName: 'budget-app', dest: null, filesDone: 0, filesTotal: 0, progress: 0, etaSecs: null,
+  results: made.map((name) => `${APP}\\build\\app\\outputs\\flutter-apk\\${name}`),
+  failures: why === undefined ? [] : [{ path: APP, name: 'budget-app', error: { code: 'other', message: why, path: null, program: null } }],
+  build: { project: APP, goal: 'releaseApk', since: NOW - 83_000, line: '> Task :app:compileReleaseKotlin', trouble: null, caution: null, ...build }, ...more,
 });
 const brief = (path: string, name: string, size: number, modified: number) => ({ path: `${path}\\${name}`, name, size, modified, isDir: false });
 const conflict = (id: number, name: string): Conflict => ({
@@ -50,6 +57,16 @@ const look = (ext: string, more?: (page: Page) => Promise<unknown>): Scene => ({
     await more?.(page);
   },
 });
+/** 위쪽 막대의 ‘프로젝트’에서 고른다. */
+const inProject = (label: string) => async (page: Page) => {
+  await page.getByRole('button', { name: '프로젝트', exact: true }).click();
+  await page.locator('.menu-item', { hasText: label }).first().click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+};
+const press = (name: string) => async (page: Page) => {
+  await page.getByRole('button', { name }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+};
 const seek = async (page: Page, text: string) => {
   await page.keyboard.press('Control+f');
   await page.keyboard.type(text);
@@ -60,8 +77,9 @@ const small = (ext: string): Scene => ({
   boot: open(LONGS),
   act: async (page) => {
     await row(page, `${LONG}.${ext}`).click();
-    // 글자가 크면 패널이 접혀 있다.
-    if (await page.locator('.small').isHidden()) await page.getByRole('button', { name: '오른쪽 패널', exact: true }).click();
+    // 글자가 크면 자리가 좁아서 패널이 저절로 나오지 않는다.
+    const narrow = await page.evaluate(() => innerWidth < 1080 * (parseFloat(getComputedStyle(document.documentElement).fontSize) / 16));
+    if (narrow) await page.getByRole('button', { name: '오른쪽 패널', exact: true }).click();
     await expect(page.locator('.small-take[data-look="ready"]')).toBeVisible();
   },
 });
@@ -256,6 +274,59 @@ export const SCENES: Record<string, Scene> = {
       await page.getByText('새 버전 자동으로 확인').scrollIntoViewIfNeeded();
     },
   },
+  '프로젝트 메뉴': { boot: open(APP), act: async (page) => {
+    await page.getByRole('button', { name: '프로젝트', exact: true }).click();
+    await expect(page.locator('.menu')).toBeVisible();
+  } },
+  '프로젝트의 우클릭 메뉴': { boot: open('C:\\dev'), act: async (page) => {
+    await row(page, 'budget-app').click({ button: 'right' });
+    await page.locator('.menu-item', { hasText: '프로젝트' }).hover();
+    await expect(page.locator('.menu')).toHaveCount(2);
+  } },
+  '빌드를 묻는 창': {
+    boot: open(LONG_APP), act: inProject('APK 만들기'),
+    answers: { plan_build: () => planOf(LONG_APP, 'releaseApk', { downloaded: true, command: `"${LONG_APP}\\flutter\\bin\\flutter.bat" build apk --release` }) },
+  },
+  '빌드에 필요한 JDK': {
+    boot: open(APP), act: inProject('APK 만들기'),
+    answers: { plan_build: () => planOf(APP, 'releaseApk', { needs: { kind: 'java', gradle: '8.11.1', from: 17, to: 23, found: [8, 11] } }) },
+  },
+  '빌드에 필요한 라이브러리': {
+    boot: open(APP), act: async (page) => {
+      await inProject('APK 만들기')(page);
+      await page.getByRole('button', { name: '다시 확인' }).click();
+      await expect(page.getByRole('alert')).toBeVisible();
+    },
+    answers: { plan_build: () => planOf(APP, 'releaseApk', { needs: { kind: 'libraries', command: 'npm install' } }) },
+  },
+  '옮겨야 만들 수 있는 프로젝트': {
+    boot: open(LONG_APP), act: inProject('APK 만들기'), answers: { plan_build: () => planOf(LONG_APP, 'releaseApk', { needs: { kind: 'plainPath' } }) },
+  },
+  '만들 수 없는 프로젝트': {
+    boot: open(APP), act: inProject('APK 만들기'), answers: { project_at: () => ({ ...projectAt(APP), goals: [], unbuildable: 'noAndroid' }) },
+  },
+  '빌드 중': {
+    boot: { ...open(APP), jobs: [buildJob({ firstName: LONG }, { line: `> ${LONG} `.repeat(4) }), buildJob({ id: 2, phase: 'waiting' }), job({ id: 3 }), buildJob({ id: 4 }, { caution: 'unsigned' }, [], undefined), buildJob({ id: 5, phase: 'done' }, { caution: 'devServer' }, [`${LONG}.apk`, '둘.apk'])] },
+    act: (page) => page.getByRole('button', { name: '외 4건' }).click(),
+  },
+  '빌드 기록': { boot: { ...open(APP), jobs: [buildJob({ firstName: LONG })] }, act: async (page) => {
+    await press('기록 보기')(page);
+    await expect(page.locator('.log')).toContainText('Built');
+  } },
+  '실패한 빌드': {
+    boot: { ...open(APP), jobs: [buildJob({ phase: 'done' }, { trouble: 'code' }, [], `e: file:///${LONG_APP}/lib/main.dart:12:5 Unresolved reference 'foo'.\n${'Compilation error. '.repeat(30)}`)] },
+    act: async (page) => {
+      await press('자세히')(page);
+      await page.getByRole('button', { name: '기록 전체 보기' }).click();
+      await expect(page.locator('.log')).toContainText('Built');
+    },
+  },
+  '만든 앱': { boot: { ...open(APP), jobs: [buildJob({ phase: 'done' }, { caution: 'unsigned' }, [`${LONG}.apk`, 'app-release-unsigned.apk'])] }, act: press('자세히') },
+  '프로젝트 묶기': { boot: open(LONG_APP), act: async (page) => {
+    await inProject('보내기용으로 묶기')(page);
+    await page.getByRole('checkbox', { name: 'Git 기록' }).click();
+    await expect(page.locator('.dialog')).toContainText('파일 2,107개');
+  } },
   '비어 있음': { boot: { ...open(`${SITE}\\사진 원본`), favorites: [], disks: [] } },
   '미리보기 · 그림': look('jpg'),
   '미리보기 · 글': look('txt', (page) => seek(page, '고객')),

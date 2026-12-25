@@ -134,8 +134,9 @@ export function previewed(tabs = state()): string | null {
 
 // ── 만들기와 저장 ─────────────────────────────────────────────
 
-const visit = (place: Place): Visit => ({
-  place, order: place.kind === 'folder' ? orderOf(viewOf(core(), place.path)) : null, scroll: 0, selected: [], cursor: null,
+/** `select`는 열면서 골라 둘 것 */
+const visit = (place: Place, select: string[] = []): Visit => ({
+  place, order: place.kind === 'folder' ? orderOf(viewOf(core(), place.path)) : null, scroll: 0, selected: select, cursor: select[0] ?? null,
 });
 
 function makePane({ visits, at, open = [], shut = [] }: SavedTab['panes'][number]): Pane {
@@ -149,7 +150,7 @@ function makePane({ visits, at, open = [], shut = [] }: SavedTab['panes'][number
 }
 
 /** 이곳을 처음 여는 탭 */
-export const tabFor = (place: Place): SavedTab => ({ panes: [{ visits: [visit(place)], at: 0 }], focus: 0, pinned: false });
+export const tabFor = (place: Place, select?: string[]): SavedTab => ({ panes: [{ visits: [visit(place, select)], at: 0 }], focus: 0, pinned: false });
 
 const MAX_VISITS = 30;
 
@@ -256,10 +257,10 @@ function watchShown() {
 
 // ── 탭 ────────────────────────────────────────────────────────
 
-export function openTab(place: Place, options: { activate?: boolean; index?: number } = {}) {
+export function openTab(place: Place, options: { activate?: boolean; index?: number; select?: string[] } = {}) {
   const { tabs, active } = state();
   const after = tabs.findIndex((tab) => tab.id === active) + 1;
-  return insertTab(tabFor(place), options.index ?? after, options.activate ?? true);
+  return insertTab(tabFor(place, options.select), options.index ?? after, options.activate ?? true);
 }
 
 export function receiveTab(tab: SavedTab, index: number) {
@@ -324,10 +325,11 @@ export function reopenTab() {
   insertTab(last.tab, Math.min(last.index, tabs.length), true);
 }
 
-export function duplicateTab(tabId: string) {
+/** 같은 탭을 하나 더 연다. 자리를 정하지 않으면 바로 옆이다. */
+export function duplicateTab(tabId: string, at?: number) {
   const index = state().tabs.findIndex((tab) => tab.id === tabId);
   const tab = state().tabs[index];
-  if (tab) insertTab({ ...saveTab(tab), pinned: false }, index + 1, true);
+  if (tab) insertTab({ ...saveTab(tab), pinned: false }, at ?? index + 1, true);
 }
 
 export function pinTab(tabId: string, pinned: boolean) {
@@ -443,7 +445,7 @@ export function go(paneId: string, place: Place, select: string[] = [], along = 
   const pane = leave(before);
   const from = pathOf(before);
   const outward = 'path' in place ? from !== null && isInside(from, place.path) : place.kind === 'home';
-  const next: Visit = { ...visit(place), selected: select, cursor: select[0] ?? null };
+  const next = visit(place, select);
   const [left] = lineOf(before);
   if (left !== undefined && place.kind === 'folder' && (outward || along)) {
     next.columns = isInside(place.path, left) ? left : startOf(core(), place.path);

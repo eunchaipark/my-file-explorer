@@ -471,3 +471,11 @@ fn network_drives_are_told_apart_from_disks() {
         assert!(!is_far(Path::new(path)), "{path}");
     }
 }
+
+#[test]
+fn a_new_program_would_get_these_settings() {
+    let vars = vars_now();
+    assert!(vars["PATH"].to_lowercase().contains("system32"), "{:?}", vars.get("PATH"));
+    assert!(Path::new(&vars["SYSTEMROOT"]).is_dir());
+    assert!(!vars.contains_key(""));
+}

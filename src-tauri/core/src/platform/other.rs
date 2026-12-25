@@ -1,7 +1,7 @@
 //! Windows가 아닌 곳에서 개발하고 테스트할 때 쓰는 최소한의 구현.
 //! Windows 메뉴처럼 대신할 것이 없는 기능은 `Unsupported`를 돌려준다.
 
-use super::{Elevated, Flags, Login, Modifiers};
+use super::{Elevated, Flags, Login, Modifiers, UsualPlaces};
 use crate::{
     error::{AppError, ErrorCode, Result},
     model::{Clipboard, Disk, DiskKind, KnownFolder, Location, NewTemplate, Program, Programs, ShortcutTarget, Space},
@@ -16,9 +16,10 @@ use std::{
     ffi::CString,
     fs::{self, File, Metadata},
     io::{self, Read, Write},
-    os::unix::{ffi::OsStrExt, fs::MetadataExt},
+    os::unix::{ffi::OsStrExt, fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Child, Command},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 pub const NAME: &str = "other";
@@ -496,4 +497,56 @@ pub fn text_scale() -> f64 {
 /// 화면의 이 자리에서 맨 위에 보이는 창
 pub fn window_at(_x: i32, _y: i32) -> Option<isize> {
     None
+}
+
+// ── 다른 프로그램 ─────────────────────────────────────────────
+
+/// 실행한 프로그램과 그것이 띄운 것 모두. 버리면 함께 끝난다.
+pub struct Group(Child);
+
+impl Group {
+    pub fn start(command: &mut Command) -> Result<Self> {
+        Ok(Self(command.process_group(0).spawn()?))
+    }
+
+    pub fn child(&mut self) -> &mut Child {
+        &mut self.0
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        unsafe { libc::kill(-(self.0.id() as i32), libc::SIGKILL) };
+        let _ = self.0.wait();
+    }
+}
+
+pub fn usual_places() -> UsualPlaces {
+    let home = std::env::home_dir().unwrap_or_default();
+    UsualPlaces {
+        jdks: Vec::new(),
+        jdk_folders: vec!["/usr/lib/jvm".into(), home.join(".jdks")],
+        android_sdks: vec![home.join("Android/Sdk")],
+    }
+}
+
+/// 켜진 다음에 바뀐 환경 변수를 알려 주는 것은 Windows에만 있다.
+pub fn vars_now() -> HashMap<String, String> {
+    HashMap::new()
+}
+
+/// 인터넷에서 받았다는 표시는 Windows에만 있다.
+pub fn is_downloaded(_file: &Path) -> bool {
+    false
+}
+
+/// 이 컴퓨터의 시각. 연, 월, 일, 시, 분, 초
+pub fn local_time(time: SystemTime) -> Option<[u16; 6]> {
+    let seconds = time.duration_since(UNIX_EPOCH).ok()?.as_secs() as libc::time_t;
+    let mut local = unsafe { std::mem::zeroed::<libc::tm>() };
+    if unsafe { libc::localtime_r(&seconds, &mut local) }.is_null() {
+        return None;
+    }
+    let parts = [local.tm_year + 1900, local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min, local.tm_sec];
+    Some(parts.map(|part| part as u16))
 }

@@ -125,7 +125,7 @@
 .source { flex: 1; min-height: 0; overflow: hidden; }
 .source .cm-editor { height: 100%; font-size: var(--code); }
 .source .cm-editor.cm-focused { outline: none; }
-.source .cm-scroller { font-family: "Cascadia Mono", Consolas, "D2Coding", var(--font), monospace; line-height: 1.6; }
+.source .cm-scroller { font-family: var(--mono); line-height: 1.6; }
 .source .cm-content { padding: 4px 0 var(--s-48); user-select: text; cursor: text; }
 .source .cm-line { padding: 0 var(--s-24) 0 var(--s-12); }
 .source .cm-gutters { border: 0; background: var(--bg-surface); color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
@@ -216,7 +216,7 @@
 .doc hr { height: 1px; margin: 2em 0; border: 0; background: var(--border); }
 .doc [data-href] { color: var(--accent); cursor: pointer; }
 .doc [data-href]:hover { text-decoration: underline; text-underline-offset: 3px; }
-.doc :is(code, kbd, samp) { padding: 0.15em 0.4em; border-radius: var(--radius-xs); background: var(--bg-subtle); font-family: "Cascadia Mono", Consolas, "D2Coding", var(--font), monospace; font-size: 0.9em; }
+.doc :is(code, kbd, samp) { padding: 0.15em 0.4em; border-radius: var(--radius-xs); background: var(--bg-subtle); font-family: var(--mono); font-size: 0.9em; }
 .doc pre { overflow-x: auto; padding: 1em 1.2em; border-radius: var(--radius-sm); background: var(--bg-subtle); line-height: 1.6; }
 .doc pre > code { padding: 0; background: none; overflow-wrap: normal; }
 .doc .doc-front { color: var(--text-secondary); font-size: 0.86em; white-space: pre-wrap; }
@@ -339,7 +339,7 @@
   font-size: 9px;
   line-height: 1.6;
 }
-pre.shot-sheet { margin: 0; font-family: "Cascadia Mono", Consolas, "D2Coding", var(--font), monospace; font-size: 8px; white-space: pre; tab-size: 4; }
+pre.shot-sheet { margin: 0; font-family: var(--mono); font-size: 8px; white-space: pre; tab-size: 4; }
 pre.shot-sheet[data-prose] { font-family: inherit; font-size: 9px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .shot-sheet.doc > article { font-size: 9px; line-height: 1.6; }
 .shot-sheet.doc img { max-height: 90px; }

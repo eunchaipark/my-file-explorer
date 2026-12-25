@@ -26,6 +26,8 @@
 
   /* 글자. 1rem이 10px이고 Windows의 글자 크기를 따라 함께 커진다. */
   --font: "Pretendard Variable", "Pretendard", -apple-system, "SF Pro Text", "Inter", sans-serif;
+  /* 명령과 코드처럼 글자마다 너비가 같아야 읽기 좋은 것 */
+  --mono: "Cascadia Mono", Consolas, "D2Coding", var(--font), monospace;
   --f-11: 1.1rem; --f-12: 1.2rem; --f-13: 1.3rem; --f-14: 1.4rem;
   --f-16: 1.6rem; --f-20: 2rem; --f-28: 2.8rem;
 

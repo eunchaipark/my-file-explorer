@@ -11,6 +11,7 @@ pub mod ops;
 pub mod paths;
 pub mod platform;
 pub mod preview;
+pub mod project;
 pub mod recent;
 pub mod search;
 pub mod secret;

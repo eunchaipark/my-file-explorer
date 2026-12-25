@@ -21,15 +21,20 @@ export function SettingsDialog() {
   const state = useCore();
   const { settings } = state;
   const [excluded, setExcluded] = useState<string[]>([]);
+  const [allowed, setAllowed] = useState(0);
   const reload = () => void host.excludedFolders().then(setExcluded, () => {});
-  useEffect(reload, []);
+  const recount = () => void host.allowedBuilds().then((projects) => setAllowed(projects.length), () => {});
+  useEffect(() => {
+    reload();
+    recount();
+  }, []);
 
   const toggle = (key: Toggle, label: string, hint?: string) => (
     <CheckRow checked={settings[key]} label={label} hint={hint} onChange={(on) => changeSettings({ [key]: on })} />
   );
   const pick = (title: string, action: string, done: (path: string) => void | Promise<void>) =>
     openDialog({
-      kind: 'pickFolder', title, action, start: null,
+      kind: 'pickFolder', title, action, start: null, back,
       done: (path) => void Promise.resolve(done(path)).catch(report).then(back),
     });
   const ask = async (question: Parameters<typeof confirm>[0], work: () => Promise<void> | void, done: string) => {
@@ -120,6 +125,15 @@ export function SettingsDialog() {
         >
           모두 지우기
         </Button>
+      </div>
+
+      <h3>프로젝트</h3>
+      <div className="setting">
+        <div>
+          빌드 허락
+          <small>{allowed ? `프로젝트 ${allowed}개에서 앱을 만들 때 묻지 않고 바로 실행합니다.` : '앱을 만들 때 프로젝트마다 처음 한 번은 실행할 명령을 보여 주고 묻습니다.'}</small>
+        </div>
+        <Button disabled={!allowed} onClick={() => void host.forgetBuilds().then(recount, report)}>모두 다시 묻기</Button>
       </div>
 
       <h3>업데이트</h3>

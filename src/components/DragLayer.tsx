@@ -1,4 +1,5 @@
-import { useDrag, setLabelElement } from '../drag';
+import { useLayoutEffect } from 'react';
+import { placeLabel, setLabelElement, useDrag } from '../drag';
 import { fadeAway } from '../lib/motion';
 
 const follow = (element: HTMLElement | null) => {
@@ -15,6 +16,7 @@ export function DragLayer() {
   const payload = useDrag((state) => state.payload);
   const label = useDrag((state) => state.label);
   const outside = useDrag((state) => state.outside);
+  useLayoutEffect(placeLabel, [label]);
   if (!payload || outside) return null;
   const Icon = payload.icon;
   return (

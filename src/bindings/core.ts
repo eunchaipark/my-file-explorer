@@ -19,6 +19,11 @@ user: string | null, };
 
 export type AddressKind = "share" | "sftp" | "ftp" | "website";
 
+/**
+ * 파일 수와 크기의 합
+ */
+export type Amount = { files: number, size: number, };
+
 export type AppError = { code: ErrorCode, 
 /**
  * 운영체제가 알려 준 내용. 화면은 `code`에 맞는 문구가 없을 때만 보여 준다.
@@ -80,6 +85,104 @@ updated: boolean,
  * 지난번에 열려 있던 탭들
  */
 tabs: unknown, };
+
+/**
+ * 만든 파일을 쓰기 전에 알아야 하는 것
+ */
+export type BuildCaution = "unsigned" | "testKey" | "devServer";
+
+/**
+ * 앱 프로젝트로 만들 수 있는 것. 화면은 이 가운데 하나만 시킬 수 있고, 실행할 명령은 핵심이 정한다.
+ */
+export type BuildGoal = "testApk" | "releaseApk" | "storeBundle";
+
+/**
+ * 빌드 도구가 적은 것
+ */
+export type BuildLog = { 
+/**
+ * `lines`의 첫 줄이 몇 번째 줄인지. 오래된 줄은 버리므로 물어본 것보다 뒤일 수 있다
+ */
+first: number, lines: Array<string>, };
+
+/**
+ * 빌드하기 전에 사용자가 갖춰야 하는 것
+ */
+export type BuildNeeds = { "kind": "java", gradle: string, from: number, to: number | null, found: Array<number>, } | { "kind": "androidSdk" } | { "kind": "flutter" } | { "kind": "libraries", command: string, } | { "kind": "plainPath" };
+
+/**
+ * 빌드하면 무엇을 실행하는지. 처음에는 이것을 보여 주고 묻는다.
+ */
+export type BuildPlan = { project: Project, goal: BuildGoal, 
+/**
+ * 명령을 실행할 폴더
+ */
+folder: string, command: string, 
+/**
+ * 이 프로젝트에서 이 명령을 실행해도 된다고 했는지
+ */
+allowed: boolean, 
+/**
+ * 인터넷에서 받은 프로젝트인지
+ */
+downloaded: boolean, needs: BuildNeeds | null, };
+
+export type BuildProgress = { 
+/**
+ * 프로젝트의 맨 위 폴더
+ */
+project: string, goal: BuildGoal, 
+/**
+ * 시작한 때
+ */
+since: number, 
+/**
+ * 빌드 도구가 방금 적은 줄
+ */
+line: string, trouble: BuildTrouble | null, caution: BuildCaution | null, };
+
+/**
+ * 빌드가 실패한 까닭 가운데 알아볼 수 있는 것
+ */
+export type BuildTrouble = "code" | "network" | "license" | "androidSdk" | "java" | "signing" | "diskFull" | "unknown";
+
+/**
+ * 묶을 때 더 넣을 것
+ */
+export type BundleExtras = { git: boolean, secrets: boolean, };
+
+/**
+ * 프로젝트를 zip으로 묶으면 무엇이 들어가고 빠지는지
+ */
+export type BundlePlan = { project: Project, 
+/**
+ * 만들 zip의 이름. 같은 이름이 있으면 뒤에 번호가 붙는다
+ */
+file: string, 
+/**
+ * zip을 둘 폴더
+ */
+dest: string, 
+/**
+ * 늘 들어가는 것
+ */
+contents: Amount, 
+/**
+ * 빌드하거나 내려받으면 다시 생겨서 빼는 것
+ */
+leftOut: Array<LeftOut>, 
+/**
+ * 링크는 가리키는 것이 다른 컴퓨터에 없어서 뺀다
+ */
+links: number, 
+/**
+ * Git 기록. 없으면 비어 있다
+ */
+git: Amount, 
+/**
+ * 비밀번호나 열쇠가 들어 있어 보이는 파일의 경로. 프로젝트 폴더에서부터 적는다
+ */
+secrets: Array<string>, secret: Amount, };
 
 export type Clipboard = { paths: Array<string>, cut: boolean, };
 
@@ -225,9 +328,13 @@ verifying: boolean, conflicts: Array<Conflict>, failures: Array<Failure>,
 /**
  * 끝난 뒤에 생긴 항목의 경로. 화면이 새로 온 것을 골라 준다
  */
-results: Array<string>, };
+results: Array<string>, 
+/**
+ * 빌드일 때만 있다
+ */
+build: BuildProgress | null, };
 
-export type JobKind = "copy" | "move" | "trash" | "delete" | "restore" | "undo" | "redo";
+export type JobKind = "copy" | "move" | "trash" | "delete" | "restore" | "undo" | "redo" | "build" | "bundle";
 
 export type JobPhase = "preparing" | "needsDecision" | "waiting" | "running" | "paused" | "disconnected" | "diskFull" | "done" | "cancelled";
 
@@ -235,6 +342,11 @@ export type JobPhase = "preparing" | "needsDecision" | "waiting" | "running" | "
  * 바탕화면, 문서처럼 이름이 정해진 폴더
  */
 export type KnownFolder = { path: string, name: string, };
+
+/**
+ * 묶을 때 빼는 것. 이름이 같은 것은 한데 센다
+ */
+export type LeftOut = { name: string, count: number, };
 
 /**
  * 폴더를 읽는 데 오래 걸릴 때 먼저 보내는 앞부분
@@ -310,6 +422,21 @@ exposure: number | null, iso: number | null, };
 export type Program = { id: string, name: string, };
 
 export type Programs = { default: Program | null, others: Array<Program>, };
+
+export type Project = { 
+/**
+ * 프로젝트의 맨 위 폴더
+ */
+path: string, name: string, kind: ProjectKind, 
+/**
+ * 만들 수 있는 것. 권하는 것이 맨 앞이다
+ */
+goals: Array<BuildGoal>, unbuildable: Unbuildable | null, };
+
+/**
+ * 무엇으로 만든 프로젝트인지. 여러 가지가 섞여 있으면 여기에 먼저 적은 것으로 부른다.
+ */
+export type ProjectKind = "flutter" | "reactNative" | "android" | "unity" | "rust" | "dotnet" | "java" | "go" | "php" | "ruby" | "python" | "web" | "cpp" | "git";
 
 export type RecentItem = { path: string, name: string, folder: string, time: number, size: number, };
 
@@ -445,6 +572,11 @@ next: number | null, };
 export type TransferMode = "copy" | "move";
 
 export type TrashEntry = { id: string, name: string, originalFolder: string, deleted: number, isDir: boolean, size: number, };
+
+/**
+ * 앱 프로젝트인데도 만들 수 없는 까닭
+ */
+export type Unbuildable = "noAndroid" | "noWrapper" | "far";
 
 export type UpdatePhase = "idle" | "checking" | "downloading" | "waiting" | "installing";
 

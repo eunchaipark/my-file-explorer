@@ -20,7 +20,7 @@ function doing({ phase, progress }: UpdateState): string {
     case 'downloading':
       return progress ? `내려받는 중 ${Math.round(progress * 100)}%` : '내려받는 중';
     case 'waiting':
-      return '파일 작업이 끝나면 설치합니다';
+      return '하던 작업이 끝나면 설치합니다';
     default:
       return '설치하는 중';
   }

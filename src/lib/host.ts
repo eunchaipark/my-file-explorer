@@ -7,6 +7,11 @@ import type {
   AppError,
   Archive,
   Boot,
+  BuildGoal,
+  BuildLog,
+  BuildPlan,
+  BundleExtras,
+  BundlePlan,
   Connection,
   ConnectionDraft,
   CoreEvent,
@@ -20,6 +25,7 @@ import type {
   NewTemplate,
   PictureInfo,
   Programs,
+  Project,
   RecentItem,
   Resolved,
   SearchProgress,
@@ -163,6 +169,19 @@ export const host = {
   retryJob: (id: number) => ask<void>('retry_job', { id }),
   elevateJob: (id: number) => ask<void>('elevate_job', { id }),
   dismissJob: (id: number) => invoke<void>('dismiss_job', { id }),
+
+  // 프로젝트. 무엇을 실행할지는 핵심이 정하고, 여기서는 폴더와 만들 것만 고른다.
+  projectAt: (path: string) => invoke<Project | null>('project_at', { path }),
+  planBuild: (path: string, goal: BuildGoal) => invoke<BuildPlan>('plan_build', { path, goal }),
+  /** 이 프로젝트에서 처음 실행하는 명령이면 `agreed`에 사용자가 보고 허락한 명령을 넣는다. */
+  build: (path: string, goal: BuildGoal, agreed: string | null) => invoke<number>('build', { path, goal, agreed }),
+  /** 빌드 도구가 적은 것을 `from`번째 줄부터. 치운 작업이면 null */
+  buildLog: (id: number, from: number) => invoke<BuildLog | null>('build_log', { id, from }),
+  allowedBuilds: () => invoke<string[]>('allowed_builds'),
+  forgetBuilds: () => invoke<void>('forget_builds'),
+  /** `id`는 그만둘 때 `cancel`에 넘기는 번호다. */
+  planBundle: (id: number, path: string) => ask<BundlePlan>('plan_bundle', { id, path }),
+  bundle: (path: string, dest: string, extras: BundleExtras) => ask<void>('bundle', { path, dest, extras }),
 
   // 휴지통
   trashEntries: () => invoke<TrashEntry[]>('trash_entries'),

@@ -1,6 +1,9 @@
 /** 시안에 나오는 폴더와 파일. 눈으로 비교하고 겹침을 검사할 때 쓴다. */
 
-import type { Address, AppError, Archive, Boot, Connection, Disk, Entry, FolderView, Location, SearchProgress, Settings, TableInfo, TableRow, TextPart, UpdateState } from '../src/bindings/core';
+import type {
+  Address, AppError, Archive, Boot, BuildGoal, BuildPlan, BundlePlan, Connection, Disk, Entry, FolderView, Location, Project, SearchProgress, Settings,
+  TableInfo, TableRow, TextPart, UpdateState,
+} from '../src/bindings/core';
 import { paper, pdf, png, scenery, video } from './made';
 import { Raw, type Core } from './shim';
 
@@ -32,6 +35,21 @@ export const LONG = '2026년 4분기 고객 만족도 설문 조사 결과 정�
 export const LONGS = `${HOME}\\Documents\\${LONG}`;
 /** 아이콘이 다른 것이 모두 하나씩 있는 폴더 */
 export const KINDS = 'D:\\종류별';
+/** 앱을 만드는 프로젝트와, 이름이 아주 긴 프로젝트 */
+export const APP = 'C:\\dev\\budget-app';
+export const LONG_APP = `C:\\dev\\${LONG}`;
+export const projectAt = (path: string): Project => ({
+  path, name: path.split('\\').at(-1)!, kind: 'flutter', goals: ['releaseApk', 'testApk', 'storeBundle'], unbuildable: null,
+});
+export const planOf = (path: string, goal: BuildGoal, more: Partial<BuildPlan> = {}): BuildPlan => ({
+  project: projectAt(path), goal, folder: path, command: 'C:\\dev\\flutter\\bin\\flutter.bat build apk --release', allowed: false, downloaded: false, needs: null, ...more,
+});
+export const bundleOf = (path: string): BundlePlan => ({
+  project: projectAt(path), file: `${path.split('\\').at(-1)}.zip`, dest: 'C:\\dev', contents: { files: 214, size: 5.2 * MB },
+  leftOut: [{ name: 'node_modules', count: 2 }, { name: 'build', count: 3 }, { name: '.dart_tool', count: 1 }, { name: '.gradle', count: 1 }], links: 0,
+  git: { files: 1893, size: 34.6 * MB }, secrets: ['android/key.properties', 'android/app/upload-keystore.jks', '.env'], secret: { files: 3, size: 6 * KB },
+});
+
 /** 쪽이 많고 목차의 제목이 긴 문서 */
 const PDF = pdf(Array.from({ length: 128 }, (_, i) => `${i + 1}번째 쪽입니다\n제주에서 들를 곳과 비용`), { outline: [[LONG, 0], ['둘째 날', 40]] });
 
@@ -41,7 +59,7 @@ const FILES: Record<string, Entry[]> = {
   [KINDS]: [
     dir(KINDS, '사진 원본', day(1)), dir(KINDS, '옮겨 둔 폴더', day(1), { isLink: true }),
     ...['제안서.hwpx', '기획안.docx', '계약서.pdf', '정산.xlsx', '발표 자료.pptx', '설문 결과.csv', '회의 메모.txt', '소개 문구.md', '첫 화면.png', '로고.psd', '화면 기록.mov', '배경 음악.mp3',
-      '자료 모음.zip', '설치 화면.iso', '정리.bat', 'main.ts', '나눔고딕.ttf', '이름만 있는 것'].map((name, i) => file(KINDS, name, (i + 1) * 340 * KB, day(i, 11))),
+      '자료 모음.zip', '설치 화면.iso', '가계부.apk', '정리.bat', 'main.ts', '나눔고딕.ttf', '이름만 있는 것'].map((name, i) => file(KINDS, name, (i + 1) * 340 * KB, day(i, 11))),
   ],
   'D:\\백업': [file('D:\\백업', '설치.exe', 3 * MB, day(4)), file('D:\\백업', '계산기.lnk', 1 * KB, day(5), { isLink: true })],
   'C:\\Users': [dir('C:\\Users', 'minji', day(1)), dir('C:\\Users', 'Public', day(400))],
@@ -61,6 +79,11 @@ const FILES: Record<string, Entry[]> = {
   '\\\\NAS\\가족 사진': [dir('\\\\NAS\\가족 사진', '2026', day(3)), file('\\\\NAS\\가족 사진', '제주 바다.jpg', 5.2 * MB, day(3))],
   '\\\\wsl.localhost': [dir('\\\\wsl.localhost', 'Ubuntu', 0)],
   '\\\\wsl.localhost\\Ubuntu': ['etc', 'home', 'usr'].map((name) => dir('\\\\wsl.localhost\\Ubuntu', name, day(30))),
+  'C:\\dev': [dir('C:\\dev', 'budget-app', day(0)), dir('C:\\dev', 'flutter', day(30)), dir('C:\\dev', LONG, day(4))],
+  ...Object.fromEntries([APP, LONG_APP].map((path) => [path, [
+    ...['.dart_tool', 'android', 'assets', 'build', 'ios', 'lib', 'test'].map((name) => dir(path, name, day(1))),
+    ...['.gitignore', 'analysis_options.yaml', 'pubspec.lock', 'pubspec.yaml', 'README.md'].map((name, i) => file(path, name, (i + 1) * 900, day(i + 1))),
+  ]])),
   [`${HOME}\\Projects`]: [dir(`${HOME}\\Projects`, '홈페이지 리뉴얼', ago(12)), dir(`${HOME}\\Projects`, '블로그', day(5))],
   [SITE]: [
     dir(SITE, '사진 원본', day(3)), dir(SITE, '코드', day(0)),
@@ -191,6 +214,13 @@ const thumbnails: Record<string, Buffer> = {};
 
 const words = (path: string) => (/\.(md|js)$/.test(path) ? NOTE : `${LONG}\n`.repeat(200));
 
+/** 빌드 도구가 적은 것 */
+const BUILT = [
+  'Resolving dependencies...', 'Got dependencies!', "Running Gradle task 'assembleRelease'...", '',
+  ...Array.from({ length: 60 }, (_, i) => `> Task :app:step${i + 1}Release`), `w: ${APP}\\android\\app\\src\\main\\kotlin\\${'아주긴이름'.repeat(12)}.kt:12:5 Parameter 'x' is never used`,
+  "Running Gradle task 'assembleRelease'...                           83.4s", '√ Built build\\app\\outputs\\flutter-apk\\app-release.apk (18.2MB)',
+];
+
 type Answers = Record<string, (args: never) => unknown>;
 
 export function sample(change: Partial<Boot> = {}, answers: Answers = {}): Core & { boot: Boot; emit: (payload: unknown) => void } {
@@ -276,6 +306,11 @@ export function sample(change: Partial<Boot> = {}, answers: Answers = {}): Core 
     new_templates: () => [{ ext: '.txt', name: '텍스트 문서' }, { ext: '.hwp', name: '한글 문서' }, { ext: '.docx', name: 'Microsoft Word 문서' }],
     excluded_folders: () => [`${HOME}\\Documents\\비공개`],
     shortcut_target: () => null,
+    project_at: ({ path }: { path: string }) => ([APP, LONG_APP].includes(path) ? projectAt(path) : null),
+    plan_build: ({ path, goal }: { path: string; goal: BuildGoal }) => planOf(path, goal),
+    build_log: ({ from }: { from: number }) => ({ first: from, lines: from ? [] : BUILT }),
+    allowed_builds: () => [APP],
+    plan_bundle: ({ path }: { path: string }) => bundleOf(path),
     drop_tab: () => 'left',
     modifiers: () => ({ ctrl: false, shift: false, alt: false, rightButton: false }),
     ...answers,

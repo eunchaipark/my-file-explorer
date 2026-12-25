@@ -9,14 +9,19 @@ use super::{
 };
 use crate::{
     error::{AppError, At, ErrorCode, Result},
-    model::{CoreEvent, Decision, Failure, HistoryState, Job as JobView, JobKind, JobPhase},
+    model::{
+        BuildLog, BuildProgress, BundleExtras, CoreEvent, Decision, Failure, HistoryState, Job as JobView, JobKind,
+        JobPhase,
+    },
     paths,
     platform::{self, Elevated},
+    project::{self, Log, Order},
     store::{now_ms, Store},
     watch::DirWatcher,
 };
 use parking_lot::{Condvar, Mutex, MutexGuard};
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::{
@@ -24,7 +29,7 @@ use std::{
         Arc,
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// 작은 파일이 많을 때도 진행률이 고르게 가도록 파일마다 더하는 몫
@@ -62,6 +67,8 @@ enum Spec {
     Delete(Vec<PathBuf>),
     Restore(Vec<String>),
     Apply(Step),
+    Build(Box<Order>),
+    Bundle { project: PathBuf, dest: PathBuf, extras: BundleExtras },
 }
 
 impl Spec {
@@ -69,6 +76,7 @@ impl Spec {
     fn paths(&self) -> Vec<PathBuf> {
         match self {
             Spec::Transfer(_, pairs) => pairs.iter().flat_map(|pair| [pair.from.clone(), pair.target()]).collect(),
+            Spec::Bundle { project, dest, .. } => vec![project.clone(), dest.clone()],
             _ => self.changed(),
         }
     }
@@ -81,6 +89,8 @@ impl Spec {
             Spec::Trash(list) | Spec::Delete(list) => list.clone(),
             Spec::Restore(_) => Vec::new(),
             Spec::Apply(step) => step_paths(step),
+            Spec::Build(order) => vec![order.folder.clone()],
+            Spec::Bundle { dest, .. } => vec![dest.clone()],
         }
     }
 }
@@ -127,6 +137,14 @@ struct Job {
     interrupted: AtomicBool,
     /// 디스크가 빠지면 끝에 한 번 더 읽어 보아야 할 바이트 수
     recheck: AtomicU64,
+    /// 빌드 도구가 적은 것
+    log: Mutex<Log>,
+}
+
+impl Job {
+    fn is_over(&self) -> bool {
+        matches!(self.view.lock().phase, JobPhase::Done | JobPhase::Cancelled)
+    }
 }
 
 /// 하던 일을 그만두는 두 가지 이유
@@ -208,6 +226,28 @@ impl Engine {
         self.start(window, Spec::Restore(ids))
     }
 
+    /// 앱 프로젝트를 정해 둔 명령으로 만든다.
+    pub fn build(self: &Arc<Self>, window: &str, order: Order) -> Result<u64> {
+        let is_same = |job: &Arc<Job>| match &job.spec {
+            Spec::Build(other) => paths::same(&other.folder, &order.folder),
+            _ => false,
+        };
+        {
+            let mut jobs = self.jobs.lock();
+            if jobs.values().any(|job| is_same(job) && !job.is_over()) {
+                return Err(AppError::other("이 프로젝트를 이미 만들고 있습니다"));
+            }
+            // 전에 만든 결과나 실패는 새로 만드는 것이 대신한다.
+            jobs.retain(|_, job| !is_same(job));
+        }
+        Ok(self.start(window, Spec::Build(Box::new(order))))
+    }
+
+    /// 프로젝트를 `dest` 폴더에 zip으로 묶는다.
+    pub fn bundle(self: &Arc<Self>, window: &str, project: PathBuf, dest: PathBuf, extras: BundleExtras) -> u64 {
+        self.start(window, Spec::Bundle { project, dest, extras })
+    }
+
     /// 되돌릴 수 있는 일을 시키면 하기 전에 먼저 적어 둔다.
     pub fn ask(self: &Arc<Self>) -> Asked {
         let id = self.number();
@@ -245,7 +285,7 @@ impl Engine {
                 matches!(job.view.lock().phase, JobPhase::Preparing | JobPhase::Waiting | JobPhase::Running)
                     && match job.spec {
                         Spec::Apply(_) => true,
-                        Spec::Delete(_) => false,
+                        Spec::Delete(_) | Spec::Build(_) => false,
                         _ => *id > last,
                     }
             })
@@ -272,7 +312,8 @@ impl Engine {
             Spec::Transfer(mode, _) => Spec::Transfer(*mode, std::mem::take(&mut job.retry.lock())),
             Spec::Trash(_) => Spec::Trash(failed),
             Spec::Delete(_) => Spec::Delete(failed),
-            Spec::Restore(_) | Spec::Apply(_) => return None,
+            Spec::Bundle { .. } => job.spec.clone(),
+            Spec::Restore(_) | Spec::Apply(_) | Spec::Build(_) => return None,
         };
         Some(self.start(&window, spec))
     }
@@ -304,7 +345,9 @@ impl Engine {
                 };
                 follow_up = self.elevate_transfer(*mode, &pairs, owner, &mut actions)?;
             }
-            Spec::Restore(_) | Spec::Apply(_) => return Err(AppError::unsupported("다시 시도할 수 없는 일입니다")),
+            Spec::Restore(_) | Spec::Apply(_) | Spec::Build(_) | Spec::Bundle { .. } => {
+                return Err(AppError::unsupported("다시 시도할 수 없는 일입니다"))
+            }
         }
         remove_at(&mut job.retry.lock(), &picked);
         remove_at(&mut job.view.lock().failures, &picked);
@@ -369,6 +412,8 @@ impl Engine {
             Spec::Delete(_) => JobKind::Delete,
             Spec::Restore(_) => JobKind::Restore,
             Spec::Apply(_) => JobKind::Undo,
+            Spec::Build(_) => JobKind::Build,
+            Spec::Bundle { .. } => JobKind::Bundle,
         };
         self.start_as(window, kind, spec)
     }
@@ -396,6 +441,27 @@ impl Engine {
             Spec::Trash(list) | Spec::Delete(list) => (list.len(), list.first().map(|p| paths::file_name(p))),
             Spec::Restore(ids) => (ids.len(), None),
             Spec::Apply(step) => (step.actions.len(), Some(step.label.clone())),
+            Spec::Build(order) => {
+                // 앱 여러 개를 함께 만들면 메모리가 모자라기 쉽다. 없는 디스크를 같이 쓰는 것으로 쳐서 하나씩 하게 한다.
+                volumes.push(Volume { root: PathBuf::new(), id: "build".into() });
+                (1, Some(order.project.name.clone()))
+            }
+            Spec::Bundle { project, dest: to, .. } => {
+                dest = Some(paths::display(to));
+                volumes = vec![self.volumes.of(project), self.volumes.of(to)];
+                (1, Some(paths::file_name(project)))
+            }
+        };
+        let build = match &spec {
+            Spec::Build(order) => Some(BuildProgress {
+                project: order.project.path.clone(),
+                goal: order.goal,
+                since: now_ms(),
+                line: String::new(),
+                trouble: None,
+                caution: None,
+            }),
+            _ => None,
         };
         let view = JobView {
             id,
@@ -413,6 +479,7 @@ impl Engine {
             conflicts: Vec::new(),
             failures: Vec::new(),
             results: Vec::new(),
+            build,
         };
         let job = Arc::new(Job {
             id,
@@ -428,13 +495,15 @@ impl Engine {
             retry: Mutex::default(),
             interrupted: AtomicBool::new(false),
             recheck: AtomicU64::new(0),
+            log: Mutex::default(),
         });
         {
             let mut jobs = self.jobs.lock();
-            // 문제없이 끝난 예전 작업은 치운다.
+            // 문제없이 끝난 예전 작업은 치운다. 빌드는 오래 걸려서, 만든 것을 볼 때까지 남겨 둔다.
             jobs.retain(|_, job| {
                 let view = job.view.lock();
-                !matches!(view.phase, JobPhase::Done | JobPhase::Cancelled) || !view.failures.is_empty()
+                let is_over = matches!(view.phase, JobPhase::Done | JobPhase::Cancelled);
+                !is_over || !view.failures.is_empty() || view.build.is_some()
             });
             jobs.insert(id, job.clone());
         }
@@ -459,9 +528,8 @@ impl Engine {
     /// 이 폴더 안의 것을 아직 옮기거나 지우는 중인지
     pub fn uses(&self, dir: &Path) -> bool {
         let jobs: Vec<_> = self.jobs.lock().values().cloned().collect();
-        let unfinished = |job: &Arc<Job>| !matches!(job.view.lock().phase, JobPhase::Done | JobPhase::Cancelled);
         jobs.iter()
-            .filter(|job| unfinished(job))
+            .filter(|job| !job.is_over())
             .any(|job| job.spec.paths().iter().any(|path| paths::is_inside(path, dir)))
     }
 
@@ -495,12 +563,18 @@ impl Engine {
         self.control(id, |control| control.decisions = Some(decisions));
     }
 
+    /// 빌드 도구가 적은 것을 `from`번째 줄부터 돌려준다. 치운 작업이면 없다.
+    pub fn build_log(&self, id: u64, from: u64) -> Option<BuildLog> {
+        let job = self.jobs.lock().get(&id).cloned()?;
+        let log = job.log.lock().since(from);
+        Some(log)
+    }
+
     /// 끝난 작업을 목록에서 치운다.
     pub fn dismiss(&self, id: u64) {
-        let finished = |job: &Arc<Job>| matches!(job.view.lock().phase, JobPhase::Done | JobPhase::Cancelled);
         let removed = {
             let mut jobs = self.jobs.lock();
-            jobs.get(&id).is_some_and(finished) && jobs.remove(&id).is_some()
+            jobs.get(&id).is_some_and(|job| job.is_over()) && jobs.remove(&id).is_some()
         };
         if removed {
             self.publish();
@@ -568,10 +642,13 @@ impl Engine {
         (self.emit)(CoreEvent::Jobs(self.jobs()));
     }
 
-    fn publish_soon(&self) {
-        if self.publishing.try_lock().is_some_and(|last| last.elapsed() >= TICK) {
+    /// 방금 알렸으면 이번에는 넘어가고 거짓을 돌려준다.
+    fn publish_soon(&self) -> bool {
+        let due = self.publishing.try_lock().is_some_and(|last| last.elapsed() >= TICK);
+        if due {
             self.publish();
         }
+        due
     }
 
     fn publish_history(&self) {
@@ -624,13 +701,18 @@ impl Engine {
             Spec::Delete(paths) => self.run_delete(job, paths),
             Spec::Restore(ids) => self.run_restore(job, ids, &mut actions),
             Spec::Apply(step) => self.run_apply(job, step, &mut actions),
+            Spec::Build(order) => self.run_build(job, order),
+            Spec::Bundle { project, dest, extras } => self.run_bundle(job, project, dest, *extras, &mut actions),
         };
         const MAX_RESULTS: usize = 200;
         let results = actions.iter().filter_map(|action| match action {
             Action::Created(path) | Action::Moved { to: path, .. } => Some(paths::display(path)),
             _ => None,
         });
-        job.view.lock().results = results.take(MAX_RESULTS).collect();
+        // 빌드가 만든 것은 빌드 도구가 한 일이라 되돌릴 일로 적지 않는다. 결과만 이미 적어 두었다.
+        if job.kind != JobKind::Build {
+            job.view.lock().results = results.take(MAX_RESULTS).collect();
+        }
         self.after(&actions);
         self.touch(job);
         {
@@ -873,6 +955,11 @@ impl Engine {
                 files += u64::from(node.kind != NodeKind::Dir);
             }
         }
+        self.expect(job, files, total);
+    }
+
+    /// 할 일의 양을 적어 둔다. `files`는 화면에 보이고 `total`로는 진행률을 센다.
+    fn expect(&self, job: &Job, files: u64, total: u64) {
         job.view.lock().files_total = files;
         let mut meter = job.meter.lock();
         meter.total = total;
@@ -1246,13 +1333,100 @@ impl Engine {
         }
     }
 
-    fn begin(&self, job: &Job, total: u64) {
-        job.view.lock().files_total = total;
-        {
-            let mut meter = job.meter.lock();
-            meter.total = total;
-            meter.sample = (Instant::now(), 0);
+    // ── 프로젝트 ──────────────────────────────────────────────
+
+    fn run_build(&self, job: &Arc<Job>, order: &Order) -> Result<(), Flow> {
+        self.wait_turn(job)?;
+        let note = |change: &dyn Fn(&mut BuildProgress)| job.view.lock().build.iter_mut().for_each(change);
+        note(&|build| build.since = now_ms());
+        self.publish();
+        let started = SystemTime::now();
+        // 빌드 도구는 몇 줄을 한꺼번에 적고 한참 조용하기도 하다. 마지막에 적은 줄까지 알린다.
+        let untold = Cell::new(false);
+        let is_cancelled = || {
+            if untold.get() {
+                untold.set(!self.publish_soon());
+            }
+            self.cancelled(job)
+        };
+        let done = order.run(&is_cancelled, &mut |line| {
+            if !line.trim().is_empty() {
+                note(&|build| build.line = line.trim().to_string());
+            }
+            job.log.lock().push(line);
+            untold.set(true);
+        });
+        let project = Path::new(&order.project.path);
+        match done {
+            Ok(true) => {
+                let files = order.outputs(started);
+                let caution = order.caution(&files);
+                note(&|build| build.caution = caution);
+                job.view.lock().results = files.iter().map(|file| paths::display(file)).collect();
+            }
+            Ok(false) => {
+                let (trouble, reason) = {
+                    let log = job.log.lock();
+                    (log.trouble(), log.reason())
+                };
+                note(&|build| build.trouble = Some(trouble));
+                self.fail(job, project, AppError::other(reason));
+            }
+            Err(error) if error.code == ErrorCode::Cancelled => return Err(Flow::Cancelled),
+            Err(error) => self.fail(job, project, error),
         }
+        Ok(())
+    }
+
+    fn run_bundle(
+        &self,
+        job: &Arc<Job>,
+        project: &Path,
+        dest: &Path,
+        extras: BundleExtras,
+        actions: &mut Vec<Action>,
+    ) -> Result<(), Flow> {
+        let contents = match project::gather(project, &|| self.cancelled(job)) {
+            Ok(contents) => contents,
+            Err(error) if error.code == ErrorCode::Cancelled => return Err(Flow::Cancelled),
+            Err(error) => {
+                self.fail(job, project, error);
+                return Ok(());
+            }
+        };
+        // 항목마다, 그것을 넣기 시작할 때까지 끝난 몫
+        let (mut starts, mut total) = (Vec::new(), 0);
+        for size in contents.sizes(extras) {
+            starts.push(total);
+            total += PER_FILE + size;
+        }
+        self.expect(job, starts.len() as u64, total);
+        self.wait_turn(job)?;
+        let made = self.persist(job, || {
+            let mut failed = Vec::new();
+            let made = transfer::create_file(dest, &contents.file_name(), |to| {
+                failed = contents.write(to, extras, &mut |index, read| {
+                    job.view.lock().files_done = index as u64;
+                    self.progress(job, starts[index] + read);
+                    self.checkpoint(job).is_ok()
+                })?;
+                Ok(failed.is_empty())
+            })?;
+            Ok((made, failed))
+        });
+        match made {
+            Ok((made, failed)) => {
+                failed.into_iter().for_each(|(path, error)| self.fail(job, &path, error));
+                actions.extend(made.map(Action::Created));
+            }
+            Err(Flow::Failed(error)) => self.fail(job, dest, error),
+            Err(flow) => return Err(flow),
+        }
+        Ok(())
+    }
+
+    fn begin(&self, job: &Job, total: u64) {
+        self.expect(job, total, total);
         self.phase(job, JobPhase::Running);
     }
 
@@ -1294,5 +1468,7 @@ fn label(kind: JobKind) -> &'static str {
         JobKind::Restore => "복원",
         JobKind::Undo => "실행 취소",
         JobKind::Redo => "다시 실행",
+        JobKind::Build => "앱 만들기",
+        JobKind::Bundle => "묶기",
     }
 }

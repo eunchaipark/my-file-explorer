@@ -12,8 +12,13 @@ export interface MenuItem {
   items?: MenuEntry[];
 }
 
+/** 아래 항목이 무엇에 대한 것인지 알리는 말. 고를 수는 없다. */
+export interface MenuTitle {
+  title: string;
+}
+
 /** `-`는 가는 선 */
-export type MenuEntry = MenuItem | '-';
+export type MenuEntry = MenuItem | MenuTitle | '-';
 
 /** 조건에 맞지 않아 빠진 항목과, 그래서 겹치거나 끝에 남은 선을 정리한다. */
 export function menu(...entries: (MenuEntry | false | null | undefined)[]): MenuEntry[] {

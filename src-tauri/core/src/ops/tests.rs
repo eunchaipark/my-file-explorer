@@ -6,8 +6,9 @@
 use super::*;
 use crate::{
     error::ErrorCode,
-    model::{ConflictChoice, CoreEvent, Decision, Job, JobPhase},
+    model::{BuildTrouble, BundleExtras, ConflictChoice, CoreEvent, Decision, Job, JobPhase},
     paths, platform,
+    project::{Computer, Order},
     store::Store,
     watch::DirWatcher,
 };
@@ -732,4 +733,176 @@ fn restoring_from_the_trash_puts_files_back() {
     let item = platform::trash_items().unwrap().into_iter().find(|i| paths::same(&i.original_path(), &file)).unwrap();
     lab.done(lab.engine.restore("main", vec![item.id.to_string_lossy().into_owned()]));
     assert_eq!(lab.read("C/안/a.txt").unwrap(), "a");
+}
+
+// ── 프로젝트 ──────────────────────────────────────────────────
+
+/// Gradle 대신 도는 스크립트. 하는 일은 같고 Windows에서만 배치 파일로 적는다.
+fn script(unix: &str, windows: &str) -> String {
+    if cfg!(windows) {
+        format!("@echo off\r\n{}\r\n", windows.replace('\n', "\r\n"))
+    } else {
+        format!("#!/bin/sh\n{unix}\n")
+    }
+}
+
+/// `go`라는 파일이 생길 때까지 도는 빌드
+fn waiting_for_go(lab: &Lab, computer: &Computer, name: &str) -> Order {
+    let unix = "echo 기다림\nwhile [ ! -e go ]; do sleep 0.02; done";
+    let windows = "echo waiting\n:again\nif exist go exit /b 0\nping -n 1 127.0.0.1 >nul\ngoto again";
+    computer.asks(&lab.path(name), &script(unix, windows))
+}
+
+#[test]
+fn a_build_tells_what_it_made_and_leaves_the_history_alone() {
+    let (lab, computer) = (Lab::new(), Computer::with_tools());
+    let made = "app/build/outputs/apk/debug";
+    let unix = format!("echo \"$1 $JAVA_HOME\"\nmkdir -p {made}\n: > {made}/app-debug.apk\necho 'BUILD SUCCESSFUL'");
+    let dir = made.replace('/', "\\");
+    let windows = format!("echo %1 %JAVA_HOME%\nmkdir {dir}\ntype nul > {dir}\\app-debug.apk\necho BUILD SUCCESSFUL");
+    let order = computer.asks(&lab.path("C/가계부"), &script(&unix, &windows));
+    let id = lab.engine.build("main", order.clone()).unwrap();
+    let job = lab.done(id);
+    assert_eq!(job.results, [paths::display(&lab.path(&format!("C/가계부/{made}/app-debug.apk")))]);
+    assert_eq!((job.first_name.as_str(), job.progress), ("가계부", 1.0));
+    assert_eq!(job.build.unwrap().line, "BUILD SUCCESSFUL");
+    let log = lab.engine.build_log(id, 0).unwrap();
+    let java = paths::display(&computer.at("jdk/17"));
+    assert_eq!(log.lines, [format!("assembleDebug {java}"), "BUILD SUCCESSFUL".to_string()]);
+    assert_eq!(lab.engine.build_log(id, 1).unwrap().lines, ["BUILD SUCCESSFUL"]);
+    // 만든 파일은 되돌리기로 지우지 않는다. 다음 빌드에 다시 쓴다.
+    assert_eq!(lab.engine.history().undo, None);
+    // 다른 일을 해도 결과는 남아 있고, 같은 프로젝트를 다시 만들면 새 결과로 바뀐다.
+    lab.write("C/a.txt", "a");
+    lab.done(lab.copy(&["C/a.txt"], "D"));
+    assert!(lab.engine.build_log(id, 0).is_some());
+    let again = lab.engine.build("main", order).unwrap();
+    assert!(lab.engine.build_log(id, 0).is_none());
+    lab.done(again);
+    lab.engine.dismiss(again);
+    assert!(lab.engine.build_log(again, 0).is_none());
+}
+
+#[test]
+fn the_last_line_is_told_even_when_the_tool_goes_quiet() {
+    let (lab, computer) = (Lab::new(), Computer::with_tools());
+    let id = lab.engine.build("main", waiting_for_go(&lab, &computer, "C/app")).unwrap();
+    let has_line = |job: &Job| job.build.as_ref().is_some_and(|build| !build.line.is_empty());
+    lab.until(id, "첫 줄", has_line);
+    let is_told = || {
+        let tells = |event: &CoreEvent| matches!(event, CoreEvent::Jobs(jobs) if jobs.iter().any(has_line));
+        lab.events.lock().iter().any(tells)
+    };
+    let started = Instant::now();
+    while !is_told() {
+        assert!(started.elapsed() < Duration::from_secs(10));
+        thread::sleep(Duration::from_millis(5));
+    }
+    lab.engine.cancel(id);
+    lab.engine.wait(id);
+}
+
+#[test]
+fn a_failed_build_says_why() {
+    let (lab, computer) = (Lab::new(), Computer::with_tools());
+    let lines = ["e: file:///app/Main.kt:3:5 Unresolved reference", "* What went wrong:", "Compilation error."];
+    let unix = lines.map(|line| format!("echo '{line}'")).join("\n") + "\nexit 1";
+    let windows = lines.map(|line| format!("echo {line}")).join("\n") + "\nexit /b 1";
+    let order = computer.asks(&lab.path("C/app"), &script(&unix, &windows));
+    let id = lab.engine.build("main", order).unwrap();
+    let job = lab.engine.wait(id);
+    assert_eq!((job.phase, job.failures.len()), (JobPhase::Done, 1));
+    assert_eq!(job.failures[0].error.message, format!("{}\n{}", lines[0], lines[2]));
+    assert_eq!(job.build.unwrap().trouble, Some(BuildTrouble::Code));
+    // 다시 만들 때도 화면에서 처음부터 시킨다.
+    assert!(lab.engine.retry(id).is_none());
+}
+
+#[test]
+fn builds_wait_for_each_other_but_not_for_files() {
+    let (lab, computer) = (Lab::new(), Computer::with_tools());
+    let (first, second) = (waiting_for_go(&lab, &computer, "C/하나"), waiting_for_go(&lab, &computer, "D/둘"));
+    let again = first.clone();
+    let first = lab.engine.build("main", first).unwrap();
+    lab.until(first, "시작", |j| j.build.as_ref().is_some_and(|build| !build.line.is_empty()));
+    let second = lab.engine.build("main", second).unwrap();
+    lab.until(second, "줄 서기", |j| j.phase == JobPhase::Waiting);
+    assert!(lab.engine.build("main", again.clone()).is_err());
+    lab.write("C/a.txt", "a");
+    lab.done(lab.copy(&["C/a.txt"], "D"));
+    // 그동안 한 복사는 되돌릴 수 있다.
+    assert!(lab.engine.history().undo.is_some());
+    lab.engine.cancel(first);
+    assert_eq!(lab.engine.wait(first).phase, JobPhase::Cancelled);
+    lab.write("D/둘/go", "");
+    lab.done(second);
+    lab.write("C/하나/go", "");
+    lab.done(lab.engine.build("main", again).unwrap());
+}
+
+#[test]
+fn a_project_becomes_a_zip_that_can_be_undone() {
+    if platform::on_wine() {
+        return;
+    }
+    let lab = Lab::new();
+    lab.write("C/shop/package.json", "{}");
+    lab.write("C/shop/node_modules/a/index.js", "x");
+    lab.write("C/shop/.env", "A=1");
+    lab.write("D/shop.zip", "먼저 있던 파일");
+    let id = lab.engine.bundle("main", lab.path("C/shop"), lab.path("D"), BundleExtras::default());
+    let job = lab.done(id);
+    assert_eq!(job.results, [paths::display(&lab.path("D/shop (2).zip"))]);
+    assert_eq!(job.files_total, 2);
+    let listed = crate::preview::archive::list(&lab.path("D/shop (2).zip")).unwrap();
+    assert_eq!(
+        listed.entries.iter().map(|entry| entry.path.as_str()).collect::<Vec<_>>(),
+        ["shop", "shop/package.json"]
+    );
+    lab.undo();
+    assert_eq!(lab.tree("D"), ["shop.zip"]);
+    assert_eq!(lab.read("D/shop.zip").unwrap(), "먼저 있던 파일");
+}
+
+#[test]
+fn a_stopped_zip_leaves_nothing() {
+    if platform::on_wine() {
+        return;
+    }
+    let lab = Lab::new();
+    lab.write("C/shop/package.json", "{}");
+    big(&lab, "C/shop/강의.mp4");
+    let bundle = || lab.engine.bundle("main", lab.path("C/shop"), lab.path("D"), BundleExtras::default());
+    let id = bundle();
+    lab.until(id, "묶기", |j| j.phase == JobPhase::Running && j.progress > 0.01);
+    lab.engine.pause(id, true);
+    lab.until(id, "멈춤", |j| j.phase == JobPhase::Paused);
+    // 다 적기 전에는 제 이름을 갖지 않는다.
+    assert!(!lab.path("D/shop.zip").exists());
+    lab.engine.cancel(id);
+    assert_eq!(lab.engine.wait(id).phase, JobPhase::Cancelled);
+    assert!(lab.tree("D").is_empty());
+    // 프로젝트가 아닌 폴더
+    fs::remove_file(lab.path("C/shop/package.json")).unwrap();
+    let job = lab.engine.wait(bundle());
+    assert_eq!(job.failures[0].error.code, ErrorCode::Unsupported);
+}
+
+#[test]
+fn a_new_file_gets_its_name_only_when_it_is_whole() {
+    let lab = Lab::new();
+    let dir = lab.path("C");
+    let make = |text: &str, is_whole: bool| {
+        transfer::create_file(&dir, "a.zip", |to| {
+            fs::write(to, text)?;
+            Ok(is_whole)
+        })
+    };
+    assert_eq!(make("하나", false).unwrap(), None);
+    assert!(lab.tree("C").is_empty());
+    assert_eq!(make("하나", true).unwrap(), Some(dir.join("a.zip")));
+    assert_eq!(make("둘", true).unwrap(), Some(dir.join("a (2).zip")));
+    assert_eq!(lab.read("C/a.zip").unwrap(), "하나");
+    assert!(transfer::create_file(&dir, "b", |_| Err(crate::error::AppError::other("x"))).is_err());
+    assert_eq!(lab.tree("C"), ["a (2).zip", "a.zip"]);
 }

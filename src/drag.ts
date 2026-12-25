@@ -13,7 +13,7 @@ import { appWindow, host } from './lib/host';
 import type { Icon } from './lib/icons';
 import { FOLDER, kindOf } from './lib/kinds';
 import { still } from './lib/motion';
-import { isInside, nameOf } from './lib/paths';
+import { isInside, nameOf, parentOf } from './lib/paths';
 import { openDropMenu } from './menus';
 import { core, isRemote, placeName } from './state/core';
 import * as tabs from './state/tabs';
@@ -28,7 +28,7 @@ interface Drag {
   payload: Payload | null;
   /** 놓으면 어떻게 되는지. ‘3개 이동 · 사진 원본’ */
   label: string;
-  /** 탭 줄에서 끼워 넣을 자리 */
+  /** 놓으면 탭 줄의 여기에 새 탭이 생긴다. */
   stripAt: number | null;
   /** 즐겨찾기에서 끼워 넣을 자리 */
   favoriteAt: number | null;
@@ -48,8 +48,9 @@ type Target =
   /** `lit`은 짙게 할 것. 트리에서는 폴더와 그 안의 것이 함께 짙어진다. */
   | { kind: 'folder'; path: string; name: string | null; element: Element; lit?: Element[]; open: (() => void) | null }
   | { kind: 'trash'; element: Element }
-  | { kind: 'strip'; at: number }
-  | { kind: 'zone'; opens: 'tab' | 'window'; element: Element }
+  /** 탭 줄의 `at`번째 자리. 머무르면 그 자리에 있는 탭(`over`)이 열린다. */
+  | { kind: 'strip'; at: number; over?: { element: Element; open: () => void } }
+  | { kind: 'window'; element: Element }
   | { kind: 'favorite'; at: number }
   | { kind: 'connection'; at: number }
   | { kind: 'split' };
@@ -67,26 +68,30 @@ export function setLabelElement(element: HTMLElement | null) {
   placeLabel();
 }
 
-function placeLabel() {
+/** 글자가 바뀌면 너비도 달라지므로 그때에도 부른다. */
+export function placeLabel() {
   if (!label) return;
-  // 창의 오른쪽과 아래 끝에서는 포인터의 반대쪽에 둔다.
+  // 창의 오른쪽 끝에서는 더 나가지 않고 멈춘다. 아래 끝에서는 포인터를 가리지 않게 위에 둔다.
   const { offsetWidth: width, offsetHeight: height } = label;
-  const x = point.x + 14 + width > window.innerWidth ? point.x - 8 - width : point.x + 14;
+  const x = Math.min(point.x + 14, window.innerWidth - width - 4);
   const y = point.y + 18 + height > window.innerHeight ? point.y - 8 - height : point.y + 18;
   label.style.transform = `translate(${Math.max(0, x)}px, ${Math.max(0, y)}px)`;
 }
 
 // ── 놓을 자리 ─────────────────────────────────────────────────
 
-/** 탭 줄의 이 자리에 끼워 넣으면 몇 번째가 되는지 */
-export function stripIndex(x: number): number {
+/** 탭 줄의 이 자리에 끼워 넣으면 몇 번째가 되는지. 끌고 있는 탭의 자리를 바꾸는 것이면(`moves`) 그 탭은 빼고 센다. */
+export function stripIndex(x: number, moves = false): number {
   const strip = document.querySelector('.tabs')!;
-  const all = [...strip.querySelectorAll<HTMLElement>('.tab:not([data-dragging])')];
+  const all = [...strip.querySelectorAll<HTMLElement>(moves ? '.tab:not([data-dragging])' : '.tab')];
   // 자리를 옮기며 미끄러지는 중이어도 다 옮긴 자리로 셈한다.
   const inside = x - strip.getBoundingClientRect().left + strip.scrollLeft;
   const at = all.findIndex((element) => inside < element.offsetLeft + element.offsetWidth / 2);
   return at < 0 ? all.length : at;
 }
+
+/** 새 탭이 들어갈 자리. 고정한 탭 사이에는 넣지 않는다. */
+const newTabAt = (x: number) => Math.max(stripIndex(x), tabs.useTabs.getState().tabs.filter((tab) => tab.pinned).length);
 
 function targetAt(payload: Payload, x: number, y: number): Target | null {
   const element = document.elementFromPoint(x, y);
@@ -96,7 +101,7 @@ function targetAt(payload: Payload, x: number, y: number): Target | null {
   if (payload.kind === 'tab') {
     // 탭 줄은 창의 맨 위 한 줄 전체다. 다른 창에서 끌어 온 탭도 그렇게 받는다.
     const strip = document.querySelector('[data-drop-strip]')!.getBoundingClientRect();
-    if (y < strip.bottom) return { kind: 'strip', at: stripIndex(x) };
+    if (y < strip.bottom) return { kind: 'strip', at: keys.ctrl ? newTabAt(x) : stripIndex(x, true) };
     const main = closest('main')?.getBoundingClientRect();
     return main && x > main.right - main.width * 0.3 ? { kind: 'split' } : null;
   }
@@ -122,10 +127,10 @@ function targetAt(payload: Payload, x: number, y: number): Target | null {
     if (part > 0.75) return { kind: 'favorite', at: index + 1 };
   }
 
-  if (payload.kind === 'place') return closest('strip') ? { kind: 'strip', at: stripIndex(x) } : null;
+  if (payload.kind === 'place') return closest('strip') ? { kind: 'strip', at: newTabAt(x) } : null;
 
-  const zone = closest('zone');
-  if (zone) return { kind: 'zone', opens: value(zone, 'zone') as 'tab' | 'window', element: zone };
+  const away = closest('window');
+  if (away) return { kind: 'window', element: away };
   const trash = closest('trash');
   if (trash) return { kind: 'trash', element: trash };
   const tab = closest('tab');
@@ -133,8 +138,18 @@ function targetAt(payload: Payload, x: number, y: number): Target | null {
     const id = value(tab, 'tab');
     const pane = tabs.useTabs.getState().tabs.find((other) => other.id === id);
     const path = pane && tabs.folderOf(tabs.tabPane(pane));
-    return { kind: 'folder', path: path ?? '', name: null, element: tab, open: () => tabs.activateTab(id) };
+    const over = { element: tab, open: () => tabs.activateTab(id) };
+    if (payload.allFolders) {
+      // 가운데에 놓으면 그 탭이 보던 폴더로 들어가고, 가장자리에 놓으면 그 사이에 새 탭으로 열린다.
+      const box = tab.getBoundingClientRect();
+      const part = (x - box.left) / box.width;
+      if (part < 0.25 || part > 0.75) return { kind: 'strip', at: newTabAt(x) };
+      // 넣을 수 없는 탭이면 가운데에 놓아도 새 탭이다. 폴더를 보고 있던 탭으로 끌어 올리는 때가 그렇다.
+      if (!path || !actionFor(payload, path)) return { kind: 'strip', at: newTabAt(x), over };
+    }
+    return { kind: 'folder', path: path ?? '', name: null, ...over };
   }
+  if (closest('strip')) return { kind: 'strip', at: newTabAt(x) };
   const dir = closest('dir');
   if (dir) {
     const path = value(dir, 'dir');
@@ -185,7 +200,7 @@ function update(x: number, y: number) {
   if (!payload) return;
   point = { x, y };
   let next = targetAt(payload, x, y);
-  const opens = next?.kind === 'folder' ? next : null;
+  const opens = next?.kind === 'folder' ? next : next?.kind === 'strip' ? next.over : null;
 
   // 놓을 수 없는 탭이나 폴더라도 머무르면 열린다.
   if ((opens?.element ?? null) !== hovered) {
@@ -205,13 +220,17 @@ function update(x: number, y: number) {
     } else if (next?.kind === 'trash') text = `${count} ${payload.paths.some(isRemote) ? '삭제' : '휴지통으로 이동'}`;
   }
   if (next?.kind === 'favorite' && !(payload.kind === 'place' && payload.favorite)) text = '즐겨찾기에 등록';
-  if (next?.kind === 'zone') text = next.opens === 'tab' ? '새 탭으로 열기' : '새 창으로 열기';
-  if (next?.kind === 'strip' && payload.kind === 'place') text = '새 탭으로 열기';
+  if (next?.kind === 'window') text = '새 창으로 열기';
+  const stripAt = next?.kind === 'strip' && (payload.kind !== 'tab' || keys.ctrl) ? next.at : null;
+  if (stripAt !== null) {
+    text = payload.kind === 'tab' ? `복제 · ${payload.name}`
+      : payload.kind === 'files' && !payload.allFolders ? '새 탭에서 위치 열기' : '새 탭으로 열기';
+  }
 
   highlight(next);
   useDrag.setState({
     label: text,
-    stripAt: next?.kind === 'strip' && payload.kind === 'place' ? next.at : null,
+    stripAt,
     favoriteAt: next?.kind === 'favorite' ? next.at : null,
     connectionAt: next?.kind === 'connection' ? next.at : null,
     split: next?.kind === 'split',
@@ -234,15 +253,15 @@ const NEAR = 48;
 /** 어느 끝에 가까운 만큼. 양쪽에서 모두 멀면 0 */
 const past = (at: number, from: number, to: number) => (at < from + NEAR ? at - from - NEAR : at > to - NEAR ? at - to + NEAR : 0);
 
-/** 목록의 위아래 끝에 가까이 가면 저절로 움직인다. 단은 옆으로도 움직인다. */
+/** 목록의 위아래 끝에 가까이 가면 저절로 움직인다. 단과 탭 줄은 옆으로 움직인다. */
 function scrollNearEdge() {
   if (!useDrag.getState().payload) return;
   const under = document.elementFromPoint(point.x, point.y);
-  const [list, steps] = [under?.closest('[data-scroll]'), under?.closest('.steps')];
-  const [tall, wide] = [list?.getBoundingClientRect(), steps?.getBoundingClientRect()];
+  const [list, line] = [under?.closest('[data-scroll]'), under?.closest('.steps, .tabs')];
+  const [tall, wide] = [list?.getBoundingClientRect(), line?.getBoundingClientRect()];
   const [down, along] = [tall ? past(point.y, tall.top, tall.bottom) : 0, wide ? past(point.x, wide.left, wide.right) : 0];
   if (down) list!.scrollTop += down / 4;
-  if (along) steps!.scrollLeft += along / 4;
+  if (along) line!.scrollLeft += along / 4;
   if (down || along) update(point.x, point.y);
   requestAnimationFrame(scrollNearEdge);
 }
@@ -277,6 +296,7 @@ function drop() {
       return;
     case 'tab':
       if (to.kind === 'split') tabs.splitWithTab(payload.id);
+      if (to.kind === 'strip' && keys.ctrl) tabs.duplicateTab(payload.id, to.at);
   }
 }
 
@@ -295,11 +315,15 @@ function dropFiles(payload: Payload & { kind: 'files' }, to: Target, at: { x: nu
     case 'favorite':
       paths.forEach((path, i) => void act.addFavorite(path, to.at + i));
       return;
-    case 'zone':
-      for (const path of paths) {
-        if (to.opens === 'tab') tabs.openTab(tabs.folder(path));
-        else void act.openWindow(tabs.folder(path));
-      }
+    case 'window':
+      for (const path of paths) void act.openWindow(tabs.folder(path));
+      return;
+    case 'strip': {
+      if (payload.allFolders) return paths.forEach((path, i) => void tabs.openTab(tabs.folder(path), { index: to.at + i }));
+      // 파일은 들어 있는 폴더를 열고 그 파일을 고른다.
+      const dir = parentOf(paths[0]!);
+      if (dir) tabs.openTab(tabs.folder(dir), { index: to.at, select: paths.filter((path) => parentOf(path) === dir) });
+    }
   }
 }
 
@@ -336,6 +360,8 @@ export function watchDrag(event: ReactPointerEvent, payload: () => Payload | nul
   let started = false;
   let outside = false;
   let frontTab = '';
+  /** 끌기 시작한 탭의 원래 자리 */
+  let home = 0;
 
   const move = (e: PointerEvent) => {
     if (e.pointerId !== pointerId) return;
@@ -346,7 +372,9 @@ export function watchDrag(event: ReactPointerEvent, payload: () => Payload | nul
       const made = payload();
       if (!made) return stop();
       started = dragged = true;
-      frontTab = tabs.useTabs.getState().active;
+      const { tabs: all, active } = tabs.useTabs.getState();
+      frontTab = active;
+      if (made.kind === 'tab') home = all.findIndex((tab) => tab.id === made.id);
       root.setPointerCapture(pointerId);
       begin(made, e.clientX, e.clientY);
     }
@@ -373,10 +401,10 @@ export function watchDrag(event: ReactPointerEvent, payload: () => Payload | nul
     outside = !inside;
   };
 
-  /** 탭 줄 안에서는 바로 자리를 바꾸고, 벗어나면 뒤에 있던 탭을 보여 준다. */
+  /** 탭 줄 안에서는 바로 자리를 바꾸고, 벗어나면 뒤에 있던 탭을 보여 준다. Ctrl을 누르면 하나 더 여는 것이라 제자리에 둔다. */
   const followTab = (id: string) => {
     if (target?.kind === 'strip') {
-      tabs.moveTab(id, target.at);
+      tabs.moveTab(id, keys.ctrl ? home : target.at);
       tabs.activateTab(id);
     } else {
       const { tabs: all, active } = tabs.useTabs.getState();
@@ -402,14 +430,19 @@ export function watchDrag(event: ReactPointerEvent, payload: () => Payload | nul
     if (!started) return;
     e.preventDefault();
     e.stopPropagation();
+    const now = useDrag.getState().payload;
     if (e.type === 'keydown' && e.key === 'Escape') {
-      const now = useDrag.getState().payload;
       quit();
-      if (now?.kind === 'tab') tabs.activateTab(now.id);
+      if (now?.kind === 'tab') {
+        tabs.moveTab(now.id, home);
+        tabs.activateTab(now.id);
+      }
       return;
     }
     keys = { ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey };
+    if (outside) return;
     update(point.x, point.y);
+    if (now?.kind === 'tab') followTab(now.id);
   };
   const cancelled = (e: PointerEvent) => {
     if (e.pointerId === pointerId) quit();
@@ -437,6 +470,8 @@ export function watchDrag(event: ReactPointerEvent, payload: () => Payload | nul
 }
 
 async function dropOutside(payload: Payload & { kind: 'tab' | 'place' }) {
+  // Ctrl을 누르고 놓았으면 원래 탭은 그대로 둔다.
+  const copies = keys.ctrl;
   try {
     await ghost.leave();
     if (payload.kind === 'place') {
@@ -445,7 +480,7 @@ async function dropOutside(payload: Payload & { kind: 'tab' | 'place' }) {
     }
     const all = tabs.useTabs.getState().tabs;
     const tab = all.find((other) => other.id === payload.id);
-    if (tab && (await host.dropTab(tabs.saveTab(tab), all.length === 1, still())) === 'left') tabs.removeTab(tab.id, false);
+    if (tab && (await host.dropTab(tabs.saveTab(tab), all.length === 1 && !copies, still())) === 'left' && !copies) tabs.removeTab(tab.id, false);
   } catch (error) {
     report(error);
     void host.dragTabEnd().catch(() => {});

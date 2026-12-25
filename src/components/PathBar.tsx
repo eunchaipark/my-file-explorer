@@ -1,6 +1,7 @@
 import { ChevronRight, Ellipsis, Star } from 'lucide-react';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { openTyped, toggleFavorite, type TypedProblem } from '../actions';
+import { watchDrag } from '../drag';
 import { host, toAppError } from '../lib/host';
 import { explain } from '../lib/messages';
 import { rollAway } from '../lib/motion';
@@ -11,6 +12,7 @@ import { focusList, returnFocus } from '../state/shown';
 import { focusPane, folder, go, openTab, pathOf, placeOf, type Pane } from '../state/tabs';
 import { openMenu, report, useUi } from '../state/ui';
 import { Button, IconButton, useLate } from './parts';
+import { titleOf } from './TitleBar';
 import { useRoom } from './useSize';
 
 const pen = document.createElement('canvas').getContext('2d')!;
@@ -86,8 +88,8 @@ function Crumbs({ pane, path }: { pane: Pane; path: string }) {
             <IconButton
               icon={Ellipsis} label="전체 경로" small
               onClick={(event) => {
-                const box = event.currentTarget.getBoundingClientRect();
-                openMenu({ x: box.left, y: box.bottom + 4 }, all.map((crumb) => ({
+                const { x, y, height } = event.currentTarget.getBoundingClientRect();
+                openMenu({ x, y, height }, all.map((crumb) => ({
                   label: crumb.name, run: () => go(pane.id, folder(crumb.path)),
                 })));
               }}
@@ -105,6 +107,10 @@ function Crumbs({ pane, path }: { pane: Pane; path: string }) {
               aria-current={i === list.length - 1 ? 'page' : undefined}
               onClick={() => (i === list.length - 1 ? typePath(pane) : go(pane.id, folder(crumb.path)))}
               onAuxClick={(event) => event.button === 1 && openTab(folder(crumb.path), { activate: false })}
+              onPointerDown={(event) => event.button === 0 && watchDrag(event, () => {
+                const place = folder(crumb.path);
+                return { kind: 'place', place, name: crumb.name, icon: titleOf(core(), place).icon };
+              })}
             >
               {crumb.name}
             </button>

@@ -7,9 +7,9 @@
 
 import { chromium, expect, test as base, type Browser } from '@playwright/test';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { App, look, shown } from './app';
 import { pdf, png, scenery, video } from './made';
 
@@ -54,6 +54,47 @@ function effects(on: boolean) {
     if (-not $user::SystemParametersInfo(${SPI_SETCLIENTAREAANIMATION}, 0, [IntPtr]${on ? 1 : 0}, 3)) { throw '바꾸지 못했습니다' }`);
   if (done.status !== 0) throw new Error(done.stderr);
 }
+
+/** 라이브러리를 쓰지 않는 가장 작은 Android 앱 */
+const MAIN = 'app/src/main/java/kr/example/budget/Main.java';
+const main = (body: string) => `package kr.example.budget;\n\npublic class Main extends android.app.Activity {\n    ${body}\n}\n`;
+const BUDGET = {
+  'settings.gradle': `pluginManagement { repositories { google(); mavenCentral() } }
+dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+include ':app'
+`,
+  'gradle.properties': 'org.gradle.jvmargs=-Xmx2g\n',
+  'app/build.gradle': `plugins { id 'com.android.application' version '8.13.0' }
+android {
+    namespace = 'kr.example.budget'
+    compileSdk = 36
+    defaultConfig { minSdk = 24; targetSdk = 36; versionCode = 1; versionName = '1.0' }
+}
+`,
+  'app/src/main/AndroidManifest.xml': `<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="가계부">
+        <activity android:name=".Main" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity>
+    </application>
+</manifest>
+`,
+  [MAIN]: main('int count = 3;'),
+};
+/** 리눅스에서는 정해 둔 대로 적고 만드는 것으로 바꿔, 누르는 순서만 본다. */
+const PRETEND = `#!/bin/sh
+case "$1" in
+assembleDebug)
+  if grep -q '"셋"' ${MAIN}; then
+    echo "$PWD/${MAIN}:4: error: incompatible types: String cannot be converted to int"
+    echo "BUILD FAILED in 1s"
+    exit 1
+  fi
+  mkdir -p app/build/outputs/apk/debug && echo apk > app/build/outputs/apk/debug/app-debug.apk ;;
+assembleRelease) mkdir -p app/build/outputs/apk/release && echo apk > app/build/outputs/apk/release/app-release-unsigned.apk ;;
+esac
+echo "BUILD SUCCESSFUL in 1s"
+`;
 
 class Installed extends App {
   private browser!: Browser;
@@ -452,6 +493,98 @@ if (previous) {
       lines.push(`${name} ${count}번: 보통 ${Math.round(middle)}ms, 가장 늦은 것 ${Math.round(worst)}ms`);
     }
     console.log(lines.join('\n'));
+  });
+
+  test('Android 프로젝트를 진짜 APK로 만들고, 보내기 좋게 묶는다', async ({ app, shoot }) => {
+    // 처음에는 Gradle과 Android 도구를 인터넷에서 내려받는다.
+    test.setTimeout(900_000);
+    // Windows의 Android 도구는 한글이 든 경로에서 돌아가지 않아, 시험용 폴더의 바깥에 둔다.
+    const dev = WINDOWS ? relative(app.home, mkdtempSync('C:\\dev-')) : 'dev';
+    const dir = `${dev}/budget`;
+    const write = (tree: Record<string, string>) => app.files(Object.fromEntries(Object.entries(tree).map(([name, text]) => [`${dir}/${name}`, text])));
+    write({ 'settings.gradle': '' });
+    if (WINDOWS) run('cmd', '/c', 'gradle', '-p', app.path(dir), 'wrapper', '--gradle-version', '8.14.3', '--no-daemon');
+    else {
+      write({ gradlew: PRETEND, 'gradle/wrapper/gradle-wrapper.properties': 'distributionUrl=https\\://services.gradle.org/distributions/gradle-8.14.3-bin.zip\n' });
+      chmodSync(app.path(dir, 'gradlew'), 0o755);
+      app.files({ '.jdks/jdk-17/bin/javac': '', '.jdks/jdk-17/release': 'JAVA_VERSION="17.0.9"\n', 'Android/Sdk/': '' });
+    }
+    write(BUDGET);
+    await app.start();
+    const { page } = app;
+    const dialog = page.getByRole('dialog');
+    const line = page.locator('.job[data-build]');
+    const press = async (label: string) => {
+      await app.go(app.path(dir));
+      await page.getByRole('button', { name: '프로젝트', exact: true }).click();
+      await app.menu(label).click();
+    };
+    /** 다 되면 골라 놓은 파일. 실패했으면 빌드 도구가 적은 것을 보여 준다. */
+    const reason = dialog.locator('.reason');
+    const made = async () => {
+      const since = Date.now();
+      await expect.poll(async () => (await app.selected()).length + (await reason.count()), { timeout: 600_000 }).toBeGreaterThan(0);
+      if (await reason.count()) {
+        await shoot('만들지 못했을 때');
+        await dialog.getByRole('button', { name: '기록 전체 보기' }).click();
+        await page.waitForTimeout(1000);
+        throw new Error(`${await dialog.locator('.dialog-body').innerText()}`.slice(-6000));
+      }
+      const names = await app.selected();
+      console.log(`${names.join(', ')} 만들기: ${Math.round((Date.now() - since) / 1000)}초`);
+      return names;
+    };
+
+    /** 화면에 나와 있는 명령 창 */
+    const consoles = () => powershell('Get-Process cmd, java -ErrorAction SilentlyContinue | ? MainWindowTitle | % MainWindowTitle').stdout;
+
+    await press('APK 만들기');
+    await expect(dialog.locator('.command')).toContainText('assembleDebug');
+    await shoot('빌드를 묻는 창');
+    const before = WINDOWS && consoles();
+    await dialog.getByRole('button', { name: '빌드 실행' }).click();
+    if (WINDOWS) {
+      await expect(line).toContainText('시험용 APK를 만드는 중');
+      await expect(line).not.toContainText('준비하는 중', { timeout: 60_000 });
+      await shoot('빌드 중');
+      expect(consoles(), '빌드하는 동안에는 명령 창이 뜨지 않는다').toBe(before);
+    }
+    expect(await made()).toEqual(['app-debug.apk']);
+    await shoot('만든 APK');
+    if (WINDOWS) {
+      // 휴대폰이 설치할 때 하는 것처럼 서명을 확인한다.
+      const { ANDROID_HOME, JAVA_HOME } = process.env;
+      const tools = join(ANDROID_HOME!, 'build-tools');
+      const signer = join(tools, readdirSync(tools).sort().at(-1)!, 'lib', 'apksigner.jar');
+      const apk = app.path(dir, 'app/build/outputs/apk/debug/app-debug.apk');
+      expect(run(join(JAVA_HOME!, 'bin', 'java.exe'), '-jar', signer, 'verify', '--print-certs', apk)).toContain('CN=Android Debug');
+    }
+
+    // 코드가 틀리면 어디가 틀렸는지 보여 준다. 같은 명령이라 다시 묻지 않는다.
+    write({ [MAIN]: main('int count = "셋";') });
+    await press('APK 만들기');
+    await expect(dialog).toContainText('코드에 고칠 곳이 있습니다', { timeout: 300_000 });
+    await expect(reason).toContainText('Main.java:4: error: incompatible types');
+    await shoot('실패한 빌드');
+    await page.keyboard.press('Escape');
+    write({ [MAIN]: BUDGET[MAIN]! });
+
+    await press('배포용 APK 만들기');
+    await dialog.getByRole('button', { name: '빌드 실행' }).click();
+    expect(await made()).toEqual(['app-release-unsigned.apk']);
+    await expect(line).toContainText('서명이 없어 설치할 수 없습니다');
+    await shoot('서명하지 않은 APK');
+
+    await press('보내기용으로 묶기');
+    await expect(dialog.locator('.left-out')).toContainText('build');
+    await dialog.getByRole('button', { name: '묶기' }).click();
+    await expect(app.toast()).toContainText('‘budget.zip’으로 묶었습니다', { timeout: 60_000 });
+    // 다른 프로그램으로 읽어도 온전하다.
+    const zip = app.path(dev, 'budget.zip');
+    const names = WINDOWS ? run('C:\\Windows\\System32\\tar.exe', '-tf', zip) : run('python3', '-m', 'zipfile', '-l', zip);
+    expect(names).toContain(`budget/${MAIN}`);
+    expect(names).not.toContain('app/build/');
+    expect(names).not.toContain('.apk');
   });
 
   test('공유 폴더에 로그인하고, 다시 켜면 묻지 않고 연다', async ({ app, shoot }) => {

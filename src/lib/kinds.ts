@@ -40,6 +40,7 @@ const TABLE: [string, Kind][] = [
   ['zip 7z rar tar gz tgz bz2 xz egg alz', kind('압축 파일', icons.ArchiveIcon)],
   ['iso img vhd vhdx', kind('디스크 이미지', icons.DiscIcon)],
   ['exe msi msix appx', kind('실행 파일', icons.ProgramIcon)],
+  ['apk aab', kind('Android 앱', icons.AppIcon)],
   ['bat cmd ps1 sh', kind('명령 파일', icons.CommandIcon)],
   ['lnk url', kind('바로 가기', icons.LinkIcon)],
   ['ttf otf woff woff2 ttc', kind('글꼴', icons.FontIcon)],

@@ -1,25 +1,28 @@
 import { Copy, Download, FolderOpen, Pause, Pencil, Play, RotateCcw, Scissors, Trash2, X } from 'lucide-react';
-import { useEffect } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import * as act from '../actions';
-import type { Job } from '../bindings/core';
-import { remaining } from '../lib/format';
+import type { BuildProgress, Job } from '../bindings/core';
+import { showResults } from '../build';
+import { object, quoted, remaining, spent } from '../lib/format';
 import { host } from '../lib/host';
 import { doing } from '../lib/messages';
 import { sinkAway } from '../lib/motion';
+import { parentOf } from '../lib/paths';
+import { GOALS, madeName, warningFor } from '../lib/projects';
 import { openMoveMenu } from '../menus';
 import { connectionOf, isRemote, useCore } from '../state/core';
-import { activePane, placeOf, previewed, setSelection, useTabs, type Pane } from '../state/tabs';
+import { activePane, isListed, placeOf, previewed, setSelection, useTabs, type Pane } from '../state/tabs';
 import { openDialog, report, useUi } from '../state/ui';
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { Fold } from './Fold';
-import { Bar, Button, IconButton, Name } from './parts';
+import { Bar, Button, IconButton, Name, useElapsed } from './parts';
 
 const isOver = (job: Job) => job.phase === 'done' || job.phase === 'cancelled';
 
-/** 이 창에서 시작한 일. 문제없이 끝난 것은 알림으로 대신한다. */
-const useJobs = () =>
-  useCore(useShallow((state) => state.jobs.filter((job) => job.window === state.window && (!isOver(job) || job.failures.length > 0))));
+/** 이 창에서 시작한 일. 문제없이 끝난 것은 알림으로 대신한다. 빌드는 끝날 때 자리를 비우기 쉬워서 볼 때까지 남긴다. */
+const isShown = (job: Job) => !isOver(job) || job.failures.length > 0 || (job.build !== null && job.phase === 'done');
+const useJobs = () => useCore(useShallow((state) => state.jobs.filter((job) => job.window === state.window && isShown(job))));
 
 const useMany = () =>
   useTabs((state) => {
@@ -57,15 +60,28 @@ function Jobs({ jobs }: { jobs: Job[] }) {
   const [first, ...rest] = jobs;
   const spread = open && rest.length > 0;
   return (
-    <div ref={sinkAway} className="pill jobs" data-one={rest.length ? undefined : ''} role="status">
+    <div ref={sinkAway} className="pill jobs" data-one={rest.length || first!.build ? undefined : ''} role="status">
       <JobLine job={first!} more={spread ? -1 : rest.length} />
       <Fold open={spread}>{rest.map((job) => <JobLine key={job.id} job={job} more={0} />)}</Fold>
     </div>
   );
 }
 
-/** `more`는 접혀 있는 나머지 작업 수. 음수면 펼쳐져 있다는 뜻이다. */
-function JobLine({ job, more }: { job: Job; more: number }) {
+interface LineProps {
+  job: Job;
+  /** 접혀 있는 나머지 작업 수. 음수면 펼쳐져 있다는 뜻이다. */
+  more: number;
+}
+
+const JobLine = ({ job, more }: LineProps) => (job.build ? <BuildLine job={job} build={job.build} more={more} /> : <FileLine job={job} more={more} />);
+
+const More = ({ more }: { more: number }) => more !== 0 && (
+  <Button kind="plain" onClick={() => useUi.setState({ jobsOpen: more > 0 })}>{more > 0 ? `외 ${more}건` : '접기'}</Button>
+);
+
+const dismiss = ({ id }: Job) => void host.dismissJob(id);
+
+function FileLine({ job, more }: LineProps) {
   const percent = Math.floor(job.progress * 100);
   const stopped = job.phase === 'paused' || job.phase === 'diskFull';
   const moving = job.phase === 'running' || stopped;
@@ -80,16 +96,14 @@ function JobLine({ job, more }: { job: Job; more: number }) {
         </small>
       )}
       <div>
-        {more !== 0 && (
-          <Button kind="plain" onClick={() => useUi.setState({ jobsOpen: more > 0 })}>{more > 0 ? `외 ${more}건` : '접기'}</Button>
-        )}
+        <More more={more} />
         {job.phase === 'diskFull' && (
           <Button kind="plain" onClick={act.showDisks}>저장 공간 보기</Button>
         )}
         {isOver(job) ? (
           <>
             <Button kind="plain" onClick={() => openDialog({ kind: 'failures', job: job.id })}>자세히</Button>
-            <IconButton icon={X} label="닫기" small onClick={() => void host.dismissJob(job.id)} />
+            <IconButton icon={X} label="닫기" small onClick={() => dismiss(job)} />
           </>
         ) : (
           <>
@@ -102,6 +116,61 @@ function JobLine({ job, more }: { job: Job; more: number }) {
             <IconButton icon={X} label="취소" small onClick={() => void host.cancelJob(job.id).catch(report)} />
           </>
         )}
+      </div>
+    </div>
+  );
+}
+
+/** 만든 파일이 있는 폴더를 보고 있으면 이만큼 뒤에 알림을 거둔다. */
+const SEEN = 6000;
+
+const watchFocus = (tell: () => void) => {
+  for (const type of ['focus', 'blur']) addEventListener(type, tell);
+  return () => {
+    for (const type of ['focus', 'blur']) removeEventListener(type, tell);
+  };
+};
+
+/** 빌드 하나. 얼마나 남았는지는 빌드 도구도 모르므로, 지난 시간과 방금 적은 줄을 보여 준다. */
+function BuildLine({ job, build: { goal, since, line, caution }, more }: LineProps & { build: BuildProgress }) {
+  const over = isOver(job);
+  const failed = job.failures.length > 0;
+  const waiting = job.phase === 'waiting';
+  const elapsed = useElapsed(since, !over && !waiting);
+  const dir = parentOf(job.results[0] ?? '');
+  const isInView = useTabs((state) => dir !== null && state.tabs.length > 0 && isListed(activePane(state), dir));
+  const isAtHand = useSyncExternalStore(watchFocus, () => document.hasFocus());
+  // 만든 파일을 보고 있으면 더 알릴 것이 없다. 쓰기 전에 알아야 하는 것이 있으면 읽고 닫을 때까지 둔다.
+  const seen = over && isInView && isAtHand && caution === null;
+  useEffect(() => {
+    if (!seen) return;
+    const timer = setTimeout(() => dismiss(job), SEEN);
+    return () => clearTimeout(timer);
+  }, [seen, job.id]);
+
+  const what = GOALS[goal].name;
+  const [made, others] = madeName(job);
+  const [first, second] =
+    waiting ? ['차례를 기다리는 중', what]
+    : !over ? [`${object(what)} 만드는 중 · ${spent(elapsed)}`, line || '준비하는 중']
+    : failed ? [`${object(what)} 만들지 못했습니다`, job.failures[0]!.error.message.split('\n')[0]!]
+    : !dir ? ['만든 파일을 찾지 못했습니다', '기록에서 어디에 만들었는지 확인해 주세요']
+    : [`${others ? `‘${made}’${others}를` : quoted(made, object)} 만들었습니다`, caution ? warningFor(caution, goal)[0] : dir];
+  const record = () => openDialog({ kind: 'record', job: job.id });
+  return (
+    <div className="job" data-build="">
+      <div className="build-text">
+        <p>{!over && <Name text={job.firstName.normalize('NFC')} isDir />}<span className="cut" data-tip={first}>{first}</span></p>
+        <small className="cut" data-warns={(over && caution !== null) || undefined} data-tip={second}>{second}</small>
+      </div>
+      <div>
+        <More more={more} />
+        {over && !failed && dir && !caution
+          ? <Button kind="plain" onClick={() => { showResults(job); dismiss(job); }}>폴더에서 보기</Button>
+          : <Button kind="plain" onClick={record}>{over && (failed || caution) ? '자세히' : '기록 보기'}</Button>}
+        {over
+          ? <IconButton icon={X} label="닫기" small onClick={() => dismiss(job)} />
+          : <IconButton icon={X} label="빌드 그만두기" small onClick={() => void host.cancelJob(job.id).catch(report)} />}
       </div>
     </div>
   );

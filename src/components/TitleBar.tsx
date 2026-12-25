@@ -28,7 +28,7 @@ function TabView({ tab, active }: { tab: Tab; active: boolean }) {
   const place = useTabs((state) => placeOf(tabPane(tab, state)));
   const state = useCore();
   const { name, icon: Icon } = titleOf(state, place);
-  const dragging = useDrag(({ payload }) => payload?.kind === 'tab' && payload.id === tab.id);
+  const dragging = useDrag(({ payload, stripAt }) => payload?.kind === 'tab' && payload.id === tab.id && stripAt === null);
   const Mark = tab.pinned ? Pin : tab.panes.length > 1 ? Columns2 : Icon;
   return (
     <div
@@ -83,8 +83,8 @@ export function TitleBar() {
       </div>
       {folders ? (
         <div ref={fadeAway} className="tab-zones">
-          <span data-drop-zone="tab"><SquarePlus size={16} strokeWidth={1.5} />새 탭</span>
-          <span data-drop-zone="window"><AppWindow size={16} strokeWidth={1.5} />새 창</span>
+          <span data-over={stripAt === tabs.length ? '' : undefined}><SquarePlus size={16} strokeWidth={1.5} />새 탭</span>
+          <span data-drop-window=""><AppWindow size={16} strokeWidth={1.5} />새 창</span>
         </div>
       ) : (
         <IconButton icon={Plus} label="새 탭" keys="Ctrl+T" className="tab-new" onClick={() => void openTab(HOME, { index: tabs.length })} />
