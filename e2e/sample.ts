@@ -1,9 +1,12 @@
 /** 시안에 나오는 폴더와 파일. 눈으로 비교하고 겹침을 검사할 때 쓴다. */
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type {
   Address, AppError, Archive, Boot, BuildGoal, BuildPlan, BundlePlan, Connection, Disk, Entry, FolderView, Location, Project, SearchProgress, Settings,
-  SurveyView, TableInfo, TableRow, TextPart, UpdateState, VisitedFolder,
+  SheetInfo, SurveyView, TableInfo, TableRow, TextPart, UpdateState, VisitedFolder, WordsPart,
 } from '../src/bindings/core';
+import { docx, hangul, pptx, xlsx, type SheetMade } from './documents';
 import { paper, pdf, png, scenery, video } from './made';
 import { Raw, type Core } from './shim';
 
@@ -115,7 +118,8 @@ const FILES: Record<string, Entry[]> = {
     file(`${HOME}\\Documents`, '제주 일정.hwp', 88 * KB, day(4)), file(`${HOME}\\Documents`, '2026 연말 정산.xlsx', 41 * KB, day(0)),
     ...Array.from({ length: 60 }, (_, i) => file(`${HOME}\\Documents`, `회의록 ${i + 1}.docx`, (i * 7 + 20) * KB, day(i + 9))),
   ],
-  [LONGS]: ['jpg', 'txt', 'js', 'csv', 'md', 'pdf', 'zip', 'mov', 'hwp'].map((ext) => file(LONGS, `${LONG}.${ext}`, ext === 'pdf' ? PDF.length : 3.4 * MB, day(2)))
+  [LONGS]: ['jpg', 'txt', 'js', 'csv', 'md', 'pdf', 'zip', 'mov', 'hwp', 'docx', 'doc', 'pptx', 'xlsx', '7z']
+    .map((ext) => file(LONGS, `${LONG}.${ext}`, ext === 'pdf' ? PDF.length : 3.4 * MB, day(2)))
     .concat(file(LONGS, '큰 그림.png', 60 * MB, day(2))),
 };
 
@@ -242,6 +246,31 @@ const thumbnails: Record<string, Buffer> = {};
 
 const words = (path: string) => (/\.(md|js)$/.test(path) ? NOTE : `${LONG}\n`.repeat(200));
 
+const PLAN = [['날짜', '들를 곳', '비용'], ['10월 18일', LONG, '120,000'], ['10월 19일', '동백꽃 숲', '8,000']];
+const SALES: SheetMade = {
+  rows: [
+    [{ value: LONG, style: 'title' }], [], ['지점', '개점일', '금액'].map((value) => ({ value, style: 'head' as const })),
+    ...Array.from({ length: 400 }, (_, i) => [i % 3 ? `지점 ${i + 1}` : LONG, { value: 45_000 + i, style: 'date' as const }, { value: (i * 370_000) % 9_000_000, style: 'money' as const }]),
+  ],
+  widths: [14, 14, 14], freeze: [3, 1], tone: 'C0504D',
+};
+const SHEETS = ['지점별 매출', LONG.slice(0, 31), ...Array.from({ length: 12 }, (_, i) => `${i + 1}월`)];
+/** 쪽이나 시트로 보여 주는 문서. 글이 길고, 표와 노트가 있다. `doc`은 모양을 그릴 수 없어 글만 보인다. */
+const PAPERS: Record<string, () => Buffer> = {
+  pdf: () => PDF,
+  hwp: () => hangul([[LONG, { rows: PLAN }, { text: LONG, note: LONG }], ...Array.from({ length: 8 }, (_, i) => [`${i + 2}번째 쪽`, LONG])], { header: LONG }),
+  docx: () => docx([{ heading: LONG }, LONG, { rows: PLAN }, { text: LONG, note: LONG }, 'new page', ...Array<string>(90).fill(LONG)], { header: LONG, footer: LONG }),
+  pptx: () => pptx(Array.from({ length: 24 }, (_, i) => ({ title: i ? `${i + 1}번째 장` : LONG, lines: [LONG], table: i ? undefined : PLAN, hidden: i === 2, notes: `${LONG}. `.repeat(12) }))),
+  xlsx: () => xlsx(Object.fromEntries(SHEETS.map((name, i) => [name, i ? { rows: [[name, i]] } : SALES]))),
+  doc: () => readFileSync(join(import.meta.dirname, 'files/plan.doc')),
+};
+const papers: Record<string, Buffer> = {};
+/** 파일에 들었다고 칠 내용. 문서는 처음 볼 때 한 번만 만든다. */
+function contentOf(path: string): Buffer {
+  const ext = path.split('.').at(-1)!;
+  return PAPERS[ext] ? (papers[ext] ??= PAPERS[ext]()) : Buffer.from(words(path));
+}
+
 /** 빌드 도구가 적은 것 */
 const BUILT = [
   'Resolving dependencies...', 'Got dependencies!', "Running Gradle task 'assembleRelease'...", '',
@@ -321,7 +350,9 @@ export function sample(change: Partial<Boot> = {}, answers: Answers = {}): Core 
     ],
     preview_file: ({ path }: { path: string }) => answer.entry!({ path } as never),
     preview_text: ({ path }: { path: string }): TextPart => ({ text: words(path), encoding: 'utf8', next: null }),
-    preview_bytes: ({ path, from, to }: { path: string; from: number; to: number }) => new Raw((path.endsWith('.pdf') ? PDF : Buffer.from(words(path))).subarray(from, to).toString('base64')),
+    preview_bytes: ({ path, from, to }: { path: string; from: number; to: number }) => new Raw(contentOf(path).subarray(from, to).toString('base64')),
+    read_words: (): WordsPart[] => [{ title: null, lines: Array<string>(60).fill(LONG) }, { title: '각주', lines: [LONG] }],
+    list_sheets: (): SheetInfo[] => SHEETS.map((name, i) => ({ name, hidden: false, large: i === 1 })),
     thumbnail: ({ path, side }: { path: string; side: number }) => new Raw((thumbnails[`${path}|${side}`] ??= smallPicture(path, side)).toString('base64')),
     list_archive: () => ZIPPED,
     open_table: () => TABLE,

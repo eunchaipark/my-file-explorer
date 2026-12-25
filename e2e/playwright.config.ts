@@ -17,5 +17,6 @@ export default defineConfig({
     locale: 'ko-KR',
     timezoneId: 'Asia/Seoul',
   },
-  webServer: { command: 'npx vite build && npx vite preview --port 1420 --strictPort', cwd: '..', url: 'http://localhost:1420', reuseExistingServer: true },
+  // 처음 빌드할 때는 앱에 담을 사용 조건을 모으느라 Windows용 부품까지 내려받는다.
+  webServer: { command: 'npx vite build && npx vite preview --port 1420 --strictPort', cwd: '..', url: 'http://localhost:1420', reuseExistingServer: true, timeout: 240_000 },
 });

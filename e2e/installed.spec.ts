@@ -15,6 +15,7 @@ import {
   captureWindow, closeExplorers, desktopFolder, effects, explorers, folderSettings, front, openFromProgram, openInDialog, openInExplorer, openOnDesktop, powershell,
   shootDesktop, SHOTS, wheel, winE,
 } from './desktop';
+import { docx, hangul, pptx, xlsx } from './documents';
 import { pdf, png, scenery, video } from './made';
 import { fileSize } from '../src/lib/format';
 
@@ -348,6 +349,85 @@ if (previous) {
     await expect(page.locator('.preview')).toContainText('파일을 찾을 수 없습니다');
     await page.keyboard.press('Escape');
     await expect(app.row(`옮긴 것.${ext}`)).toBeVisible();
+  });
+
+  test('한글과 오피스가 없는 컴퓨터에서도 문서를 보고, 큰 문서의 첫 쪽이 나오기까지 걸린 시간을 적는다', async ({ app, shoot }) => {
+    // GitHub의 컴퓨터는 그림을 그리는 장치가 없어 느리다. 얼마나 걸렸는지는 마지막에 적는다.
+    test.setTimeout(420_000);
+    const patient = { timeout: 60_000 };
+    const text = '제주의 바람은 하루에도 몇 번씩 방향을 바꾼다. 우리는 아침 일찍 숙소를 나서 동쪽 해안을 따라 걸었고, 점심 무렵에는 작은 항구에 닿았다.';
+    const rows = [['날짜', '장소', '할 일'], ['10월 2일', '성산', '일출 보기'], ['10월 3일', '우도', '자전거 타기']];
+    const old = (name: string) => readFileSync(join(import.meta.dirname, 'files', name));
+    /** 거의 줄어들지 않는 그림. 하나가 3MB를 넘는다. */
+    const grainy = (seed: number) => png(1200, 900, (x, y) => [0, 1, 2].map((i) => (Math.sin((x * 1200 + y * 900 * 1201) * 12.9898 + seed * 78.233 + i) * 43758.5453) % 1 * 127 + 128) as [number, number, number]);
+    const pictures = [1, 2, 3].map((seed) => ({ picture: grainy(seed), width: 480, height: 360 }));
+    app.files({
+      '볼 것/1.hwp': hangul([[text, { rows }, { text: '둘째 날에는 섬으로 간다.', note: '배는 한 시간마다 있다.' }], ['비용']], { header: '여행 모임' }),
+      '볼 것/2.hwpx': hangul([[text, { rows }], ['비용']], { as: 'hwpx' }),
+      '볼 것/3.docx': docx([{ heading: '가을 여행' }, text, { rows }, { text: '둘째 날에는 섬으로 간다.', note: '배는 한 시간마다 있다.' }], { header: '여행 모임' }),
+      '볼 것/4.pptx': pptx([{ title: '새 메뉴 제안', lines: ['자몽 에이드', '값은 5,500원'], back: 'FFF3E0', notes: '여름에 낸다.' }, { title: '재료', table: rows }]),
+      '볼 것/5.xlsx': xlsx({ 매출: { rows: [[{ value: '지점별 매출', style: 'title' }], ['서울', { value: 1_250_000, style: 'money' }], ['부산', { value: 830_000, style: 'money' }]], widths: [14, 14] }, '주문 목록': { rows: [['주문']] } }),
+      '볼 것/6.doc': old('trip.doc'), '볼 것/7.ppt': old('menu.ppt'), '볼 것/8.xls': old('sales.xls'), '볼 것/9.xlsb': old('sales.xlsb'),
+      '큰 것/가.hwp': hangul([[text, ...pictures], [text]]), '큰 것/나.docx': docx([text, ...pictures]),
+      '큰 것/다.pptx': pptx(pictures.map(({ picture }, i) => ({ title: `${i + 1}번째 장`, picture: { file: picture, x: 80, y: 200, width: 480, height: 360 } }))),
+      '큰 것/라.xlsx': xlsx({ 주문: { rows: Array.from({ length: 30_000 }, (_, i) => [i + 1, `손님 ${i + 1}`, { value: (i * 37) % 1000, style: 'money' as const }, text.slice(i % 40)]) } }),
+    });
+    await app.start();
+    const { page } = app;
+    const view = shown(page);
+    await app.go(app.path('볼 것'));
+    await look(app, '1.hwp');
+    const layer = view.locator('.textLayer').first();
+    for (const [name, words] of [['한글 문서', '둘째 날에는 섬으로 간다'], ['한글 문서(hwpx)', '자전거 타기'], ['워드 문서', '둘째 날에는 섬으로 간다'], ['PPT', '자몽 에이드']] as const) {
+      await expect(layer).toContainText(words, patient);
+      await shoot(name);
+      await page.keyboard.press('ArrowRight');
+    }
+    // 엑셀은 그림이라 고른 칸의 합계로 본다.
+    const tabs = page.getByRole('tablist', { name: '시트' }).getByRole('tab');
+    await expect(tabs).toHaveText(['매출', '주문 목록'], patient);
+    await page.keyboard.press('Control+a');
+    await expect(page.locator('.pill')).toContainText('2,080,000');
+    await shoot('엑셀');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('ArrowRight');
+    await expect(layer).toContainText('첫날은 성산에서', patient);
+    await shoot('옛 워드 문서');
+    await page.keyboard.press('ArrowRight');
+    await expect(view.locator('.words')).toContainText('여름 음료 세 가지', patient);
+    await page.keyboard.press('ArrowRight');
+    await expect(tabs.first()).toBeVisible(patient);
+    await shoot('옛 엑셀 파일');
+    await page.keyboard.press('ArrowRight');
+    await expect(view.locator('.sheet-cell').first()).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // 아이콘으로 보면 첫 쪽이 그림으로 나온다.
+    await page.keyboard.press('Control+Shift+2');
+    for (const name of ['1.hwp', '3.docx', '4.pptx', '5.xlsx']) {
+      const picture = app.row(name).locator('.miniature > img').first();
+      await expect.poll(() => picture.evaluate((image: HTMLImageElement) => image.naturalWidth), patient).toBeGreaterThan(40);
+    }
+    await shoot('문서의 축소판');
+
+    await app.go(app.path('큰 것'));
+    await page.keyboard.press('Control+Shift+6');
+    const lines: string[] = [];
+    for (const round of ['처음', '다시']) {
+      for (const name of ['가.hwp', '나.docx', '다.pptx', '라.xlsx']) {
+        // 고르면 작은 미리보기도 같은 문서를 그리기 시작한다. 그것이 끝나고 잰다.
+        await app.row(name).click();
+        await expect(page.locator('.panel .small-take[data-look="ready"]')).toHaveCount(1, patient);
+        await page.waitForTimeout(1000);
+        const since = Date.now();
+        await page.keyboard.press('Space');
+        await expect(view.locator('.paper canvas, .cells canvas').first()).toBeVisible(patient);
+        lines.push(`${name} ${fileSize(readFileSync(app.path(`큰 것/${name}`)).length)}, ${round}: ${Date.now() - since}ms`);
+        await page.keyboard.press('Escape');
+        await expect(page.locator('.preview')).toHaveCount(0);
+      }
+    }
+    console.log(lines.join('\n'));
   });
 
   test('트리와 단, 축소판, 하위 폴더까지 한꺼번에 보기가 진짜 폴더에서 된다', async ({ app, shoot }) => {

@@ -1,29 +1,13 @@
 import type { Page } from '@playwright/test';
 import { rmSync, writeFileSync } from 'node:fs';
-import { expect, look, shown, test } from './app';
+import { copied, expect, found, look, search, shown, test } from './app';
 import { pdf, png, video, wav, zip } from './made';
 import { LONGS, PHOTOS } from './sample';
 import { at, calls, open, row } from './windows';
 
 const facts = (page: Page) => shown(page).locator('.facts').first();
 const title = (page: Page) => page.locator('.preview .crumbs h1');
-const found = (page: Page) => page.locator('.found small');
 const scroller = (page: Page, name: string) => page.locator(name).evaluate((box) => Math.round(box.scrollTop));
-
-async function search(page: Page, text: string) {
-  await page.keyboard.press('Control+f');
-  await page.keyboard.type(text);
-}
-
-/** 고른 것을 복사하고, 복사된 글을 돌려준다. */
-async function copied(page: Page, keys = ['Control+c']) {
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-  await page.evaluate(() => navigator.clipboard.writeText(''));
-  for (const key of keys) await page.keyboard.press(key);
-  const read = () => page.evaluate(() => navigator.clipboard.readText());
-  await expect.poll(read).not.toBe('');
-  return read();
-}
 
 test('스페이스바로 크게 열고, 닫으면 보던 목록의 그 자리로 돌아온다', async ({ app }) => {
   app.files(Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`A/메모 ${String(i + 1).padStart(3, '0')}.txt`, `${i + 1}번째 메모`])));
@@ -57,7 +41,7 @@ test('스페이스바로 크게 열고, 닫으면 보던 목록의 그 자리로
 });
 
 test('화살표로 앞뒤 파일을 넘기고, 폴더는 건너뛴다', async ({ app }) => {
-  app.files({ 'A/폴더/': '', 'A/가.txt': '가나다', 'A/나.png': png(40, 30), 'A/다.xlsx': 'x', 'A/라.txt': '라마바' });
+  app.files({ 'A/폴더/': '', 'A/가.txt': '가나다', 'A/나.png': png(40, 30), 'A/다.7z': 'x', 'A/라.txt': '라마바' });
   await app.start();
   const { page } = app;
   await app.go(app.path('A'));
@@ -76,7 +60,7 @@ test('화살표로 앞뒤 파일을 넘기고, 폴더는 건너뛴다', async ({
   await page.keyboard.press('ArrowUp');
   await expect(page.locator('.preview')).toContainText('미리보기를 지원하지 않는 형식입니다');
   await page.keyboard.press('Space');
-  await expect.poll(() => app.selected()).toEqual(['다.xlsx']);
+  await expect.poll(() => app.selected()).toEqual(['다.7z']);
 });
 
 test('폴더에서 스페이스바는 고르기만 하고, 빠르게 넘겨도 마지막 것만 연다', async ({ app }) => {
@@ -419,7 +403,7 @@ test('탭마다 보던 미리보기가 그대로 있다', async ({ app }) => {
 test('오른쪽 패널에 첫 쪽이 보이고, 누르면 크게 열린다', async ({ app }) => {
   app.files({
     'A/계획.pdf': pdf(['제주 여행']), 'A/메모.txt': '제주에서 들를 곳', 'A/비용.csv': '날짜,금액\n10-18,12000\n', 'A/사진.png': png(80, 60),
-    'A/소개.md': '# 제목\n\n본문', 'A/묶음.zip': zip({ '바다.jpg': '' }), 'A/산책.webm': video(), 'A/초대장.hwp': 'x', 'A/폴더/': '',
+    'A/소개.md': '# 제목\n\n본문', 'A/묶음.zip': zip({ '바다.jpg': '' }), 'A/산책.webm': video(), 'A/초대장.psd': 'x', 'A/폴더/': '',
   });
   await app.start();
   const { page } = app;
@@ -438,7 +422,7 @@ test('오른쪽 패널에 첫 쪽이 보이고, 누르면 크게 열린다', asy
   await expect(ready.locator('img')).toBeVisible();
   await app.row('산책.webm').click();
   await expect(ready.locator('video')).toBeVisible();
-  await app.row('초대장.hwp').click();
+  await app.row('초대장.psd').click();
   await expect(small.locator('.small-take[data-look="icon"]')).toHaveCount(1);
   await expect(ready).toHaveCount(0);
   await app.row('폴더').click();

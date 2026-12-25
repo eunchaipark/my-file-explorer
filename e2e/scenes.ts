@@ -269,6 +269,11 @@ export const SCENES: Record<string, Scene> = {
     await expect(page.locator('.shelf-zone')).toBeVisible();
   } },
   '설정': { boot: open(SITE), act: setting },
+  '오픈 소스 고지': { boot: open(SITE), act: async (page) => {
+    await setting(page);
+    await page.locator('.setting', { hasText: '오픈 소스 고지' }).getByRole('button').click();
+    await expect(page.locator('.notices')).toContainText('MIT');
+  } },
   '한꺼번에 이름 변경': { boot: open(`${HOME}\\Documents`), act: async (page) => {
     await page.keyboard.press('Control+a');
     await page.keyboard.press('F2');
@@ -398,11 +403,35 @@ export const SCENES: Record<string, Scene> = {
     await page.getByRole('button', { name: '축소판 펴기' }).click();
     await page.getByRole('button', { name: '목차' }).click();
   }),
+  '미리보기 · 한글': look('hwp', async (page) => {
+    await page.getByRole('button', { name: '축소판 펴기' }).click();
+    await expect(page.locator('.thumb canvas').first()).toBeVisible();
+    await seek(page, '고객');
+  }),
+  '미리보기 · 워드': look('docx', (page) => seek(page, '고객')),
+  '미리보기 · PPT': look('pptx', async (page) => {
+    await page.getByRole('button', { name: '발표자 노트 펴기' }).click();
+    await expect(page.locator('.notes')).toBeVisible();
+    await expect(page.locator('.thumb canvas').first()).toBeVisible();
+  }),
+  '미리보기 · 엑셀': look('xlsx', async (page) => {
+    await page.keyboard.press('Control+a');
+    await expect(page.locator('.pill')).toContainText('평균');
+    await seek(page, '고객');
+  }),
+  '미리보기 · 칸이 많은 시트': look('xlsx', async (page) => {
+    await page.getByRole('tablist', { name: '시트' }).getByRole('tab').nth(1).click();
+    await expect(page.locator('.preview')).toContainText('서식 없이 값만 보입니다');
+  }),
+  '미리보기 · 글만 보이는 문서': look('doc', (page) => seek(page, '고객')),
   '미리보기 · 압축 파일': look('zip'),
   '미리보기 · 영상': look('mov'),
-  '미리보기 · 열 수 없는 파일': look('hwp'),
+  '미리보기 · 열 수 없는 파일': look('7z'),
   '미리보기 · 큰 파일': { boot: open(LONGS), act: async (page) => {
-    await row(page, '큰 그림.png').click();
+    // 글자가 크면 아래쪽에 있어 바로 보이지 않는다.
+    await row(page, `${LONG}.jpg`).click();
+    await page.keyboard.press('End');
+    await expect(row(page, '큰 그림.png')).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Space');
     await expect(page.getByRole('button', { name: '미리보기 불러오기' }).last()).toBeVisible();
   } },
@@ -413,4 +442,6 @@ export const SCENES: Record<string, Scene> = {
   '작은 미리보기 · 표': small('csv'),
   '작은 미리보기 · 마크다운': small('md'),
   '작은 미리보기 · 압축 파일': small('zip'),
+  '작은 미리보기 · 엑셀': small('xlsx'),
+  '작은 미리보기 · 글만 보이는 문서': small('doc'),
 };

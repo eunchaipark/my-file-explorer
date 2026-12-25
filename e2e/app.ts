@@ -225,6 +225,26 @@ export async function look(app: App, name: string) {
   await expect(shown(app.page)).toBeVisible();
 }
 
+/** 찾는 칸을 열고 글자를 친다. 앞에 친 것은 지운다. */
+export async function search(page: Page, text: string) {
+  await page.keyboard.press('Control+f');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type(text);
+}
+
+/** 찾은 것이 몇 개 가운데 몇 번째인지 적은 글 */
+export const found = (page: Page) => page.locator('.found small');
+
+/** 고른 것을 복사하고, 복사된 글을 돌려준다. */
+export async function copied(page: Page, keys = ['Control+c']) {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.evaluate(() => navigator.clipboard.writeText(''));
+  for (const key of keys) await page.keyboard.press(key);
+  const read = () => page.evaluate(() => navigator.clipboard.readText());
+  await expect.poll(read).not.toBe('');
+  return read();
+}
+
 export const test = base.extend<{ app: App }>({
   app: async ({ context }, use, info) => {
     const home = mkdtempSync('/tmp/explorer-');

@@ -51,12 +51,12 @@ export function pdf(pages: string[], { outline = [], locked = false }: PdfOption
 }
 
 /** 압축하지 않고 담기만 한 zip */
-export function zip(files: Record<string, string>): Buffer {
+export function zip(files: Record<string, string | Uint8Array>): Buffer {
   const parts: Buffer[] = [];
   const list: Buffer[] = [];
   let at = 0;
-  for (const [path, text] of Object.entries(files)) {
-    const [name, data] = [Buffer.from(path), Buffer.from(text)];
+  for (const [path, inside] of Object.entries(files)) {
+    const [name, data] = [Buffer.from(path), Buffer.from(inside)];
     const head = Buffer.alloc(26);
     head.writeUInt16LE(20, 0);
     head.writeUInt16LE(0x0800, 2);

@@ -16,7 +16,7 @@ export function findProblems(): string[] {
   const LAYERS = '.menu, .dialog, .jump, .dock, .tip, .drag-label, .suggest, .toolbar, .survey, .columns, .panel-slot, .split-zone, .rename-note, .scrim, .preview, .sheet-head, .sheet-number, .seek';
   const layerOf = (element: Element) => element.closest(LAYERS);
   /** 옆으로도 스크롤하는 것이 정상인 곳 */
-  const SIDEWAYS = '.tabs, .steps, [data-mode="list"] .scroller, .preview :is(.sheet, .cm-scroller, .picture, .paper-room, .doc-table, pre)';
+  const SIDEWAYS = '.tabs, .steps, [data-mode="list"] .scroller, .preview :is(.sheet, .cm-scroller, .picture, .paper-room, .doc-table, pre, .book-tabs, .cells *)';
   const window_: Box = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
   /** 입력 칸은 글자가 놓이는 안쪽만 본다. 비워 둔 왼쪽에는 돋보기 같은 그림이 들어간다. */
   const boxOf = (element: Element): Box => {
@@ -112,7 +112,8 @@ export function findProblems(): string[] {
     }
   }
   for (const icon of document.querySelectorAll('svg, img, input, .bar, .check')) {
-    if (icon.closest('[aria-hidden="true"].skeleton')) continue;
+    // 시트에서 고른 칸의 테두리는 시트를 다 덮는 그림이다.
+    if (icon.closest('[aria-hidden="true"].skeleton, .cells')) continue;
     const box = visible(icon, boxOf(icon), false);
     if (box && !icon.matches('.typed')) items.push({ element: icon, box, layer: layerOf(icon) });
     const { width, height } = icon.getBoundingClientRect();
@@ -124,7 +125,7 @@ export function findProblems(): string[] {
   }
   for (const button of document.querySelectorAll('button, [role="menuitem"], .tab, .field')) {
     const box = button.getBoundingClientRect();
-    if (!box.width || button.closest('.sidebar, .scroller, .dialog-body, .tabs, .home, .menu, .picker-list, .sheet, .thumbs-list')) continue;
+    if (!box.width || button.closest('.sidebar, .scroller, .dialog-body, .tabs, .home, .menu, .picker-list, .sheet, .thumbs-list, .book-tabs')) continue;
     if (!visible(button, box, false)) continue;
     if (box.right > innerWidth + 0.5 || box.left < -0.5 || box.bottom > innerHeight + 0.5) problems.push(`창을 벗어남: ${nameOf(button)}`);
   }

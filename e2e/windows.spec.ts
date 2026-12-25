@@ -13,7 +13,7 @@ test('누른 곳에 맞는 우클릭 메뉴가 나온다', async ({ page }) => {
   await open(page, at(SITE));
   await row(page, '일정.xlsx').click({ button: 'right' });
   await expectMenu(page, [
-    '엑셀로 열기', '다른 프로그램', '잘라내기', '복사', '다른 폴더로', '모아 두기', '경로 복사', '이름 변경', '고른 것으로 새 폴더', '휴지통으로 이동', '속성', 'Windows 메뉴',
+    '엑셀로 열기', '미리보기', '다른 프로그램', '잘라내기', '복사', '다른 폴더로', '모아 두기', '경로 복사', '이름 변경', '고른 것으로 새 폴더', '휴지통으로 이동', '속성', 'Windows 메뉴',
   ]);
   await row(page, '코드').click({ button: 'right' });
   await expectMenu(page, [
@@ -379,9 +379,10 @@ test('키보드만으로 영역을 오가고 메뉴를 연다', async ({ page })
   await page.keyboard.press('Shift+F10');
   await expect(page.locator('.menu')).toBeFocused();
   await expect(page.locator('.menu-item').first()).toHaveText(/엑셀로 열기/);
-  await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('ArrowDown');
-  await expect(page.locator('.menu-item').nth(1)).toBeFocused();
+  for (let i = 0; i < 3; i++) {
+    await page.keyboard.press('ArrowDown');
+    await expect(page.locator('.menu-item').nth(i)).toBeFocused();
+  }
   await page.keyboard.press('ArrowRight');
   await expect(page.locator('.menu')).toHaveCount(2);
   await page.keyboard.press('Escape');

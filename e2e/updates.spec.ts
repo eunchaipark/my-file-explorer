@@ -221,3 +221,19 @@ test('직접 빌드한 앱은 아무 데도 물어보지 않는다', async ({ ap
   await expect(dialog.getByRole('button', { name: '업데이트 확인' })).toHaveCount(0);
   await expect(dialog.getByText('새 버전 자동으로 확인')).toHaveCount(0);
 });
+
+test('앱에 들어 있는 공개 프로그램과 그 사용 조건을 설정에서 본다', async ({ app }) => {
+  await app.start();
+  const { page } = app;
+  await page.getByRole('button', { name: '더보기' }).first().click();
+  await app.menu('설정').click();
+  await page.locator('.setting', { hasText: '오픈 소스 고지' }).getByRole('button', { name: '보기' }).click();
+  const text = page.getByRole('document', { name: '오픈 소스 고지' });
+  // 화면에 쓴 것, 문서 엔진과 그 안에 든 것, 글꼴, 핵심에 쓴 것
+  for (const name of ['react ', '@rhwp/core ', '@silurus/ooxml ', 'pretendard ', 'tauri ', 'calamine ']) await expect(text).toContainText(name);
+  await expect(text).toContainText('Permission is hereby granted, free of charge');
+  // 시험에만 쓰는 것은 앱에 들어가지 않는다.
+  await expect(text).not.toContainText('@playwright/test ');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: '설정' })).toBeVisible();
+});
