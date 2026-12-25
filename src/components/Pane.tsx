@@ -9,6 +9,7 @@ import { kindOf } from '../lib/kinds';
 import { menu } from '../lib/menu';
 import { explainConnect, explainFolder } from '../lib/messages';
 import { computerOf, isInside, parentOf, pathKey, samePath } from '../lib/paths';
+import { countedIn, shareText } from '../lib/sizes';
 import { arrange, groupEntries } from '../lib/sort';
 import { unfoldGroups, type Inside } from '../lib/unfold';
 import { SORT_KEYS } from '../lib/views';
@@ -16,9 +17,10 @@ import { openListMenu } from '../menus';
 import { askLogin, isBroken, mayChange, needsLogin } from '../state/connections';
 import { changeView, connectionOf, placeName, useCore } from '../state/core';
 import { retryDir, useDirs, type Dir } from '../state/dirs';
+import { seenBy, useSurvey } from '../state/survey';
 import {
-  cancelSearch, folderOf, focusPane, gatherAgain, go, goUp, HOME, isFlat, pathOf, placeOf, searchDeep, setQuery, showFlat, sortBy, step,
-  unfolded, useTabs, viewShown,
+  cancelSearch, folderOf, focusPane, gatherAgain, go, goUp, HOME, isFlat, isScattered, pathOf, placeOf, searchDeep, setQuery, showFlat, showLargest,
+  sortBy, step, surveyOf, unfolded, useTabs, viewShown,
   type Pane,
 } from '../state/tabs';
 import { openDialog, openMenu, report, useUi } from '../state/ui';
@@ -29,8 +31,10 @@ import { Home } from './Home';
 import { Network } from './Network';
 import { Button } from './parts';
 import { Steps } from './Steps';
+import { SurveyBar } from './SurveyBar';
 import { Toolbar } from './Toolbar';
 import { Trash } from './Trash';
+import { useSteady } from './useSteady';
 
 const NONE: Entry[] = [];
 
@@ -50,10 +54,15 @@ export function PaneView({ id, split, covered }: { id: string; split: boolean; c
   if (!pane) return null;
   const place = placeOf(pane);
   // 옮길 때마다 새로 그려서 스크롤이 섞이지 않게 하고, 들어오는 움직임을 보여 준다.
-  const key = `${pane.turn}${isFlat(pane) ? 'flat' : pane.found ? 'found' : ''}`;
+  const survey = surveyOf(pane);
+  const key = `${pane.turn}${isFlat(pane) ? 'flat' : pane.found ? 'found' : survey ? `sizes ${survey.largest}` : ''}`;
   return (
-    <section className="pane" data-area="list" data-pane={id} data-motion={pane.motion ?? undefined} inert={covered} onPointerDownCapture={() => focusPane(id)}>
+    <section
+      className="pane" data-area="list" data-pane={id} data-motion={pane.motion ?? undefined} data-banner={survey && ''} inert={covered}
+      onPointerDownCapture={() => focusPane(id)}
+    >
       <Toolbar pane={pane} split={split} />
+      {survey && <SurveyBar pane={pane} survey={survey} />}
       {inSteps ? <Steps key="steps" pane={pane} />
         : pane.found || place.kind === 'folder' ? <Folder key={key} pane={pane} split={split} />
         : place.kind === 'home' ? <Home key={key} pane={pane} />
@@ -63,13 +72,13 @@ export function PaneView({ id, split, covered }: { id: string; split: boolean; c
   );
 }
 
-/** 보일 것만 남겨 이 보기의 차례대로 놓는 일 */
-export function useArrange({ sort, descending }: FolderView): (entries: Entry[]) => Entry[] {
-  const showHidden = useCore((state) => state.settings.showHidden);
-  const showProtected = useCore((state) => state.settings.showProtected);
+/** 보일 것만 남겨 이 보기의 차례대로 놓는 일. `whole`이면 숨긴 것도 빼지 않고, 크기 순일 때 폴더와 파일을 섞는다. */
+export function useArrange({ sort, descending }: FolderView, whole = false): (entries: Entry[]) => Entry[] {
+  const showHidden = useCore((state) => whole || state.settings.showHidden);
+  const showProtected = useCore((state) => whole || state.settings.showProtected);
   return useMemo(
-    () => (source) => arrange(source, { sort, descending }, { showHidden, showProtected }),
-    [sort, descending, showHidden, showProtected],
+    () => (source) => arrange(source, { sort, descending }, { showHidden, showProtected, mixed: whole }),
+    [sort, descending, showHidden, showProtected, whole],
   );
 }
 
@@ -78,7 +87,7 @@ const insideOf = (dir: Dir | undefined): Inside => ({
   state: dir?.error && !dir.listed ? 'failed' : dir?.ready ? 'ready' : 'reading',
 });
 
-/** 폴더 안이나, 하위 폴더까지 찾거나 모은 것 */
+/** 폴더 안이나, 하위 폴더까지 찾거나 모은 것. 용량을 살펴볼 때는 크기 순으로 놓은 것 */
 function Folder({ pane, split }: { pane: Pane; split: boolean }) {
   const { found, query } = pane;
   const path = folderOf(pane);
@@ -86,8 +95,13 @@ function Folder({ pane, split }: { pane: Pane; split: boolean }) {
   const dir = useDirs((state) => (path === null ? undefined : state[pathKey(path)]));
   const view = useCore((state) => viewShown(state, pane));
   const flat = isFlat(pane);
-  const scattered = flat || found !== null;
-  const ready = scattered ? found !== null && (found.done || found.before !== undefined) : (dir?.ready ?? false);
+  const scattered = isScattered(pane);
+  const survey = surveyOf(pane);
+  const largest = survey?.largest === true;
+  const seen = useSurvey((state) => seenBy(state, pane));
+  const counting = seen !== undefined && !seen.done && !seen.paused;
+  const ready = survey ? seen !== undefined && dir?.ready === true
+    : scattered ? found !== null && (found.done || found.before !== undefined) : (dir?.ready ?? false);
 
   // 한꺼번에 볼 파일은 화면에 나온 다음에 모은다. 안 보는 동안 바뀌었으면 그때 다시 모은다.
   const wanting = flat && (found === null || (found.done && found.stale === true)) && dir?.listed === true;
@@ -95,8 +109,11 @@ function Folder({ pane, split }: { pane: Pane; split: boolean }) {
     if (wanting) gatherAgain(pane.id);
   }, [wanting, pane.id]);
 
-  const arrange = useArrange(view);
-  const sorted = arrange((scattered ? (found?.before ?? found?.entries) : dir?.entries) ?? NONE);
+  const listed = dir?.entries ?? NONE;
+  const counted = useMemo(() => (survey && !largest ? countedIn(seen ? listed : NONE, seen?.items ?? [], seen?.done === true) : null), [survey, largest, listed, seen]);
+  const arrange = useArrange(view, survey !== undefined);
+  const inTurn = arrange((counted ? counted.entries : largest ? seen?.largest : scattered ? (found?.before ?? found?.entries) : listed) ?? NONE);
+  const { entries: sorted, moved } = useSteady(inTurn, survey !== undefined, counting, `${path} ${view.sort} ${view.descending}`);
   const wanted = found?.text ? '' : query.trim();
   const matched = useMemo(() => (wanted ? sorted.filter((entry) => matches(entry.name, wanted)) : sorted), [sorted, wanted]);
 
@@ -114,11 +131,12 @@ function Folder({ pane, split }: { pane: Pane; split: boolean }) {
   const shown = useMemo(() => (tree ? tree.groups.flatMap((group) => group.entries) : matched), [tree, matched]);
   const folds = useMemo(() => (tree ? [...tree.blocks.keys()].join('|') : ''), [tree]);
 
+  const whole = seen?.bytes ?? 0;
   const columns = useMemo<ListColumn[]>(() => {
     // 나란히 본 칸에는 너비를 바꿀 열 제목이 없으므로 날짜를 좁혀 이름에 자리를 준다.
     const list = view.columns.flatMap(({ key, width, visible: on }): ListColumn[] =>
       on && key !== 'name' ? [{ key, width: split ? Math.min(width, 118) : width, label: label(key), ...TEXT[key] }] : []);
-    if (!scattered) return list;
+    if (!scattered && !survey) return list;
     const where: ListColumn = {
       key: 'where', label: '위치', width: 200,
       text: (entry) => {
@@ -128,8 +146,18 @@ function Folder({ pane, split }: { pane: Pane; split: boolean }) {
       },
       tip: (entry) => parentOf(entry.path) ?? '',
     };
-    return [where, ...list.filter((column) => column.key !== 'kind')];
-  }, [view.columns, scattered, root, split]);
+    if (!survey) return [where, ...list.filter((column) => column.key !== 'kind')];
+    const bytesOf = ({ path: at, size }: Entry) =>
+      counted?.uncounted.has(at) ? '–' : `${size || !counted?.counting.has(at) ? fileSize(size) : ''}${counted?.counting.has(at) ? '…' : ''}`;
+    const size: ListColumn = {
+      key: 'size', label: '크기', width: 184, end: true, text: bytesOf, share: (entry) => (whole ? Math.min(entry.size / whole, 1) : 0),
+      tip: (entry) => {
+        const real = counted?.real.get(entry.path);
+        return `이 폴더의 ${shareText(entry.size, whole)}${real === undefined ? '' : ` · 파일 크기는 ${fileSize(real)}`}`;
+      },
+    };
+    return [...(largest ? [where] : []), { key: 'modified', label: label('modified'), width: 118, ...TEXT.modified }, size];
+  }, [view.columns, scattered, root, split, survey, largest, counted, whole]);
 
   const resize = (key: SortKey, width: number) =>
     changeView(root, { columns: view.columns.map((column) => (column.key === key ? { ...column, width } : column)) });
@@ -140,7 +168,7 @@ function Folder({ pane, split }: { pane: Pane; split: boolean }) {
 
   return (
     <>
-      <div className="pane-body">
+      <div className="pane-body" onPointerMove={survey && moved}>
         {problem ? <Problem pane={pane} path={path!} error={problem} />
           : !ready && shown.length === 0 ? (
             <Waiting text={found?.text ? '찾는 중' : flat ? '모으는 중' : '여는 중'} onCancel={() => (found ? cancelSearch(pane.id) : turnBack(pane))} />
@@ -148,11 +176,12 @@ function Folder({ pane, split }: { pane: Pane; split: boolean }) {
           : (
             <FileList
               pane={pane} groups={groups} view={view} tree={tree} open={folds} columns={columns} ready={ready} dir={scattered ? null : path}
+              banner={survey !== undefined}
               onSort={split ? undefined : (key) => sortBy(pane.id, key)}
-              onResize={resize}
+              onResize={survey ? undefined : resize}
               onOpen={(entries) => void act.openEntries(pane.id, entries)}
               onMenu={(at) => void openListMenu(pane.id, at)}
-              onHeaderMenu={(at) => openMenu(at, menu(...view.columns.map((column) => ({
+              onHeaderMenu={survey ? undefined : (at) => openMenu(at, menu(...view.columns.map((column) => ({
                 label: label(column.key), checked: column.visible,
                 run: () => changeView(root, {
                   columns: view.columns.map((other) => (other === column ? { ...other, visible: !other.visible } : other)),
@@ -160,10 +189,13 @@ function Folder({ pane, split }: { pane: Pane; split: boolean }) {
               }))))}
             />
           )}
-        {showEmpty && !problem && <Nothing pane={pane} path={path} />}
+        {showEmpty && !problem && <Nothing pane={pane} path={path} counted={seen?.done} />}
       </div>
       <Fold open={lost !== null}>{lost}</Fold>
-      <Status pane={pane} shown={shown} total={wanted ? sorted.length : shown.length} unknown={sorted.length === 0 && (!ready || !!problem)} />
+      <Status
+        pane={pane} shown={shown} total={wanted ? sorted.length : shown.length} unknown={sorted.length === 0 && (!ready || !!problem)}
+        locked={seen?.locked}
+      />
     </>
   );
 }
@@ -281,18 +313,24 @@ function Closed({ pane, path, error }: { pane: Pane; path: string; error: AppErr
   );
 }
 
-export function Nothing({ pane, path }: { pane: Pane; path: string | null }) {
+/** `counted`는 용량을 살펴볼 때 다 세었는지. 그전에는 큰 파일이 더 나올 수 있다. */
+export function Nothing({ pane, path, counted = false }: { pane: Pane; path: string | null; counted?: boolean }) {
   const searching = Boolean(pane.found?.text) || pane.query.trim() !== '';
   const flat = isFlat(pane);
+  const largest = surveyOf(pane)?.largest === true;
   const locked = useCore((state) => path !== null && connectionOf(state, path)?.readOnly === true);
   return (
     <div className="empty" style={{ pointerEvents: 'none' }}>
-      <p>{searching ? '일치하는 항목이 없습니다' : flat ? '하위 폴더에도 파일이 없습니다' : '비어 있는 폴더입니다'}</p>
+      <p>
+        {searching ? '일치하는 항목이 없습니다' : flat ? '하위 폴더에도 파일이 없습니다'
+          : !largest ? '비어 있는 폴더입니다' : counted ? '1MB가 넘는 파일이 없습니다' : '1MB가 넘는 파일을 아직 찾지 못했습니다'}
+      </p>
       <div style={{ pointerEvents: 'auto' }}>
         {searching && !pane.found && !flat && <Button onClick={() => searchDeep(pane.id)}>하위 폴더 찾기</Button>}
         {searching && <Button onClick={() => setQuery(pane.id, '')}>검색 지우기</Button>}
         {!searching && flat && <Button onClick={() => showFlat(pane.id, false)}>이 폴더만 보기</Button>}
-        {!searching && !flat && path !== null && !locked && <Button onClick={() => void act.newFolder(path)}>새 폴더</Button>}
+        {!searching && largest && counted && <Button onClick={() => showLargest(pane.id, false)}>폴더별로 보기</Button>}
+        {!searching && !flat && !largest && path !== null && !locked && <Button onClick={() => void act.newFolder(path)}>새 폴더</Button>}
       </div>
     </div>
   );
@@ -306,32 +344,41 @@ interface StatusProps {
   searching?: boolean;
   /** 아직 열지 못해 몇 개인지 모르는지 */
   unknown?: boolean;
+  /** 권한이 없어 크기를 세지 못한 폴더 수 */
+  locked?: number;
 }
 
+/** 큰 파일은 이만큼까지만 온다. */
+const MOST = 500;
+
 /** 항목 수, 고른 개수와 크기 */
-export function Status({ pane, shown, total, searching, unknown }: StatusProps) {
+export function Status({ pane, shown, total, searching, unknown, locked = 0 }: StatusProps) {
   const chosen = useMemo(() => (pane.selected.size ? shown.filter((entry) => pane.selected.has(entry.path)) : []), [shown, pane.selected]);
-  const bytes = chosen.reduce((sum, entry) => sum + (entry.isDir ? 0 : entry.size), 0);
+  // 폴더의 크기는 용량을 살펴볼 때만 안다. 그 밖에는 0이다.
+  const bytes = chosen.reduce((sum, entry) => sum + entry.size, 0);
   const { found } = pane;
   const flat = isFlat(pane);
+  const survey = surveyOf(pane);
   const path = folderOf(pane);
-  const locked = useCore((state) => path !== null && connectionOf(state, path)?.readOnly === true);
+  const readOnly = useCore((state) => path !== null && connectionOf(state, path)?.readOnly === true);
   const many = shown.length === total ? `${count(total)}개` : `${count(total)}개 중 ${count(shown.length)}개`;
   const working = found !== null && !found.done && !found.before;
   return (
     <footer className="status" role="status">
       <span className="cut" hidden={unknown && !working}>
-        {found?.text ? `${count(shown.length)}개 찾음` : flat ? `하위 폴더까지 파일 ${many}` : `항목 ${many}`}
+        {found?.text ? `${count(shown.length)}개 찾음` : flat ? `하위 폴더까지 파일 ${many}`
+          : survey?.largest ? (total >= MOST ? `가장 큰 파일 ${many}` : `1MB가 넘는 파일 ${many}`) : `항목 ${many}`}
         {working && ` · ${count(found.scanned)}개 확인 중`}
         {found?.full && ' · 너무 많아 여기까지만 모았습니다'}
         {searching && ' · 찾는 중'}
       </span>
       {chosen.length > 0 && (
         <span className="cut">
-          {count(chosen.length)}개 선택{chosen.some((entry) => !entry.isDir) && ` · ${fileSize(bytes)}`}
+          {count(chosen.length)}개 선택{(survey || chosen.some((entry) => !entry.isDir)) && ` · ${fileSize(bytes)}`}
         </span>
       )}
-      {locked && (
+      {locked > 0 && <span className="cut">권한이 없어 세지 못한 폴더 {count(locked)}개</span>}
+      {readOnly && (
         <button type="button" className="status-lock" data-tip="눌러서 수정 허용" onClick={() => void mayChange([path!]).catch(report)}>보기 전용</button>
       )}
       {flat ? <button type="button" className="status-button" onClick={() => showFlat(pane.id, false)}>이 폴더만 보기</button>

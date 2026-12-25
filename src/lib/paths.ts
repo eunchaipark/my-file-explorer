@@ -62,6 +62,9 @@ export function serverOf(path: string): string | null {
   return name === undefined || name === '?' || name === '.' ? null : name;
 }
 
+/** 디스크마다 버린 것을 모아 두는 숨긴 폴더인지. 안에는 이름을 알아볼 수 없게 바뀐 파일뿐이다. */
+export const isBin = (path: string) => onWindows && /^[a-z]:\\\$recycle\.bin\\*$/i.test(path);
+
 /** 이 경로가 있는 드라이브나 공유 폴더 */
 export function volumeOf(path: string): string {
   return (onWindows && /^\\\\[^\\]+\\[^\\]+/.exec(path)?.[0]) || crumbs(path)[0]!.path;

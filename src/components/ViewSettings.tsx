@@ -11,7 +11,7 @@ import { samePath } from '../lib/paths';
 import { directionOf, FAMILIES, familyOf, SHAPES, SORT_KEYS } from '../lib/views';
 import { changeSettings, habitOf, placeName, useCore, viewFrom } from '../state/core';
 import { returnFocus } from '../state/shown';
-import { changeFamily, changeMode, changeOrder, folderOf, isFlat, resetView, showFlat, sortBy, unfolded, viewShown, type Pane } from '../state/tabs';
+import { changeFamily, changeMode, changeOrder, folderOf, isFlat, paneView, resetView, showFlat, sortBy, unfolded, viewShown, type Pane } from '../state/tabs';
 import { report, useUi } from '../state/ui';
 import { Button, CheckRow, Segmented } from './parts';
 
@@ -92,7 +92,7 @@ function Sheet({ pane }: { pane: Pane }) {
         {toggle('간단히 보기', 'compact')}{toggle('숨긴 항목', 'showHidden')}
         {toggle('파일 확장자', 'showExtensions')}{toggle('선택 확인란', 'showCheckboxes')}
       </div>
-      <Source pane={pane} view={view} />
+      <Source pane={pane} />
     </Popover.Content>
   );
 }
@@ -135,8 +135,9 @@ function Choices<T extends SortKey | 'none'>({ label, value, options, onChange, 
 }
 
 /** 이 보기가 어디서 왔는지. 위 폴더에서 바꾼 것이 여기까지 이어진다는 것을 알려 준다. */
-function Source({ pane, view }: { pane: Pane; view: FolderView }) {
+function Source({ pane }: { pane: Pane }) {
   const path = folderOf(pane)!;
+  const view = useCore((state) => paneView(state, pane));
   const from = useCore((state) => viewFrom(state, path));
   const name = useCore((state) => (from === null ? '' : placeName(state, from)));
   const habit = useCore((state) => habitOf(state, path));

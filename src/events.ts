@@ -12,6 +12,7 @@ import { core, useCore } from './state/core';
 import { onDirsChanged, onListingPart, onMoved } from './state/dirs';
 import { onMeasured, refreshHome, refreshTrash } from './state/places';
 import { applyTextScale } from './state/scale';
+import { wakeSurveys } from './state/survey';
 import {
   activePane, dropFound, followMoved, forgetOrders, gatherAgain, isBesides, isListed, onInsideChanged, receiveTab, type SavedTab,
 } from './state/tabs';
@@ -88,6 +89,7 @@ function handle(event: CoreEvent) {
       return useCore.setState({ history: event.data });
     case 'dirs':
       onDirsChanged(event.data);
+      wakeSurveys();
       return onInsideChanged(event.data);
     case 'moved':
       onMoved(event.data);
@@ -111,6 +113,7 @@ function handle(event: CoreEvent) {
     case 'recent':
       return refreshHome();
     case 'trash':
+      wakeSurveys();
       return refreshTrash();
     case 'textScale':
       useCore.setState({ textScale: event.data });

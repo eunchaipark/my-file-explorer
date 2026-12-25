@@ -25,6 +25,7 @@ use explorer_core::{
 };
 use serde_json::Value;
 use std::{
+    iter,
     panic::{catch_unwind, AssertUnwindSafe},
     path::{Path, PathBuf},
     sync::{mpsc, Arc},
@@ -275,8 +276,7 @@ fn survey<R: Runtime>(window: WebviewWindow<R>, app: Shared, id: u64, root: Stri
     Ok(())
 }
 
-/// `dir`에 대해 지금까지 센 것. 세어 둔 것을 이미 버렸으면 `None`이다.
-/// 세는 중이면 조금 기다렸다가 준다. 계속 지켜볼 때는 `wait`로 더 뜸하게 받는다.
+/// `dir`에 대해 지금까지 센 것. 세어 둔 것을 이미 버렸으면 `None`이다. 세는 중이면 `patience`밀리초까지 기다렸다가 준다.
 #[tauri::command]
 fn survey_look<R: Runtime>(
     window: WebviewWindow<R>,
@@ -284,11 +284,21 @@ fn survey_look<R: Runtime>(
     id: u64,
     dir: String,
     largest: bool,
-    wait: bool,
+    patience: u64,
 ) -> Result<Option<SurveyView>> {
     let dir = to_path(&dir)?;
-    let patience = Duration::from_millis(if wait { 400 } else { 100 });
+    let patience = Duration::from_millis(patience.min(1000));
     Ok(app.engine.surveys.get(window.label(), id).map(|survey| survey.look(&dir, largest, patience)))
+}
+
+/// 이미 센 폴더를 다시 읽는다. 보고 있지 않은 동안 다른 프로그램이 바꾼 것을 맞춘다.
+#[tauri::command]
+fn survey_reread<R: Runtime>(window: WebviewWindow<R>, app: Shared, id: u64, dir: String) -> Result<()> {
+    let dir = to_path(&dir)?;
+    if let Some(survey) = app.engine.surveys.get(window.label(), id) {
+        survey.changed(iter::once(&*dir));
+    }
+    Ok(())
 }
 
 /// 세기를 멈추거나 이어서 센다.
@@ -958,6 +968,7 @@ fn all<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
         folder_size,
         survey,
         survey_look,
+        survey_reread,
         survey_pause,
         survey_forget,
         search_in,

@@ -5,7 +5,7 @@ import { object } from './lib/format';
 import { host, toAppError } from './lib/host';
 import { isShortcut } from './lib/kinds';
 import { explain, explainConnect } from './lib/messages';
-import { computerOf, isInside, isLinux, nameOf, outermost, parentOf, pathKey, samePath } from './lib/paths';
+import { computerOf, isBin, isInside, isLinux, nameOf, outermost, parentOf, pathKey, samePath } from './lib/paths';
 import { arrange, groupEntries, isVisible } from './lib/sort';
 import { askLogin, mayChange, needsLogin } from './state/connections';
 import { changeSettings, connectionOf, core, diskOf, isFavorite, isRemote, useCore, viewOf } from './state/core';
@@ -16,7 +16,7 @@ import { closePreview, isPreviewing } from './state/preview';
 import { shownList } from './state/shown';
 import {
   activateTab, activePane, activeTab, focusPane, fold, folder, folderOf, go, goUp, isBesides, isListed, lineOf, openTab, parentPlace, pathOf,
-  pickCount, placeOf, samePlace, selectFor, setQuery, setSelection, showFlat, step, tabFor, unfold, unfolded, useTabs,
+  pickCount, placeOf, samePlace, selectFor, setQuery, setSelection, showFlat, showLargest, step, tabFor, unfold, unfolded, useTabs,
   type Opening, type Pane, type Place,
 } from './state/tabs';
 import { confirm, notify, openDialog, report, useUi } from './state/ui';
@@ -452,18 +452,28 @@ export const copyPath = (paths: string[]) =>
 // ── 지우기 ────────────────────────────────────────────────────
 
 /** 휴지통으로 보낸다. 다른 컴퓨터에는 휴지통이 없을 수 있어, 거기서는 되돌릴 수 없다고 알리고 지운다. */
-export function trashFiles(paths: string[]) {
+/** 디스크의 휴지통 폴더를 버리거나 지우라고 하면 휴지통을 비운다. 다른 것과 함께 골랐으면 그것만 뺀다. */
+function withoutBin(chosen: string[]): string[] {
+  const paths = chosen.filter((path) => !isBin(path));
+  if (chosen.length && !paths.length) emptyTrash();
+  return paths;
+}
+
+export function trashFiles(chosen: string[]) {
+  const paths = withoutBin(chosen);
   if (paths.some(isRemote)) return void deleteFiles(paths);
   if (paths.length) void host.trash(outermost(paths)).catch(report);
 }
 
 export async function deleteFiles(chosen: string[]) {
-  const paths = outermost(chosen);
+  const paths = outermost(withoutBin(chosen));
   if (!paths.length || !(await mayChange(paths))) return;
   const what = paths.length === 1 ? `‘${nameOf(paths[0]!)}’ 항목` : `${paths.length}개 항목`;
   const yes = await confirm({ title: `${what}을 완전히 삭제합니다`, body: '되돌릴 수 없습니다.', action: '삭제', danger: true });
   if (yes) void host.delete(paths).catch(report);
 }
+
+export const emptyTrash = () => void host.trashEntries().then((entries) => purgeTrash(null, entries.length)).catch(report);
 
 export async function purgeTrash(ids: string[] | null, count: number) {
   if (count === 0) return;
@@ -492,10 +502,11 @@ function selectListed(dir: string, paths: string[], since: number): boolean {
   return true;
 }
 
-/** 새로 만든 것은 찾은 결과나 한꺼번에 모은 목록에 나오지 않으므로, 폴더의 목록으로 돌아간다. */
+/** 새로 만든 것은 찾은 결과나 여러 폴더에서 모은 목록에 나오지 않으므로, 폴더의 목록으로 돌아간다. */
 function backToList(pane: Pane) {
   if (pane.found?.text) setQuery(pane.id, '');
   showFlat(pane.id, false);
+  showLargest(pane.id, false);
 }
 
 async function make(dir: string, create: () => Promise<string>) {

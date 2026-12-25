@@ -37,6 +37,8 @@ const AT_ONCE: usize = 3;
 const LET_GO: Duration = Duration::from_millis(800);
 /// 세기 시작한 폴더의 번호
 const ROOT: u32 = 0;
+/// 디스크마다 버린 것을 모아 두는 폴더
+const BIN: &str = "$Recycle.Bin";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct Sum {
@@ -124,6 +126,10 @@ impl Tree {
         names.try_fold(ROOT, |at, name| {
             self.at(at).children.iter().copied().find(|&child| same(&self.at(child).name, name.as_os_str()))
         })
+    }
+
+    fn bin(&self) -> Option<u32> {
+        self.find(&self.root.join(BIN))
     }
 
     /// 그 폴더의 합계가 바뀐 만큼을 위 폴더들에도 더하고 뺀다.
@@ -233,8 +239,13 @@ impl State {
         }
     }
 
+    /// 버린 파일은 이름이 바뀌어 있어 알아볼 수 없고, 비우는 것 말고는 할 일이 없다. 휴지통 안을 볼 때만 넣는다.
     fn largest(&self, dir: u32) -> Vec<Entry> {
-        let mut inside: Vec<&Big> = self.big.iter().filter(|big| self.tree.is_inside(big.folder, dir)).collect();
+        let bin = self.tree.bin().filter(|&bin| !self.tree.is_inside(dir, bin));
+        let is_shown = |big: &&Big| {
+            self.tree.is_inside(big.folder, dir) && !bin.is_some_and(|bin| self.tree.is_inside(big.folder, bin))
+        };
+        let mut inside: Vec<&Big> = self.big.iter().filter(is_shown).collect();
         if inside.len() > LARGEST {
             inside.select_nth_unstable_by(LARGEST, |a, b| b.size.cmp(&a.size));
             inside.truncate(LARGEST);
@@ -408,7 +419,7 @@ impl Survey {
     }
 
     /// 안에 든 것이 바뀐 폴더를 다시 읽는다. 아직 읽지 않은 곳은 어차피 읽는다.
-    fn changed<'a>(&self, dirs: impl Iterator<Item = &'a Path>) {
+    pub fn changed<'a>(&self, dirs: impl Iterator<Item = &'a Path>) {
         let mut state = self.0.state.lock();
         for index in dirs.filter_map(|dir| state.tree.find(dir)).collect::<Vec<_>>() {
             let will_be_read = state.tree.at(index).own.unread > 0 && !state.reading.contains(&index);
@@ -433,10 +444,9 @@ impl Survey {
     /// 디스크를 세는 중이면 그 디스크의 휴지통을 다시 읽는다. 버린 것은 비울 때까지 자리를 차지한다.
     fn trash_changed(&self) {
         let state = self.0.state.lock();
-        let bin = state.tree.root.join("$Recycle.Bin");
-        let Some(index) = state.tree.find(&bin) else { return };
-        let of_each_user = state.tree.at(index).children.iter().map(|&child| state.tree.path(child));
-        let dirs: Vec<PathBuf> = of_each_user.chain([bin]).collect();
+        let Some(bin) = state.tree.bin() else { return };
+        let of_each_user = state.tree.at(bin).children.iter().copied();
+        let dirs: Vec<PathBuf> = of_each_user.chain([bin]).map(|index| state.tree.path(index)).collect();
         drop(state);
         self.changed(dirs.iter().map(PathBuf::as_path));
     }
@@ -650,6 +660,20 @@ mod tests {
         let all = look(&survey, root).largest;
         assert!(all.windows(2).all(|two| two[0].size > two[1].size));
         assert_eq!((all.len(), all[0].size), (LARGEST, BIG + LARGEST as u64 + 4));
+    }
+
+    #[test]
+    fn discarded_files_take_space_but_are_not_listed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for (name, size) in [("$Recycle.Bin/S-1-5-21/$RQX0A1.mp4", 3 * BIG), ("영상.mp4", BIG)] {
+            write(root, name, size);
+        }
+        let survey = Survey::start(root.to_path_buf());
+        let names = |view: &SurveyView| view.largest.iter().map(|entry| entry.name.clone()).collect::<Vec<_>>();
+        let view = look(&survey, root);
+        assert_eq!((view.bytes, names(&view)), (4 * BIG, vec!["영상.mp4".to_owned()]));
+        assert_eq!(names(&look(&survey, &root.join(BIN))), ["$RQX0A1.mp4"]);
     }
 
     #[test]

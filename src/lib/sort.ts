@@ -35,13 +35,13 @@ function kindPlaces(entries: readonly Entry[]): (entry: Entry) => number {
   return (entry) => at.get(kindOf(entry).label)!;
 }
 
-/** 폴더가 늘 먼저 온다. 값이 같으면 이름 차례다. */
-export function sortEntries(entries: readonly Entry[], key: SortKey, descending: boolean): Entry[] {
+/** 폴더가 늘 먼저 온다. `mixed`면 크기 순일 때 파일과 섞는다. 값이 같으면 이름 차례다. */
+export function sortEntries(entries: readonly Entry[], key: SortKey, descending: boolean, mixed = false): Entry[] {
   const sign = descending ? -1 : 1;
   const kindAt = key === 'kind' ? kindPlaces(entries) : null;
   const valueOf = (entry: Entry, place: number) => (key === 'name' ? place : kindAt ? kindAt(entry) : entry[key as 'modified' | 'created' | 'size']);
   return placed(entries)
-    .map(({ entry, place }) => ({ entry, file: entry.isDir ? 0 : 1, value: valueOf(entry, place) * sign }))
+    .map(({ entry, place }) => ({ entry, file: entry.isDir || (mixed && key === 'size') ? 0 : 1, value: valueOf(entry, place) * sign }))
     .sort((a, b) => a.file - b.file || a.value - b.value)
     .map(({ entry }) => entry);
 }
@@ -49,6 +49,7 @@ export function sortEntries(entries: readonly Entry[], key: SortKey, descending:
 interface Shown {
   showHidden: boolean;
   showProtected: boolean;
+  mixed?: boolean;
 }
 
 /** 목록에 보일 것인지 */
@@ -59,10 +60,10 @@ const arranged = new WeakMap<Entry[], { by: string; entries: Entry[] }>();
 
 /** 보일 것만 남겨 차례대로 놓는다. 폴더를 많이 펼쳐 두었어도 달라진 폴더만 다시 놓는다. */
 export function arrange(source: Entry[], { sort, descending }: Pick<FolderView, 'sort' | 'descending'>, shown: Shown): Entry[] {
-  const by = `${sort} ${descending} ${shown.showHidden} ${shown.showProtected}`;
+  const by = `${sort} ${descending} ${shown.showHidden} ${shown.showProtected} ${shown.mixed}`;
   const before = arranged.get(source);
   if (before?.by === by) return before.entries;
-  const entries = sortEntries(source.filter((entry) => isVisible(entry, shown)), sort, descending);
+  const entries = sortEntries(source.filter((entry) => isVisible(entry, shown)), sort, descending, shown.mixed);
   arranged.set(source, { by, entries });
   return entries;
 }

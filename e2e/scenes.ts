@@ -2,7 +2,9 @@
 
 import { expect, type Page } from '@playwright/test';
 import type { AppError, Boot, BuildProgress, Conflict, Job } from '../src/bindings/core';
-import { APP, CONNECTIONS, entriesOf, HOME, KINDS, LONG, LONG_APP, LONGS, NEWER, NOW, PHOTOS, PICTURES, planOf, projectAt, SITE } from './sample';
+import {
+  APP, CONNECTIONS, entriesOf, HOME, KINDS, LONG, LONG_APP, LONGS, NEWER, NOW, PHOTOS, PICTURES, planOf, projectAt, SITE, surveyOf,
+} from './sample';
 import { problem, row } from './windows';
 
 const visit = (path: string | null, kind = 'folder', open: string[] = []) =>
@@ -30,11 +32,21 @@ const SHELF = [...entriesOf(`${HOME}\\Documents`).slice(0, 3), ...entriesOf(LONG
 export interface Scene {
   boot?: Partial<Boot>;
   /** 이 명령에는 이렇게 답한다. */
-  answers?: Record<string, () => unknown>;
+  answers?: Record<string, (args: never) => unknown>;
   act?: (page: Page) => Promise<void>;
 }
 
 const open = (path: string): Partial<Boot> => ({ tabs: { folder: path } });
+/** 용량을 살펴보는 칸. `largest`면 큰 파일만 본다. */
+const weighing = (root: string, largest = false) => {
+  const pane = visit(root);
+  return { ...pane, visits: [{ ...pane.visits[0]!, survey: { root, largest, order: { sort: 'size', descending: true, group: null } } }] };
+};
+const weigh = (...panes: ReturnType<typeof visit>[]): Partial<Boot> => ({ tabs: { tab: tab(...panes) } });
+/** 아직 세는 중일 때의 답 */
+const halfway = (paused: boolean) => ({
+  survey_look: ({ dir }: { dir: string }) => surveyOf(dir, { done: false, paused, locked: 1284, counted: 130e9 }),
+});
 const setting = async (page: Page) => {
   await page.getByRole('button', { name: '더보기' }).first().click();
   await page.locator('.menu-item', { hasText: '설정' }).click();
@@ -235,6 +247,12 @@ export const SCENES: Record<string, Scene> = {
   '이름으로 찾은 명령': jump('이름', '이름 변경'),
   '맞는 곳이 없는 이름': jump(LONG.replaceAll(' ', 'ㅋ')),
   '적는 중인 경로': jump(`${HOME}\\`, `${HOME}\\`),
+  '용량 살펴보기': { boot: weigh(weighing('C:\\')) },
+  '용량을 세는 중': { boot: weigh(weighing('C:\\')), answers: halfway(false) },
+  '용량 세기를 멈춤': { boot: weigh(weighing(`${HOME}\\Documents`)), answers: halfway(true) },
+  '큰 파일': { boot: weigh(weighing(LONGS, true)), act: (page) => page.keyboard.press('Control+a') },
+  '큰 파일이 없음': { boot: weigh(weighing(`${SITE}\\사진 원본`, true)) },
+  '나란히 본 용량': { boot: weigh(weighing('C:\\'), weighing(`${HOME}\\Documents`, true)), answers: halfway(false) },
   '모아 둔 것': { boot: { ...open(`${HOME}\\Documents`), shelf: SHELF, jobs: [job({})] }, act: (page) => expect(page.locator('.shelved').first()).toBeVisible() },
   '아이콘으로 본 모아 둔 것': { boot: { ...open(`${HOME}\\Documents`), shelf: SHELF }, act: view(3) },
   '타일로 본 모아 둔 것': { boot: { ...open(`${HOME}\\Documents`), shelf: SHELF }, act: view(7) },

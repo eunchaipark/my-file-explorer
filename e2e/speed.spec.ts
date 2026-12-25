@@ -1,8 +1,11 @@
 /** 명세서의 속도 목표. 이 컴퓨터에서 잰 값이라 넉넉하게 보고, 자세한 값은 기록으로 남긴다. */
 
 import { type Page } from '@playwright/test';
+import type { Entry } from '../src/bindings/core';
 import { expect, test } from './app';
 import { pdf, png, scenery } from './made';
+import { NOW, surveyOf } from './sample';
+import { at, open } from './windows';
 
 /** 시킨 때부터 화면에 나타나 그려질 때까지 걸린 시간 */
 const timed = (page: Page, act: string, shown: string) =>
@@ -143,6 +146,30 @@ test('누르고 넘기는 동안 화면이 끊기지 않는다', async ({ app })
   }
   console.log(Object.entries(seen).map(([name, value]) => `${name}: ${JSON.stringify(value)}`).join('\n'));
   for (const [name, value] of Object.entries(seen)) expect((value as { worst: number }).worst, name).toBeLessThan(150);
+});
+
+test('폴더가 수천 개여도 용량을 세는 동안 화면이 끊기지 않는다', async ({ page }) => {
+  const root = 'D:\\많은 폴더';
+  const entries = Array.from({ length: 4000 }, (_, i): Entry => ({
+    name: `폴더 ${i}`, path: `${root}\\폴더 ${i}`, isDir: true, size: 0, modified: NOW, created: NOW, hidden: false, system: false, readOnly: false, isLink: false,
+  }));
+  let round = 0;
+  await open(page, at(root), {
+    list_dir: () => entries,
+    survey_look: async ({ dir, patience }: { dir: string; patience: number }) => {
+      await new Promise((done) => setTimeout(done, patience));
+      round += 1;
+      const items = entries.map(({ name }, i) => ({ name, bytes: ((i * 7919 + round * 104_729) % 10_007) * round * 1000, done: false }));
+      return surveyOf(dir, { done: false, counted: round * 1e9, bytes: round * 1e9, items });
+    },
+  });
+  await page.getByRole('button', { name: '더보기' }).first().click();
+  await page.locator('.menu-item', { hasText: '용량 살펴보기' }).click();
+  await expect(page.getByRole('group', { name: '용량 살펴보기' })).toContainText('세는 중');
+  const [from, frames] = [round, await watchFrames(page, '', 2500)];
+  console.log(`세는 동안: ${JSON.stringify(frames)}, 새 숫자 ${round - from}번`);
+  expect(frames.worst).toBeLessThan(200);
+  expect(round - from).toBeGreaterThan(3);
 });
 
 test('사진이 많은 폴더를 빠르게 굴려도 끊기지 않고, 지나간 사진은 읽지 않는다', async ({ app }) => {

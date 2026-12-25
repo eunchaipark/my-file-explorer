@@ -315,9 +315,9 @@ test('연결한 곳에서는 할 수 있는 일만 메뉴에 나온다', async (
   await row(page, '할머니 생신.jpg').click({ button: 'right' });
   await expectMenu(page, ['열기', '미리보기', '다른 프로그램', '내려받기', '복사', '모아 두기', '주소 복사', '속성']);
   await row(page, '2024 여름').click({ button: 'right' });
-  await expectMenu(page, ['열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '즐겨찾기 등록', '크기 계산', '내려받기', '복사', '모아 두기', '주소 복사', '속성']);
+  await expectMenu(page, ['열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '즐겨찾기 등록', '크기 계산', '용량 살펴보기', '내려받기', '복사', '모아 두기', '주소 복사', '속성']);
   await page.locator('.scroller').click({ button: 'right', position: { x: 300, y: 520 } });
-  await expectMenu(page, ['실행 취소', '보기', '정렬', '묶어 보기', '새로 고침', '속성']);
+  await expectMenu(page, ['실행 취소', '보기', '정렬', '묶어 보기', '새로 고침', '용량 살펴보기', '속성']);
 
   // 다른 컴퓨터에 있으니 끌어다 놓으면 복사한다.
   const [from, to] = [(await row(page, '할머니 생신.jpg').boundingBox())!, (await side(page, '바탕화면').boundingBox())!];

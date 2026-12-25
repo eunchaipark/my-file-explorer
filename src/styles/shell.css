@@ -189,12 +189,15 @@
 }
 .panel > h2 + .card { margin-top: var(--s-16); }
 
-.disk-card { transition: box-shadow var(--t-hover), scale var(--t-hover); }
+/* 이름을 누르면 디스크가 열린다. 카드의 어디를 눌러도 이름을 누른 것이다. */
+.disk-card { position: relative; transition: box-shadow var(--t-hover), scale var(--t-hover); }
 .disk-card:hover { box-shadow: var(--shadow-md); }
-.disk-card:active { scale: 0.99; }
+.disk-card:has(.disk-head > button:active) { scale: 0.99; }
+.disk-head > button { flex: 1; min-width: 0; text-align: left; }
+.disk-head > button::after { content: ""; position: absolute; inset: 0; }
+.disk-card > .link { position: relative; z-index: 1; margin-top: var(--s-8); font-size: var(--f-12); }
 .disk-head { display: flex; align-items: center; gap: var(--s-8); min-height: 24px; font-weight: 500; }
 .disk-head > svg { color: var(--text-secondary); }
-.disk-head > .cut { flex: 1; }
 .disk-free { margin-top: 10px; font-size: var(--f-16); font-weight: 600; line-height: 1.4; }
 .disk-card[data-first] .disk-free { font-size: var(--f-28); letter-spacing: -0.01em; }
 .disk-note { color: var(--text-secondary); font-size: var(--f-12); }
@@ -208,5 +211,5 @@
 .info > dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px var(--s-16); margin: var(--s-16) 0; font-size: var(--f-12); }
 .info > dl > dt { color: var(--text-secondary); }
 .info > dl > dd { text-align: right; overflow-wrap: anywhere; user-select: text; }
-.info .link { color: var(--accent); }
-.info .link:hover { text-decoration: underline; }
+:is(.info, .disk-card) .link { color: var(--accent); }
+:is(.info, .disk-card) .link:hover { text-decoration: underline; }

@@ -92,6 +92,10 @@
 .list:is([data-mode="medium"], [data-mode="large"], [data-mode="extraLarge"]) .shelved { position: absolute; top: 8px; right: 8px; }
 .cell { min-width: 0; padding-right: var(--s-12); overflow: hidden; color: var(--text-secondary); font-size: var(--f-12); text-overflow: ellipsis; white-space: nowrap; }
 .cell[data-end] { padding-right: 0; text-align: right; }
+/* 전체에서 차지하는 만큼 찬 막대. 글의 너비가 달라도 막대의 줄이 맞도록 막대의 너비를 정해 둔다. */
+.cell[data-share] { display: flex; align-items: center; justify-content: flex-end; }
+.share { flex: none; width: calc(100% - 7.2rem); height: 6px; margin-right: auto; overflow: hidden; border-radius: var(--radius-full); background: var(--bg-track); }
+.share > b { display: block; height: 100%; border-radius: inherit; background: var(--text-tertiary); transform-origin: left; transition: transform var(--t-move) var(--ease); }
 
 .row .check { opacity: 0; }
 .row:hover .check, .row[aria-selected="true"] .check { opacity: 1; }

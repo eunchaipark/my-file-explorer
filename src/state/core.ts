@@ -3,7 +3,7 @@
 import { create } from 'zustand';
 import type { Boot, Connection, Entry, FolderView, Order, Settings, ViewChange } from '../bindings/core';
 import { host } from '../lib/host';
-import { computerOf, crumbs, isInside, isLinux, nameOf, pathKey, setWindowsPaths, volumeOf, type Crumb } from '../lib/paths';
+import { computerOf, crumbs, isBin, isInside, isLinux, nameOf, pathKey, setWindowsPaths, volumeOf, type Crumb } from '../lib/paths';
 
 export type CoreState = Omit<Boot, 'tabs'>;
 
@@ -165,7 +165,8 @@ export const isFavorite = (state: CoreState, path: string) => {
 };
 
 /** 확장자를 숨기는 설정이면 뺀 이름. macOS에서 풀린 자모는 합쳐서 보여 준다. */
-export function shownName(entry: Pick<Entry, 'name' | 'isDir'>, showExtensions: boolean): string {
+export function shownName(entry: Pick<Entry, 'name' | 'isDir'> & { path?: string }, showExtensions: boolean): string {
+  if (entry.path && isBin(entry.path)) return '휴지통';
   const name = entry.name.normalize('NFC');
   const dot = name.lastIndexOf('.');
   const hide = !showExtensions || /\.(lnk|url)$/i.test(name);

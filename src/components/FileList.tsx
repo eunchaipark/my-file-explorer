@@ -48,6 +48,8 @@ export interface FileListProps {
   dir: string | null;
   /** 목록을 다 읽어서, 이제부터 바뀌는 것은 파일이 옮겨진 것이라는 뜻 */
   ready: boolean;
+  /** 위쪽 막대 아래에 한 줄이 더 있는지 */
+  banner?: boolean;
   /** 열 제목. 나란히 본 좁은 칸에서는 없다. */
   onSort?: (key: SortKey) => void;
   onResize?: (key: SortKey, width: number) => void;
@@ -67,8 +69,10 @@ function fitColumns(columns: ListColumn[], room: number, scale: number): ListCol
     list = list.map((column) => (column.width > 100 ? { ...column, width: 100 } : column));
   }
   for (const key of ['size', 'modified', 'created', 'where'] as const) {
-    if (nameWidth(list) < 120 * scale) list = list.filter((column) => column.key !== key);
+    if (nameWidth(list) < 120 * scale) list = list.filter((column) => column.key !== key || column.share);
   }
+  // 용량을 볼 때는 크기를 끝까지 남긴다. 막대부터 뺀다.
+  if (nameWidth(list) < 120 * scale) list = list.map((column) => (column.share ? { ...column, width: 72, share: undefined } : column));
   return list;
 }
 
@@ -77,7 +81,7 @@ function useFitted(columns: ListColumn[], room: number, scale: number): ListColu
   const last = useRef(columns);
   const now = useMemo(() => fitColumns(columns, room, scale), [columns, room, scale]);
   const same = last.current.length === now.length
-    && now.every((one, i) => (['key', 'label', 'width', 'text'] as const).every((part) => one[part] === last.current[i]![part]));
+    && now.every((one, i) => (['key', 'label', 'width', 'text', 'share'] as const).every((part) => one[part] === last.current[i]![part]));
   if (!same) last.current = now;
   return last.current;
 }
@@ -150,7 +154,7 @@ export function FileList(props: FileListProps) {
   const shelved = useMemo(() => new Set(shelf.map((entry) => pathKey(entry.path))), [shelf]);
 
   const header = (view.mode === 'details' || view.mode === 'tree') && props.onSort !== undefined;
-  const bar = grow(28, 20, scale);
+  const bar = grow(28, 20, scale) + (props.banner ? grow(20, 20, scale) : 0);
   const top = bar + (header ? grow(20, 20, scale) : 8);
   /** 스크롤해도 가려지지 않는 곳이 시작하는 높이 */
   const roof = header ? top : bar;

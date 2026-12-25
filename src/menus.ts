@@ -1,9 +1,8 @@
 /** 우클릭 메뉴. 누른 곳에 맞는 항목을 고른다. */
 
 import {
-  AppWindow, Archive, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpDown, Calculator, Check, ChevronDown, ChevronsDownUp,
-  ChevronsUpDown, ChevronUp,
-  ClipboardPaste, Columns2, Compass, Copy, CopyPlus, Download, ExternalLink,
+  AppWindow, Archive, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpDown, Calculator, ChartBarDecreasing, Check, ChevronDown,
+  ChevronsDownUp, ChevronsUpDown, ChevronUp, ClipboardPaste, Columns2, Compass, Copy, CopyPlus, Download, ExternalLink,
   FileSymlink, FilePlus, FolderInput, FolderOpen, FolderPlus, Group, History, Image, Inbox, LayoutGrid, Link, ListChecks, Network,
   PanelRightClose, Pencil, Pin, PinOff, Plus, RefreshCw, RotateCcw, Rows3, Scissors, Settings2, ShieldCheck, SlidersHorizontal,
   Package, ScrollText, Smartphone, SquareTerminal, Star, StarOff, Store, Trash2, Undo2, Unplug, X, Ellipsis, Eye, EyeOff, ZoomIn, ZoomOut,
@@ -28,6 +27,7 @@ import { askProgramsAgain, programsOf, refreshHome, refreshTrash } from './state
 import { canStep, closePreview, previewFile, stepPreview, useViewer } from './state/preview';
 import { buildingIn, findProject, knownProject } from './state/projects';
 import { shownList } from './state/shown';
+import { canSurvey, wakeSurveys } from './state/survey';
 import * as tabs from './state/tabs';
 import type { Pane, Place, Tab } from './state/tabs';
 import { confirm, openDialog, openMenu, report, useUi, type At } from './state/ui';
@@ -57,6 +57,10 @@ const favoriteItem = (path: string): MenuItem =>
   isFavorite(core(), path)
     ? { label: '즐겨찾기 해제', icon: StarOff, run: () => act.toggleFavorite(path) }
     : { label: '즐겨찾기 등록', icon: Star, run: () => act.toggleFavorite(path) };
+
+/** 안에 든 것을 모두 세어, 자리를 많이 차지하는 것부터 보여 준다. */
+const surveyItem = (path: string): MenuItem | false =>
+  canSurvey(path) && { label: '용량 살펴보기', icon: ChartBarDecreasing, run: () => tabs.openSurvey(tabs.activePane().id, path) };
 
 /** 보기 전용으로 연결한 곳의 것인지. 그러면 바꾸는 일은 메뉴에 내지 않는다. */
 const locked = (paths: string[]) => paths.some((path) => act.isLocked(path));
@@ -216,6 +220,8 @@ async function fileMenu(pane: Pane, entry: Entry, at: At | null) {
 async function folderMenu(pane: Pane, entry: Entry, at: At | null) {
   const paths = [entry.path];
   const place = tabs.folder(entry.path);
+  // 디스크의 휴지통이다. 옮기거나 이름을 바꿀 수 없다.
+  if (place.kind === 'trash') return placeMenu(place);
   // 트리에서는 그 안을 바로 보고 있으므로 거기에 새로 만들 수도 있다.
   const node = shownList(pane.id)?.nodes?.get(entry.path);
   const [project, move] = await Promise.all([findProject(entry.path), elsewhere(paths)]);
@@ -234,6 +240,7 @@ async function folderMenu(pane: Pane, entry: Entry, at: At | null) {
     '-',
     favoriteItem(entry.path), terminal(entry.path),
     { label: '크기 계산', icon: Calculator, run: () => act.measureFolder(entry.path) },
+    surveyItem(entry.path),
     projectItem(project),
     '-',
     download(paths), ...cutAndCopy(paths),
@@ -301,7 +308,7 @@ const viewItems = (pane: Pane, path: string, view: FolderView): MenuItem => ({
     '-',
     { label: '하위 폴더까지 한꺼번에 보기', checked: tabs.isFlat(pane), keys: 'Ctrl+Shift+H', run: () => tabs.showFlat(pane.id, !tabs.isFlat(pane)) },
     { label: '간단히 보기', checked: core().settings.compact, run: () => changeSettings({ compact: !core().settings.compact }) },
-    (view.mode === 'details' || view.mode === 'tree') && {
+    (view.mode === 'details' || view.mode === 'tree') && !tabs.surveyOf(pane) && {
       label: '열 추가',
       items: view.columns.map((column): MenuItem => ({
         label: SORT_KEYS.find(([key]) => key === column.key)![1], checked: column.visible,
@@ -312,7 +319,8 @@ const viewItems = (pane: Pane, path: string, view: FolderView): MenuItem => ({
     },
     shownItems(),
     '-',
-    { label: '모든 폴더에 이 보기 쓰기', run: () => void host.setEveryView(view).catch(report) },
+    // 용량을 살펴보거나 한꺼번에 볼 때의 모양은 그때만 쓰는 것이다.
+    { label: '모든 폴더에 이 보기 쓰기', run: () => void host.setEveryView(tabs.paneView(core(), pane)).catch(report) },
   ),
 });
 
@@ -391,7 +399,7 @@ async function blankMenu(pane: Pane, dir: string, at: At | null) {
       : { label: '모두 펼치기', icon: ChevronsUpDown, run: () => act.toggleAll(pane.id) }),
     { label: '새로 고침', icon: RefreshCw, keys: 'F5', run: () => refresh(tabs.folder(dir)) },
     '-',
-    terminal(dir), projectItem(knownProject(dir)), properties([dir]),
+    surveyItem(dir), terminal(dir), projectItem(knownProject(dir)), properties([dir]),
     '-',
     windowsMenu({ ...pane, selected: new Set() }, at),
   );
@@ -448,7 +456,7 @@ export async function openMoreMenu(paneId: string, at: At) {
 async function moreItems(pane: Pane): Promise<MenuEntry[]> {
   const place = tabs.placeOf(pane);
   const dir = tabs.folderOf(pane);
-  const view = tabs.paneView(core(), pane);
+  const view = tabs.viewShown(core(), pane);
   const tab = tabs.activeTab();
   return menu(
     ...(dir === null ? [] : [
@@ -458,7 +466,7 @@ async function moreItems(pane: Pane): Promise<MenuEntry[]> {
       { label: '모두 선택', icon: ListChecks, keys: 'Ctrl+A', run: () => selectAll(pane.id) },
       { label: '선택 반전', icon: Rows3, run: () => invertSelection(pane.id) },
       '-' as const,
-      terminal(dir), projectItem(knownProject(dir)), inExplorer(dir),
+      surveyItem(dir), terminal(dir), projectItem(knownProject(dir)), inExplorer(dir),
       '-' as const,
     ]),
     place.kind === 'home' && {
@@ -549,6 +557,7 @@ export function refresh(place: Place) {
   useViewer.setState(({ reloads }) => ({ reloads: reloads + 1 }));
   for (const path of tabs.alongside(tabs.activePane())) void readDir(path);
   tabs.gatherAgain(tabs.activePane().id);
+  wakeSurveys(true);
   if ('path' in place) void readDir(place.path, false, false);
   else if (place.kind === 'home') refreshHome(true);
   else refreshTrash(true);
@@ -571,12 +580,12 @@ const openHere = (place: Place): MenuItem => ({
   label: '열기', icon: FolderOpen, run: () => tabs.go(tabs.activePane().id, place),
 });
 
-const emptyTrash = (): MenuItem => ({
-  label: '휴지통 비우기', icon: Trash2, run: () => void host.trashEntries().then((entries) => act.purgeTrash(null, entries.length)).catch(report),
-});
+const emptyTrash = (): MenuItem => ({ label: '휴지통 비우기', icon: Trash2, run: act.emptyTrash });
 
-export const openPlaceMenu = (place: Place, at: At) =>
-  openMenu(at, menu(openHere(place), ...openElsewhere(place), '-', place.kind === 'trash' && emptyTrash()));
+const placeMenu = (place: Place): MenuEntry[] =>
+  menu(openHere(place), ...openElsewhere(place), '-', place.kind === 'trash' && emptyTrash());
+
+export const openPlaceMenu = (place: Place, at: At) => openMenu(at, placeMenu(place));
 
 export function openFavoriteMenu(favorite: Favorite, at: At) {
   const index = core().favorites.findIndex((other) => other.id === favorite.id);
@@ -628,7 +637,7 @@ export function openConnectionMenu(connection: Connection, at: At) {
 export function openDiskMenu(disk: Disk, at: At) {
   const place = tabs.folder(disk.path);
   openMenu(at, menu(
-    openHere(place), ...openElsewhere(place),
+    openHere(place), ...openElsewhere(place), surveyItem(disk.path),
     '-',
     favoriteItem(disk.path), properties([disk.path]),
     '-',

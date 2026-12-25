@@ -362,7 +362,8 @@ function onWheel(event: WheelEvent) {
   event.preventDefault();
   if (isPreviewing()) return useViewer.getState().viewer?.wheel?.(event);
   wheel += event.deltaY;
-  if (!dir() || Math.abs(wheel) < 60) return;
+  // 용량을 살펴볼 때는 보기가 하나뿐이다. 휠을 굴리다 끝나면 센 것이 갑자기 사라진다.
+  if (!dir() || tabs.surveyOf(pane()) || Math.abs(wheel) < 60) return;
   const at = SIZES.indexOf(tabs.paneView(core(), pane()).mode);
   const next = SIZES[Math.min(Math.max(at + Math.sign(wheel), 0), SIZES.length - 1)]!;
   wheel = 0;

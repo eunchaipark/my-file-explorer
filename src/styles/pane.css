@@ -5,7 +5,10 @@
   flex: 1 1 0;
   flex-direction: column;
   min-width: 0;
+  /* 목록 위를 덮고 있는 것의 높이 */
+  --lid: var(--h-bar);
 }
+.pane[data-banner] { --lid: calc(var(--h-bar) + var(--h-title)); }
 .pane + .pane { border-left: 1px solid var(--border); background: var(--bg-surface); transition: translate var(--t-panel) var(--ease); }
 /* 나란히 보기를 열면 오른쪽에서 밀려 들어온다. 탭을 바꿔 나타난 것이면 `data-motion`이 없다. */
 @starting-style { .pane + .pane[data-motion="forward"] { translate: 100% 0; } }
@@ -15,8 +18,8 @@
 .pane[data-motion="back"] :is(.rows, .home, .empty:not(.slow)) { animation: from-left var(--t-panel) var(--ease-out); }
 .pane[data-motion="fade"] :is(.rows, .home, .empty:not(.slow)) { animation: appear var(--t-move) var(--ease-out); }
 .pane-body { position: relative; flex: 1; min-height: 0; }
-.scroller { height: 100%; overflow: hidden auto; padding-top: var(--h-bar); }
-.scroller::-webkit-scrollbar-track { margin-top: var(--h-bar); }
+.scroller { height: 100%; overflow: hidden auto; padding-top: var(--lid, var(--h-bar)); }
+.scroller::-webkit-scrollbar-track { margin-top: var(--lid, var(--h-bar)); }
 
 /* ── 위쪽 막대 ───────────────────────────────────────────── */
 
@@ -135,6 +138,48 @@
   :is(.view-open, .project-open) > svg:last-child { display: none; }
 }
 
+/* ── 용량 살펴보기의 줄 ──────────────────────────────────── */
+
+.survey {
+  position: absolute;
+  z-index: 9;
+  inset: var(--h-bar) 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s-12);
+  height: var(--h-title);
+  padding: 0 8px 0 24px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-surface);
+  animation: appear var(--t-move) var(--ease-out);
+}
+.survey > p { flex: 1 1 0; margin: 0; }
+.survey > p > strong { font-size: var(--f-14); font-weight: 600; }
+.survey small { color: var(--text-secondary); font-size: var(--f-12); }
+.survey > p > small { margin-left: var(--s-8); }
+.survey-part { display: flex; flex: none; align-items: center; gap: var(--s-8); white-space: nowrap; animation: appear var(--t-move); }
+.survey-part > .bar { width: 72px; height: 4px; }
+.survey > div:last-child { display: flex; flex: none; margin-left: auto; }
+@container pane (width < 48rem) {
+  .survey { gap: var(--s-8); padding-left: 16px; }
+  .survey-part > .bar { display: none; }
+}
+@container pane (width < 36rem) {
+  .survey { padding: 0 4px 0 8px; }
+  .survey > p > small, .survey-part { display: none; }
+}
+@container pane (width < 26rem) {
+  .survey { gap: var(--s-4); }
+  .survey > .segmented > button { padding: 0 4px; }
+}
+@container pane (width < 16rem) {
+  .survey > p { display: none; }
+}
+/* 창을 가장 좁게 하고 글자를 200%로 키워 둘로 나눈 칸. 그만 보는 버튼은 끝까지 남긴다. */
+@container pane (width < 12rem) {
+  .survey > div:last-child > button:not(:last-child) { display: none; }
+}
+
 /* ── 맨 아래 줄 ──────────────────────────────────────────── */
 
 .status {
@@ -168,7 +213,7 @@
 
 .empty {
   position: absolute;
-  inset: var(--h-bar) 0 0;
+  inset: var(--lid, var(--h-bar)) 0 0;
   display: flex;
   flex-direction: column;
   align-items: center;

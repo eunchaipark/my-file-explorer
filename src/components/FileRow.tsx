@@ -24,6 +24,8 @@ export interface ListColumn {
   end?: boolean;
   text: (entry: Entry) => string;
   tip?: (entry: Entry) => string;
+  /** 글 앞에 놓는 막대가 차는 정도. 0에서 1까지 */
+  share?: (entry: Entry) => number;
 }
 
 /** 아이콘 아래에 두 줄로 적는 이름의 너비와 글꼴 */
@@ -97,7 +99,11 @@ export const FileRow = memo(function FileRow(props: Props) {
               {node?.note && <small className="twist-note" data-note={node.note} data-tip={node.note === 'failed' ? whyClosed(entry.path) : undefined}>{NOTES[node.note]}</small>}
             </span>
             {columns.map((column) => (
-              <span key={column.key} className="cell" data-end={column.end || undefined} data-tip={column.tip?.(entry)} data-tip-short={column.tip && ''}>
+              <span
+                key={column.key} className="cell" data-end={column.end || undefined} data-share={column.share && ''}
+                data-tip={column.tip?.(entry)} data-tip-short={column.tip && ''}
+              >
+                {column.share && <Share value={column.share(entry)} />}
                 {column.text(entry)}
               </span>
             ))}
@@ -159,6 +165,9 @@ export const FileRow = memo(function FileRow(props: Props) {
     </div>
   );
 }, sameRow);
+
+/** 아주 작은 것도 있다는 것은 보이게 한다. */
+const Share = ({ value }: { value: number }) => <i className="share"><b style={{ transform: `scaleX(${value && Math.max(value, 0.02)})` }} /></i>;
 
 /** 폴더를 그 자리에 펼치는 화살표. 파일이면 자리만 비워 이름의 줄을 맞춘다. */
 function Twist({ open }: { open: boolean | undefined }) {

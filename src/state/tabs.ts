@@ -3,7 +3,7 @@
 import { create } from 'zustand';
 import type { Entry, FolderView, Order, SearchProgress, SortKey, ViewMode } from '../bindings/core';
 import { host, nextId } from '../lib/host';
-import { crumbs, isInside, nameOf, parentOf, pathKey, samePath, serverOf } from '../lib/paths';
+import { crumbs, isBin, isInside, nameOf, parentOf, pathKey, samePath, serverOf } from '../lib/paths';
 import { familyOf, startsDescending, type Family } from '../lib/views';
 import { changeSettings, changeView, clearView, core, orderOf, startOf, trail, useCore, viewOf, type CoreState } from './core';
 import { readDir, reconcile, setShown, useDirs } from './dirs';
@@ -13,7 +13,20 @@ export type Place = { kind: 'home' } | { kind: 'trash' } | { kind: 'folder' | 'n
 
 export const HOME: Place = { kind: 'home' };
 export const TRASH: Place = { kind: 'trash' };
-export const folder = (path: string): Place => ({ kind: serverOf(path) === null ? 'folder' : 'network', path });
+/** 디스크의 휴지통 폴더를 열면, 이름을 알아볼 수 있는 앱의 휴지통이 열린다. */
+export const folder = (path: string): Place => (isBin(path) ? TRASH : { kind: serverOf(path) === null ? 'folder' : 'network', path });
+
+/** 용량을 살펴보는 중일 때, 어디를 어떻게 보고 있는지 */
+export interface Survey {
+  /** 세기 시작한 곳. 그 안에서는 어느 폴더로 들어가도 이어진다. */
+  root: string;
+  /** 폴더별로 보지 않고, 안쪽까지 뒤져 찾은 큰 파일만 보는지 */
+  largest?: boolean;
+  /** 이때만 쓰는 정렬. 폴더에 정해 둔 것은 그대로 둔다. */
+  order: Order;
+}
+
+const BIGGEST: Order = { sort: 'size', descending: true, group: null };
 
 /** 들렀던 곳. 돌아오면 정렬, 스크롤, 선택이 그대로다. */
 export interface Visit {
@@ -24,6 +37,7 @@ export interface Visit {
   columns?: string;
   /** 하위 폴더에 든 파일까지 한꺼번에 보는지. 다른 폴더로 가면 풀리고, 뒤로 돌아오면 그대로다. */
   flat?: boolean;
+  survey?: Survey;
   scroll: number;
   selected: string[];
   cursor: string | null;
@@ -193,9 +207,12 @@ export function restoreTabs(from: unknown) {
   const list = given.tabs?.length ? given.tabs
     : given.tab ? [given.tab]
     : [tabFor(given.folder ? folder(given.folder) : start ? folder(start) : HOME)];
-  // 지난번 탭을 되살릴 때는 접속하지 않는다. 처음 누를 때 이어진다.
+  // 지난번 탭을 되살릴 때는 접속하지 않는다. 처음 누를 때 이어진다. 살펴보던 용량도 켤 때마다 다시 세지 않는다.
   const quiet = !given.tab && !given.folder;
-  list.forEach((tab, index) => insertTab(tab, index, index === (given.active ?? 0), quiet));
+  const rested = (tab: SavedTab): SavedTab => ({
+    ...tab, panes: tab.panes.map((pane) => ({ ...pane, visits: pane.visits.map((item) => ({ ...item, survey: undefined })) })),
+  });
+  list.forEach((tab, index) => insertTab(quiet ? rested(tab) : tab, index, index === (given.active ?? 0), quiet));
 
   useTabs.subscribe((now, before) => {
     if (now.tabs !== before.tabs || now.panes !== before.panes) watchShown();
@@ -449,6 +466,8 @@ export function go(paneId: string, place: Place, select: string[] = [], along = 
     if (before.preview) setPreview(paneId, false);
     if (before.found?.text || before.query) setQuery(paneId, '');
     if (isFlat(before)) gatherAgain(paneId);
+    // 큰 파일을 보다가 그 파일이 든 폴더를 열었는데, 보고 있던 폴더가 바로 그 폴더다.
+    if (select.length) showLargest(paneId, false);
     if (select.length) setSelection(paneId, select, select[0]!);
     return load(before);
   }
@@ -456,6 +475,8 @@ export function go(paneId: string, place: Place, select: string[] = [], along = 
   const from = pathOf(before);
   const outward = 'path' in place ? from !== null && isInside(from, place.path) : place.kind === 'home';
   const next = visit(place, select);
+  const { survey } = before.visits[before.at]!;
+  if (survey && place.kind === 'folder' && isInside(place.path, survey.root)) next.survey = { root: survey.root, order: survey.order };
   const [left] = lineOf(before);
   if (left !== undefined && place.kind === 'folder' && (outward || along)) {
     next.columns = isInside(place.path, left) ? left : startOf(core(), place.path);
@@ -521,7 +542,9 @@ export function followMoved(moved: [string, string][]) {
       if (!('path' in item.place)) return item;
       const path = relocate(item.place.path);
       const columns = item.columns && relocate(item.columns);
-      return path === item.place.path && columns === item.columns ? item : { ...item, place: folder(path), columns };
+      const survey = item.survey && { ...item.survey, root: relocate(item.survey.root) };
+      const same = path === item.place.path && columns === item.columns && survey?.root === item.survey?.root;
+      return same ? item : { ...item, place: folder(path), columns, survey };
     });
     const selected = [...pane.selected].map(relocate);
     const open = pane.open.map(relocate);
@@ -565,13 +588,27 @@ const plainer = new WeakMap<FolderView, FolderView>();
 
 /** 하위 폴더의 파일까지 한꺼번에 보는 중인지 */
 export const isFlat = (pane: Pane) => pane.visits[pane.at]!.flat === true;
+/** 용량을 살펴보는 중이면 그 방식. 그 안에서 이름으로 찾은 것을 보는 동안에는 없다. */
+export const surveyOf = (pane: Pane): Survey | undefined => (pane.found ? undefined : pane.visits[pane.at]!.survey);
 /** 한 폴더가 아니라 여러 폴더에 흩어진 것을 보는 중인지 */
-export const isScattered = (pane: Pane) => pane.found !== null || isFlat(pane);
+export const isScattered = (pane: Pane) => pane.found !== null || isFlat(pane) || surveyOf(pane)?.largest === true;
 const hasShape = (mode: ViewMode) => mode === 'tree' || mode === 'columns';
+/** 폴더에 정해 둔 모양이 트리나 단이라도 그렇게 놓지 않는지 */
+const isPlain = (pane: Pane) => isScattered(pane) || surveyOf(pane) !== undefined;
 
-/** 화면에 나와 있는 보기. 여러 폴더에 흩어진 것은 트리나 단으로 놓지 못하고 자세히 보여 준다. */
+const ranked = new WeakMap<Order, { own: FolderView; view: FolderView }>();
+
+/** 화면에 나와 있는 보기. 여러 폴더에 흩어진 것은 트리나 단으로 놓지 못하고 자세히 보여 준다. 용량을 살펴볼 때도 그렇다. */
 export function viewShown(shared: CoreState, pane: Pane): FolderView {
   const own = paneView(shared, pane);
+  const survey = surveyOf(pane);
+  if (survey) {
+    const before = ranked.get(survey.order);
+    if (before?.own === own) return before.view;
+    const view: FolderView = { ...own, ...survey.order, mode: 'details' };
+    ranked.set(survey.order, { own, view });
+    return view;
+  }
   if (!isScattered(pane) || !hasShape(own.mode)) return own;
   if (!plainer.has(own)) plainer.set(own, { ...own, mode: 'details' });
   return plainer.get(own)!;
@@ -582,10 +619,12 @@ export function changeMode(paneId: string, mode: ViewMode) {
   const pane = state().panes[paneId];
   const here = pane && placeOf(pane);
   if (here?.kind !== 'folder') return;
-  // 트리와 단은 폴더를 보여 주는 보기라, 고르면 한꺼번에 보던 것이 풀린다.
+  // 트리와 단은 폴더를 보여 주는 보기라, 고르면 한꺼번에 보던 것이 풀린다. 용량은 한 가지 보기로만 살펴본다.
   if (hasShape(mode)) showFlat(paneId, false);
-  if (pane!.visits.some((item) => item.columns)) {
-    change(paneId, { visits: pane!.visits.map((item) => (item.columns && samePlace(item.place, here) ? { ...item, columns: undefined } : item)) });
+  endSurvey(paneId);
+  const { visits } = state().panes[paneId]!;
+  if (visits.some((item) => item.columns)) {
+    change(paneId, { visits: visits.map((item) => (item.columns && samePlace(item.place, here) ? { ...item, columns: undefined } : item)) });
   }
   changeView(here.path, { mode });
   const key = ({ list: 'listMode', icons: 'iconMode' } as const)[familyOf(mode) as 'list' | 'icons'];
@@ -614,7 +653,7 @@ export function resetView(paneId: string) {
 export function sortBy(paneId: string, sort: SortKey) {
   const pane = state().panes[paneId];
   if (!pane) return;
-  const view = paneView(core(), pane);
+  const view = viewShown(core(), pane);
   changeOrder(paneId, { sort, descending: view.sort === sort ? !view.descending : startsDescending(sort) });
 }
 
@@ -623,7 +662,9 @@ export function changeOrder(paneId: string, wanted: Partial<Order>) {
   const pane = state().panes[paneId];
   if (!pane) return;
   const here = placeOf(pane);
-  const order = { ...orderOf(paneView(core(), pane)), ...wanted };
+  const order = { ...orderOf(viewShown(core(), pane)), ...wanted };
+  const survey = surveyOf(pane);
+  if (survey) return change(paneId, { visits: pane.visits.with(pane.at, { ...pane.visits[pane.at]!, survey: { ...survey, order } }) });
   change(paneId, { visits: pane.visits.map((item) => (samePlace(item.place, here) ? { ...item, order } : item)) });
   if (here.kind === 'folder') changeView(here.path, { order });
 }
@@ -669,7 +710,7 @@ const seen = new WeakMap<string[], Map<string, string[]>>();
 /** 트리에 펼쳐져 나와 있는 폴더. 위 폴더가 접혀 있으면 그 안에서 펼친 것은 나오지 않는다. */
 export function unfolded(pane: Pane): string[] {
   const root = folderOf(pane);
-  if (root === null || isScattered(pane) || !pane.open.length || paneView(core(), pane).mode !== 'tree') return NO_PATHS;
+  if (root === null || isPlain(pane) || !pane.open.length || paneView(core(), pane).mode !== 'tree') return NO_PATHS;
   const roots = seen.get(pane.open) ?? new Map<string, string[]>();
   seen.set(pane.open, roots);
   const before = roots.get(root);
@@ -741,7 +782,7 @@ export function fold(paneId: string, paths: string[], deep = false) {
 /** 단으로 볼 때 왼쪽부터 나오는 폴더들. 마지막이 보고 있는 폴더다. 단으로 보지 않으면 비어 있다. */
 export function lineOf(pane: Pane): string[] {
   const path = folderOf(pane);
-  if (path === null || isScattered(pane) || paneView(core(), pane).mode !== 'columns') return NO_PATHS;
+  if (path === null || isPlain(pane) || paneView(core(), pane).mode !== 'columns') return NO_PATHS;
   const { columns } = pane.visits[pane.at]!;
   const left = columns && isInside(path, columns) ? columns : startOf(core(), path);
   return crumbs(path).map((crumb) => crumb.path).filter((at) => serverOf(at) === null && isInside(at, left));
@@ -807,14 +848,53 @@ export function searchDeep(paneId: string) {
   void gather(paneId, text);
 }
 
+/** 보고 있는 폴더를 제자리에서 다른 방식으로 본다. */
+function lookAs(pane: Pane, how: Pick<Visit, 'flat' | 'survey'>, more: Partial<Pane> = {}) {
+  stopSearch(pane);
+  scrolls.set(pane.id, 0);
+  const now: Visit = { ...pane.visits[pane.at]!, flat: undefined, survey: undefined, ...how };
+  change(pane.id, { visits: pane.visits.with(pane.at, now), query: '', found: null, ...UNPICKED, preview: false, motion: 'fade', ...more });
+}
+
 /** 하위 폴더에 든 파일까지 한꺼번에 보거나, 이 폴더만 보는 것으로 돌아간다. */
 export function showFlat(paneId: string, flat: boolean) {
   const pane = state().panes[paneId];
-  if (!pane || folderOf(pane) === null || isFlat(pane) === flat) return;
-  stopSearch(pane);
-  scrolls.set(paneId, 0);
-  const now = { ...pane.visits[pane.at]!, flat: flat || undefined };
-  change(paneId, { visits: pane.visits.with(pane.at, now), query: '', found: null, ...UNPICKED, preview: false, motion: 'fade' });
+  if (pane && folderOf(pane) !== null && isFlat(pane) !== flat) lookAs(pane, { flat: flat || undefined });
+}
+
+// ── 용량 살펴보기 ─────────────────────────────────────────────
+
+/** `path`로 가서, 든 것의 크기를 모두 세어 큰 것부터 보여 준다. 세고 있는 곳의 안이면 들어가기만 한다. */
+export function openSurvey(paneId: string, path: string) {
+  const before = state().panes[paneId];
+  if (!before) return;
+  go(paneId, folder(path));
+  const pane = state().panes[paneId]!;
+  if (surveyOf(pane)) return;
+  lookAs(pane, { survey: { root: path, order: BIGGEST } }, pane.turn === before.turn ? {} : { motion: pane.motion });
+}
+
+/** 폴더별로 보거나, 안쪽까지 뒤져 찾은 큰 파일만 본다. */
+export function showLargest(paneId: string, largest: boolean) {
+  const pane = state().panes[paneId];
+  const survey = pane && surveyOf(pane);
+  if (survey && (survey.largest === true) !== largest) lookAs(pane, { survey: { root: survey.root, largest: largest || undefined, order: BIGGEST } });
+}
+
+/** 살펴보기를 끝내고 원래 보기로 돌아간다. 고른 것은 그대로다. 뒤로 가도 다시 나오지 않게 지나온 자리에서도 지운다. */
+export function endSurvey(paneId: string) {
+  const pane = state().panes[paneId];
+  const survey = pane?.visits[pane.at]!.survey;
+  if (!pane || !survey) return;
+  const { selected, cursor, anchor } = pane;
+  const visits = pane.visits.map((item) => (item.survey && samePath(item.survey.root, survey.root) ? { ...item, survey: undefined } : item));
+  lookAs({ ...pane, visits }, {}, survey.largest ? {} : { selected, cursor, anchor });
+}
+
+/** 세지 않는 곳에 들어왔다. 링크를 따라 다른 곳으로 온 때가 그렇다. */
+export function leaveSurvey(paneId: string) {
+  const pane = state().panes[paneId];
+  if (pane) change(paneId, { visits: pane.visits.with(pane.at, { ...pane.visits[pane.at]!, survey: undefined }), motion: 'fade' });
 }
 
 /** 한꺼번에 보려고 모은 것. 다른 폴더에 다녀오면 새로 모으는 동안 이것을 보여 준다. 수만 개가 들기도 해서 두 곳만 기억한다. */

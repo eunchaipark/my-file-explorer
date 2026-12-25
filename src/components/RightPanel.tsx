@@ -6,12 +6,13 @@ import { useCurrentFolder } from './Sidebar';
 import { count, diskSize, fileSize, fullDate, toward, when } from '../lib/format';
 import { diskIcon, isProgram, kindOf } from '../lib/kinds';
 import { useSoftChange } from '../lib/motion';
-import { extOf, parentOf, samePath } from '../lib/paths';
+import { extOf, nameOf, parentOf, samePath } from '../lib/paths';
 import { openConnectionMenu, openDiskMenu, openPanelMenu } from '../menus';
 import { connectionOf, placeName, shownName, useCore } from '../state/core';
 import { chosenOne, isNarrow, usePanel } from '../state/panel';
 import { programsOf, startMeasuring, stopMeasuring, useMeasured, useProgramNames } from '../state/places';
-import { activePane, activeTab, folder, go, pathOf, previewed, useTabs } from '../state/tabs';
+import { canSurvey, seenBy, useSurvey } from '../state/survey';
+import { activePane, activeTab, folder, go, openSurvey, pathOf, previewed, useTabs } from '../state/tabs';
 import { useUi, type At } from '../state/ui';
 import { Bar, Button, FileIcon, levelOf, LevelText } from './parts';
 import { SmallPreview } from './preview/SmallPreview';
@@ -86,9 +87,8 @@ function DiskCard({ disk, icon: Icon, first, onMenu }: DiskCardProps) {
   const level = levelOf(disk);
   const used = disk.total - disk.free;
   return (
-    <button
-      type="button" className="card disk-card" data-first={first || undefined} data-drop-dir={disk.path}
-      onClick={() => go(activePane().id, folder(disk.path))}
+    <div
+      className="card disk-card" data-first={first || undefined} data-drop-dir={disk.path}
       onContextMenu={(event) => {
         // 패널의 메뉴가 뒤이어 열리지 않게 한다.
         event.stopPropagation();
@@ -97,14 +97,17 @@ function DiskCard({ disk, icon: Icon, first, onMenu }: DiskCardProps) {
     >
       <div className="disk-head">
         <Icon size={16} strokeWidth={1.5} />
-        <span className="cut" data-tip={disk.name}>{disk.name}</span>
+        <button type="button" data-tip={disk.name} onClick={() => go(activePane().id, folder(disk.path))}><span className="cut">{disk.name}</span></button>
         <LevelText level={level} />
       </div>
       <div className="disk-free">{diskSize(disk.free)}</div>
       <div className="disk-note">사용 가능</div>
       <Bar value={used / disk.total} level={level} label={`${disk.name} 사용량`} />
       <div className="disk-total"><span>사용 {diskSize(used)}</span><span>전체 {diskSize(disk.total)}</span></div>
-    </button>
+      {canSurvey(disk.path) && (
+        <button type="button" className="link" onClick={() => openSurvey(activePane().id, disk.path)}>용량 살펴보기</button>
+      )}
+    </div>
   );
 }
 
@@ -160,6 +163,10 @@ function Info({ entry }: { entry: Entry }) {
 /** 누를 때만 센다. 큰 폴더는 오래 걸려서 중간에 멈출 수 있다. */
 function FolderSize({ path }: { path: string }) {
   const { path: measured, size } = useMeasured();
+  // 용량을 살펴보는 중이면 이미 센 것을 보여 준다.
+  const pane = useTabs(activePane);
+  const counted = useSurvey((state) => seenBy(state, pane)?.items.find((item) => item.name === nameOf(path)));
+  if (counted && measured !== path) return <>{fileSize(counted.bytes)}{counted.done ? '' : '…'}</>;
   if (measured !== path || !size) {
     return <button type="button" className="link" onClick={() => startMeasuring(path)}>크기 계산</button>;
   }

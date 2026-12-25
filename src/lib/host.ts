@@ -31,6 +31,7 @@ import type {
   SearchProgress,
   Settings,
   ShortcutTarget,
+  SurveyView,
   TableBlock,
   TableCell,
   TableHits,
@@ -100,6 +101,15 @@ export const host = {
   resolve: (text: string, base: string | null) => ask<Resolved>('resolve', { text, base }),
   complete: (text: string) => invoke<string[]>('complete', { text }),
   folderSize: (id: number, path: string) => ask<void>('folder_size', { id, path }),
+  /** `root` 안의 크기를 모두 세기 시작한다. 센 것은 `surveyLook`으로 가져온다. */
+  survey: (id: number, root: string) => ask<void>('survey', { id, root }),
+  /** `dir`에서 지금까지 센 것. 세는 중이면 `patience`밀리초까지 기다렸다가 온다. 핵심이 이미 버렸으면 null이다. */
+  surveyLook: (id: number, dir: string, largest: boolean, patience: number) =>
+    invoke<SurveyView | null>('survey_look', { id, dir, largest, patience }),
+  /** 이미 센 폴더를 다시 읽게 한다. 달라진 것은 `surveyLook`으로 가져온다. */
+  surveyReread: (id: number, dir: string) => invoke<void>('survey_reread', { id, dir }),
+  surveyPause: (id: number, paused: boolean) => invoke<void>('survey_pause', { id, paused }),
+  surveyForget: (id: number) => invoke<void>('survey_forget', { id }),
   /** 하위 폴더까지 찾기 시작하고 먼저 찾은 것을 받는다. 다 찾은 것이 아니면 `searchMore`로 이어서 받는다. `text`가 비어 있으면 파일을 모두 모은다. */
   search: (id: number, root: string, text: string, includeHidden: boolean) =>
     ask<SearchProgress>('search_in', { id, root, text, includeHidden }),

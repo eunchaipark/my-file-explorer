@@ -129,6 +129,13 @@ describe('정렬과 묶기', () => {
     expect(names(sortEntries(list, 'size', true))).toEqual(['다', '가', '나']);
   });
 
+  it('용량을 볼 때는 폴더도 파일과 섞어 큰 것부터 놓는다', () => {
+    const list = [entry('작은 폴더', { isDir: true, size: 1 }), entry('파일', { size: 5 }), entry('큰 폴더', { isDir: true, size: 9 })];
+    expect(names(sortEntries(list, 'size', true, true))).toEqual(['큰 폴더', '파일', '작은 폴더']);
+    expect(names(sortEntries(list, 'size', true))).toEqual(['큰 폴더', '작은 폴더', '파일']);
+    expect(names(sortEntries(list, 'name', false, true))).toEqual(['작은 폴더', '큰 폴더', '파일']);
+  });
+
   it('조금 바뀐 목록도 처음부터 정렬한 것과 같다', () => {
     const letters = ['가', '나', 'b', 'A', '10', '9', '파일 '];
     const make = (i: number) => entry(`${letters[(i * 5) % 7]}${(i * 37) % 101}.${['txt', 'png', 'pdf'][i % 3]}`, { isDir: i % 11 === 0, size: (i * 13) % 17, modified: (i * 7) % 23 });

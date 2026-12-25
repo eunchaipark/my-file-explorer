@@ -1,9 +1,12 @@
 /** 확장자로 파일 종류를 정한다. */
 
-import { Cloud, Disc, Folder, FolderNetwork, FolderSymlink, HardDrive, Monitor, Network, Smartphone, SquareTerminal, Usb, type LucideIcon } from 'lucide-react';
+import {
+  Cloud, Disc, Folder, FolderNetwork, FolderSymlink, HardDrive, Monitor, Network, Smartphone, SquareTerminal, Trash2, Usb,
+  type LucideIcon,
+} from 'lucide-react';
 import type { Disk, Entry, Location } from '../bindings/core';
 import * as icons from './icons';
-import { extOf, isLinux } from './paths';
+import { extOf, isBin, isLinux } from './paths';
 
 export type KindGroup = 'document' | 'image' | 'media' | 'other';
 
@@ -57,6 +60,7 @@ const NETWORK = place('네트워크', Network);
 const COMPUTER = place('컴퓨터', Monitor);
 const SHARED_FOLDER = place('공유 폴더', FolderNetwork, icons.SharedFolderIcon);
 const LINUX = place('Linux', SquareTerminal);
+const BIN = place('휴지통', Trash2);
 
 /** 네트워크의 컴퓨터와 거기서 공유한 폴더, 설치한 Linux. 그 안의 폴더는 여느 폴더와 같다. */
 function remoteKind(path: string): PlaceKind | null {
@@ -65,7 +69,8 @@ function remoteKind(path: string): PlaceKind | null {
   return isLinux(computer) ? LINUX : share ? SHARED_FOLDER : computer ? COMPUTER : NETWORK;
 }
 
-export const folderKind = (path: string, isLink = false): PlaceKind => remoteKind(path) ?? (isLink ? LINKED_FOLDER : FOLDER);
+export const folderKind = (path: string, isLink = false): PlaceKind =>
+  remoteKind(path) ?? (isBin(path) ? BIN : isLink ? LINKED_FOLDER : FOLDER);
 
 export function kindOf(entry: Pick<Entry, 'name' | 'isDir'> & { path?: string; isLink?: boolean }): Kind {
   if (entry.isDir) return folderKind(entry.path ?? '', entry.isLink);

@@ -2,7 +2,7 @@
 
 import type {
   Address, AppError, Archive, Boot, BuildGoal, BuildPlan, BundlePlan, Connection, Disk, Entry, FolderView, Location, Project, SearchProgress, Settings,
-  TableInfo, TableRow, TextPart, UpdateState, VisitedFolder,
+  SurveyView, TableInfo, TableRow, TextPart, UpdateState, VisitedFolder,
 } from '../src/bindings/core';
 import { paper, pdf, png, scenery, video } from './made';
 import { Raw, type Core } from './shim';
@@ -54,7 +54,11 @@ export const bundleOf = (path: string): BundlePlan => ({
 const PDF = pdf(Array.from({ length: 128 }, (_, i) => `${i + 1}번째 쪽입니다\n제주에서 들를 곳과 비용`), { outline: [[LONG, 0], ['둘째 날', 40]] });
 
 const FILES: Record<string, Entry[]> = {
-  'C:': [dir('C:', 'Program Files', day(20)), dir('C:', 'Users', day(40)), dir('C:', 'Windows', day(3))],
+  'C:': [
+    dir('C:', 'Program Files', day(20)), dir('C:', 'Users', day(40)), dir('C:', 'Windows', day(3)),
+    ...['$Recycle.Bin', 'ProgramData', 'System Volume Information'].map((name, i) => dir('C:', name, day(i), { hidden: true, system: i !== 1 })),
+    ...['pagefile.sys', 'hiberfil.sys'].map((name, i) => file('C:', name, (12.8 - i * 6.4) * GB, day(0), { hidden: true, system: true })),
+  ],
   'D:': [dir('D:', '영상 원본', day(2)), dir('D:', '백업', day(60))],
   [KINDS]: [
     dir(KINDS, '사진 원본', day(1)), dir(KINDS, '옮겨 둔 폴더', day(1), { isLink: true }),
@@ -116,6 +120,28 @@ const FILES: Record<string, Entry[]> = {
 };
 
 export const entriesOf = (path: string): Entry[] => FILES[path]!;
+
+/** 안을 보여 주지 않는 폴더에 들었다고 칠 크기 */
+const WEIGHTS: Record<string, number> = {
+  'C:\\Windows': 38.4 * GB, 'C:\\Program Files': 61.2 * GB, 'C:\\ProgramData': 9.7 * GB, 'C:\\$Recycle.Bin': 23.5 * GB, 'C:\\System Volume Information': 0,
+  'C:\\Users\\Public': 1.1 * GB, [`${HOME}\\Videos`]: 84.6 * GB, [`${HOME}\\Music`]: 6.3 * GB,
+};
+const inFolder = (path: string): Entry[] => (FILES[path] ?? []).flatMap((entry) => (entry.isDir ? inFolder(entry.path) : [entry]));
+const heavy = ({ name }: Entry) => !name.startsWith(LONG.replaceAll(' ', '_'));
+const weigh = (path: string): number =>
+  Object.entries(WEIGHTS).reduce((sum, [dir, size]) => sum + (`${dir}\\`.startsWith(`${path}\\`) ? size : 0), 0)
+  + inFolder(path).filter(heavy).reduce((sum, entry) => sum + entry.size, 0);
+
+/** `dir`의 안을 다 센 모습 */
+export function surveyOf(dir: string, more: Partial<SurveyView> = {}): SurveyView {
+  const at = dir.replace(/\\$/, '');
+  const files = inFolder(at).filter(heavy);
+  return {
+    bytes: weigh(at), files: files.length * 1043, locked: 0, counted: weigh(at), done: true, paused: false, outside: false,
+    items: (FILES[at] ?? []).filter((entry) => entry.isDir).map(({ name, path }) => ({ name, bytes: weigh(path), done: true })),
+    largest: files.filter((entry) => entry.size >= MB).sort((a, b) => b.size - a.size), ...more,
+  };
+}
 
 const DISKS: Disk[] = [
   { path: 'C:\\', name: '로컬 디스크 (C:)', kind: 'fixed', total: 494.4 * GB, free: 187.3 * GB, ready: true },
@@ -315,6 +341,7 @@ export function sample(change: Partial<Boot> = {}, answers: Answers = {}): Core 
     },
     move_targets: () => ['D:\\백업', `${SITE}\\코드`],
     new_templates: () => [{ ext: '.txt', name: '텍스트 문서' }, { ext: '.hwp', name: '한글 문서' }, { ext: '.docx', name: 'Microsoft Word 문서' }],
+    survey_look: ({ dir }: { dir: string }) => surveyOf(dir),
     excluded_folders: () => [`${HOME}\\Documents\\비공개`],
     shortcut_target: () => null,
     project_at: ({ path }: { path: string }) => ([APP, LONG_APP].includes(path) ? projectAt(path) : null),
