@@ -7,11 +7,16 @@
 
 import { chromium, expect, test as base, type Browser } from '@playwright/test';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { App, look, shown } from './app';
+import {
+  captureWindow, closeExplorers, desktopFolder, effects, explorers, folderSettings, front, openFromProgram, openInDialog, openInExplorer, openOnDesktop, powershell,
+  shootDesktop, SHOTS, wheel, winE,
+} from './desktop';
 import { pdf, png, scenery, video } from './made';
+import { fileSize } from '../src/lib/format';
 
 const WINDOWS = process.platform === 'win32';
 const ROOT = join(import.meta.dirname, '..');
@@ -24,35 +29,15 @@ const DATA = join(APPDATA, 'kr.my-file-explorer');
 /** 앱의 화면을 밖에서 누를 때 드나드는 곳 */
 const PORT = 9333;
 const DOOR = `http://127.0.0.1:${PORT}`;
-const SHOTS = join(ROOT, 'node_modules/.installed');
 const PASSWORD = 'Bareun-s3cret';
 
 const run = (program: string, ...args: string[]) => execFileSync(program, args, { stdio: ['ignore', 'pipe', 'pipe'] }).toString();
 /** 지울 것이 없어도 괜찮을 때 */
 const attempt = (program: string, ...args: string[]) => void spawnSync(program, args);
-function powershell(script: string) {
-  const all = `$ErrorActionPreference = 'Stop'\n[Console]::OutputEncoding = [Text.Encoding]::UTF8\n${script}`;
-  return spawnSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(all, 'utf16le').toString('base64')], { encoding: 'utf8' });
-}
-
-/** 바탕화면째로 찍는다. 화면이 없는 컴퓨터에서는 찍지 못한다. */
-function desktop(name: string): boolean {
-  mkdirSync(SHOTS, { recursive: true });
-  return powershell(`
-    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-    $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $image = New-Object Drawing.Bitmap $screen.Width, $screen.Height
-    [Drawing.Graphics]::FromImage($image).CopyFromScreen($screen.Location, [Drawing.Point]::Empty, $screen.Size)
-    $image.Save('${join(SHOTS, `${name}.png`)}')`).status === 0;
-}
-
-/** Windows의 ‘애니메이션 효과’를 켜고 끈다. 원격으로 쓰거나 느린 컴퓨터에서는 꺼져 있기도 하다. */
-function effects(on: boolean) {
-  const SPI_SETCLIENTAREAANIMATION = 0x1043;
-  const done = powershell(`
-    $user = Add-Type -Namespace Win -Name User -PassThru -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint size, IntPtr value, uint update);'
-    if (-not $user::SystemParametersInfo(${SPI_SETCLIENTAREAANIMATION}, 0, [IntPtr]${on ? 1 : 0}, 3)) { throw '바꾸지 못했습니다' }`);
-  if (done.status !== 0) throw new Error(done.stderr);
+/** 방금 만든 설치 파일. 배포한 다음에는 바로 앞 버전의 것 */
+function setup(): string {
+  const built = join(ROOT, 'src-tauri/target/release/bundle/nsis');
+  return previous ? resolve(previous) : join(built, readdirSync(built).find((file) => file.endsWith(`_${version}_x64-setup.exe`))!);
 }
 
 /** 라이브러리를 쓰지 않는 가장 작은 Android 앱 */
@@ -115,11 +100,11 @@ class Installed extends App {
       await this.page.waitForSelector('.shell', { timeout: 5_000 });
     }).toPass({ timeout: 60_000 }).catch((error: Error) => {
       // 켜지지 않은 것인지, 켜졌는데 붙지 못한 것인지 알 수 있게 한다.
-      desktop('붙지 못했을 때');
-      const { stdout } = powershell(`
+      shootDesktop('붙지 못했을 때');
+      const running = powershell(`
         Get-CimInstance Win32_Process -Filter "Name='${PROGRAM}' OR Name='msedgewebview2.exe'" | % { "$($_.ProcessId) $($_.CommandLine)" }
         Get-Process | ? MainWindowTitle | % { "창: $($_.ProcessName) — $($_.MainWindowTitle)" }`);
-      throw new Error(`앱의 화면에 붙지 못했습니다. 그때 켜져 있던 것:\n${stdout}`, { cause: error });
+      throw new Error(`앱의 화면에 붙지 못했습니다. 그때 켜져 있던 것:\n${running}`, { cause: error });
     });
     this.page.on('pageerror', (error) => this.problems.push(String(error.stack ?? error)));
     this.page.on('console', (message) => message.type() === 'error' && this.problems.push(message.text()));
@@ -178,15 +163,14 @@ const test = start.extend<{ app: App; shoot: (name: string) => Promise<void> }>(
   /** Windows에서는 창의 테두리까지 보이게 바탕화면째로 찍고, 안 되면 창의 안쪽만 찍는다. */
   shoot: async ({ app }, use) => use(async (name) => {
     await app.settled();
-    if (!WINDOWS || !desktop(name)) await app.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+    if (!WINDOWS || !shootDesktop(name)) await app.page.screenshot({ path: join(SHOTS, `${name}.png`) });
   }),
 });
 
 test.beforeAll(() => {
   if (!WINDOWS) return;
   if (!process.env.CI) throw new Error('설치된 앱과 계정을 바꾸는 시험이라 GitHub의 컴퓨터에서만 돌립니다');
-  const built = join(ROOT, 'src-tauri/target/release/bundle/nsis');
-  run(previous ? resolve(previous) : join(built, readdirSync(built).find((file) => file.endsWith(`_${version}_x64-setup.exe`))!), '/S');
+  run(setup(), '/S');
   // GitHub는 모든 것을 관리자 권한으로 돌린다. 그렇게 켠 앱의 WebView2는 환경 변수를 보지 않고 컴퓨터 전체의 설정만 본다.
   run('reg', 'add', 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments',
     '/v', PROGRAM, '/t', 'REG_SZ', '/d', `--remote-debugging-port=${PORT}`, '/f');
@@ -234,6 +218,8 @@ if (previous) {
     const { page } = app;
     for (const name of ['바탕화면', '다운로드', '문서', '휴지통']) await expect(app.side(name)).toBeVisible();
     if (WINDOWS) await expect(app.side('(C:)')).toContainText(/\d(GB|TB)/);
+    // 이 컴퓨터는 화면이 작다. 그래도 맨 위의 탭 줄이 화면 안에 있다.
+    expect(await page.evaluate(() => screenY)).toBeGreaterThanOrEqual(0);
     await shoot('첫 화면');
 
     await app.go(app.path('A'));
@@ -304,14 +290,9 @@ if (previous) {
     expect(tops.length, `지나간 자리: ${tops.join(' ')}`).toBeGreaterThan(5);
     if (!WINDOWS) return;
     // 진짜 휠은 바탕화면이 있어야 돌아가므로, 어떻게 움직였는지 적어만 둔다.
-    const wheel = passed(false);
-    const { stderr } = powershell(`
-      $user = Add-Type -Namespace Win -Name Mouse -PassThru -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, int data, IntPtr extra);'
-      Add-Type -AssemblyName System.Windows.Forms
-      $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-      [void]$user::SetCursorPos($screen.Width / 2, $screen.Height / 2)
-      $user::mouse_event(0x0800, 0, 0, -360, [IntPtr]::Zero)`);
-    console.log(`진짜 휠로 지나간 자리: ${(await wheel).join(' ')}${stderr}`);
+    const rolled = passed(false);
+    wheel();
+    console.log(`진짜 휠로 지나간 자리: ${(await rolled).join(' ')}`);
     effects(true);
   });
 
@@ -495,6 +476,97 @@ if (previous) {
     console.log(lines.join('\n'));
   });
 
+  test('찍은 화면과 복사한 글자가 파일이 되고, 여러 폴더에서 모은 것을 한 번에 옮긴다', async ({ app, shoot }) => {
+    app.files({ '가/하나.txt': '1', '나/둘.txt': '2', '모을 곳/': '', '복사한 것/': '' });
+    await app.start({ EXPLORER_COPIED: app.path('복사한 것') });
+    const { page } = app;
+    const inside = () => readdirSync(app.path('모을 곳')).sort();
+    await app.go(app.path('모을 곳'));
+    if (WINDOWS) captureWindow();
+    else app.files({ '복사한 것/그림.png': png(640, 400) });
+    await page.keyboard.press('Control+v');
+    await expect(app.toast()).toContainText('복사한 그림을 파일로 붙여넣었습니다');
+    const [picture] = inside();
+    expect(picture).toMatch(/^그림 .+\.png$/);
+    await look(app, picture!);
+    await expect.poll(() => shown(page).locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(300);
+    await shoot('붙여넣은 화면');
+    await page.keyboard.press('Escape');
+
+    const text = '첫 줄\r\n둘째 줄 ✓';
+    if (WINDOWS) powershell("Set-Clipboard -Value \"첫 줄`r`n둘째 줄 ✓\"");
+    else app.files({ '복사한 것/글자.txt': text });
+    await page.keyboard.press('Control+v');
+    await expect(app.toast()).toContainText('복사한 글자를 파일로 붙여넣었습니다');
+    const file = inside().find((name) => name.endsWith('.txt'))!;
+    expect(app.read(`모을 곳/${file}`)).toBe(text);
+
+    const shelf = page.getByRole('group', { name: '모아 둔 것' });
+    for (const [i, path] of ['가/하나.txt', '나/둘.txt'].entries()) {
+      const [dir, name] = path.split('/') as [string, string];
+      await app.go(app.path(dir));
+      await app.row(name).click();
+      await page.keyboard.press('Control+b');
+      await expect(shelf.locator('.shelf-open > b')).toHaveText(String(i + 1));
+    }
+    await app.go(app.path('모을 곳'));
+    await shoot('모아 둔 것');
+    await shelf.getByRole('button', { name: '여기로 옮기기' }).click();
+    await expect.poll(inside).toEqual([picture, file, '하나.txt', '둘.txt'].sort());
+    expect([app.has('가/하나.txt'), app.has('나/둘.txt')]).toEqual([false, false]);
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => [app.read('가/하나.txt'), app.read('나/둘.txt')]).toEqual(['1', '2']);
+  });
+
+  test('용량을 세면 진짜 크기가 나오고, 디스크를 통째로 세는 동안에도 끊기지 않는다', async ({ app, shoot }) => {
+    app.files({ '자료/영상/여행.mp4': 3 << 20, '자료/영상/안/인터뷰.mp4': 2 << 20, '자료/설명.txt': 700 << 10 });
+    await app.start();
+    const { page } = app;
+    const strip = page.getByRole('group', { name: '용량 살펴보기' });
+    const total = strip.locator('strong');
+    const survey = async (dir: string) => {
+      await app.go(dir);
+      await page.getByRole('button', { name: '더보기' }).first().click();
+      await app.menu('용량 살펴보기').click();
+      await expect(strip).toBeVisible();
+    };
+    await survey(app.path('자료'));
+    await expect.poll(() => app.names()).toEqual(['영상', '설명.txt']);
+    await expect(total).toHaveText('5.7MB');
+    await strip.getByRole('button', { name: '큰 파일' }).click();
+    await expect.poll(() => app.names()).toEqual(['여행.mp4', '인터뷰.mp4']);
+    if (!WINDOWS) return;
+
+    const git = 'C:\\Program Files\\Git';
+    const real = Number(powershell(`(Get-ChildItem -LiteralPath '${git}' -Recurse -Force -File | Measure-Object Length -Sum).Sum`));
+    await survey(git);
+    await expect(strip).not.toContainText('세는 중', { timeout: 60_000 });
+    await expect(total).toHaveText(fileSize(real));
+
+    await survey('C:\\');
+    await expect(strip).toContainText('세는 중');
+    const since = Date.now();
+    const lines: string[] = [];
+    for (let i = 0; i < 20 && (await strip.innerText()).includes('세는 중'); i++) {
+      const { worst, totals } = await page.evaluate(() => new Promise<{ worst: number; totals: number }>((done) => {
+        const start = performance.now();
+        const seen = { before: start, worst: 0, totals: new Set<string | null>() };
+        const look = (now: number) => {
+          seen.worst = Math.max(seen.worst, now - seen.before);
+          seen.before = now;
+          seen.totals.add(document.querySelector('.survey strong')!.textContent);
+          if (now - start < 3000) requestAnimationFrame(look);
+          else done({ worst: seen.worst, totals: seen.totals.size });
+        };
+        requestAnimationFrame(look);
+      }));
+      lines.push(`${(await strip.innerText()).replaceAll('\n', ' ')}: 3초 동안 숫자 ${totals}가지, 가장 길게 멈춘 시간 ${Math.round(worst)}ms`);
+      if (i === 1) await shoot('디스크의 용량을 세는 중');
+    }
+    console.log(`C 드라이브 ${Math.round((Date.now() - since) / 1000)}초\n${lines.join('\n')}`);
+    await shoot('디스크의 용량');
+  });
+
   test('Android 프로젝트를 진짜 APK로 만들고, 보내기 좋게 묶는다', async ({ app, shoot }) => {
     // 처음에는 Gradle과 Android 도구를 인터넷에서 내려받는다.
     test.setTimeout(900_000);
@@ -536,7 +608,7 @@ if (previous) {
     };
 
     /** 화면에 나와 있는 명령 창 */
-    const consoles = () => powershell('Get-Process cmd, java -ErrorAction SilentlyContinue | ? MainWindowTitle | % MainWindowTitle').stdout;
+    const consoles = () => powershell('Get-Process cmd, java -ErrorAction SilentlyContinue | ? MainWindowTitle | % MainWindowTitle');
 
     await press('APK 만들기');
     await expect(dialog.locator('.command')).toContainText('assembleDebug');
@@ -640,5 +712,90 @@ if (previous) {
     await dialog.getByRole('button', { name: '업데이트 확인' }).click();
     // 처음 배포할 때는 아직 배포한 버전이 없다.
     await expect(dialog).toContainText(/최신 버전입니다|배포한 버전을 찾지 못했습니다/, { timeout: 30_000 });
+  });
+
+  // 진짜 키와 바탕화면, 원래 탐색기가 있어야 한다. 앱을 지우면서 끝나므로 맨 뒤에 둔다.
+  if (WINDOWS) test('기본 탐색기로 지정하면 Win+E와 바탕화면의 폴더가 이 앱에서 열리고, 끄거나 앱을 지우면 원래대로 돌아간다', async ({ app, shoot }) => {
+    test.setTimeout(400_000);
+    const installed = app as Installed;
+    app.files({ '밖/안/깊은 곳/': '', '일/': '' });
+    const shortcut = join(desktopFolder(), '바탕화면의 폴더');
+    mkdirSync(join(shortcut, '바탕화면 안'), { recursive: true });
+    // 실패해서 다시 하는 것이면 앞에서 하다 만 것부터 치운다.
+    run(join(LOCALAPPDATA, NAME, PROGRAM), '--restore-explorer');
+    closeExplorers();
+    const before = folderSettings();
+    const tabs = () => app.page.locator('.tab');
+    const isInFront = () => expect.poll(front).toBe('my-file-explorer');
+    const makeDefault = async (on: boolean) => {
+      await app.page.getByRole('button', { name: '더보기' }).first().click();
+      await app.menu('설정').click();
+      const toggle = app.page.getByRole('checkbox', { name: '기본 탐색기로 지정' });
+      await toggle.click();
+      await expect(toggle).toBeChecked({ checked: on });
+      await shoot(`기본 탐색기로 지정 ${on ? '켬' : '끔'}`);
+      await app.page.keyboard.press('Escape');
+    };
+
+    await app.start();
+    await app.go(app.path('일'));
+    await makeDefault(true);
+    const settings = folderSettings();
+    expect(settings).not.toBe(before);
+
+    // 켜 둔 앱이 있으면 폴더는 그 창의 새 탭으로, Win+E는 새 창으로 열린다.
+    openOnDesktop('바탕화면의 폴더');
+    await expect(app.row('바탕화면 안')).toBeVisible();
+    await expect(tabs()).toHaveCount(2);
+    await isInFront();
+    await shoot('바탕화면에서 연 폴더');
+    openFromProgram('C:\\');
+    await expect(tabs()).toHaveCount(3);
+    await expect(app.page.locator('.tab[aria-selected="true"]')).toContainText('(C:)');
+    const opened = app.page.context().waitForEvent('page');
+    winE();
+    const second = await opened;
+    await expect(second.locator('.tab')).toContainText('홈');
+    await isInFront();
+    await shoot('Win+E로 연 창');
+    expect(explorers()).toEqual([]);
+    await second.locator('[data-close]').click();
+
+    // 원래 탐색기의 창과 다른 프로그램의 ‘열기’ 창 안에서는 폴더가 그 자리에서 열린다.
+    expect(openInExplorer(app.path('밖'), '안')).toEqual([app.path('밖/안')]);
+    closeExplorers();
+    expect(openInDialog(app.path('밖'), '안', false)).toContain('깊은 곳');
+    // 옛 모양의 창은 지금 보고 있는 폴더의 이름만 알려 준다.
+    expect(openInDialog(app.path('밖'), '안', true)).toContain('안');
+    await expect(tabs()).toHaveCount(3);
+
+    // 앱을 꺼 두었으면 켜지면서 연다.
+    await app.stop();
+    winE();
+    await installed.attach();
+    await isInFront();
+    await expect(tabs()).toHaveCount(3);
+    await app.stop();
+    openOnDesktop('바탕화면의 폴더');
+    await installed.attach();
+    await expect(app.row('바탕화면 안')).toBeVisible();
+
+    // 끄면 원래 탐색기가 뜬다.
+    await makeDefault(false);
+    expect(folderSettings()).toBe(before);
+    winE();
+    await expect.poll(explorers).toHaveLength(1);
+    closeExplorers();
+
+    // 켜 둔 채로 업데이트하면 그대로이고, 앱을 지우면 원래대로 돌아간다.
+    await makeDefault(true);
+    await app.stop();
+    run(setup(), '/S', '/UPDATE');
+    expect(folderSettings()).toBe(settings);
+    run(join(LOCALAPPDATA, NAME, 'uninstall.exe'), '/S');
+    await expect.poll(() => existsSync(join(LOCALAPPDATA, NAME, PROGRAM)), { timeout: 60_000 }).toBe(false);
+    expect(folderSettings()).toBe(before);
+    winE();
+    await expect.poll(explorers).toHaveLength(1);
   });
 }
