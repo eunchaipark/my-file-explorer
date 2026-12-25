@@ -65,6 +65,8 @@ pub struct Windows {
     /// 지금 탭을 끌어 올려 둔 창
     under: Mutex<Option<String>>,
     ghost_title: Mutex<String>,
+    /// 창마다 새 탭으로 열어 달라고 한 폴더. 화면이 아직 준비되지 않았을 수 있어 가져갈 때까지 둔다
+    asked: Mutex<HashMap<String, Vec<String>>>,
     /// 작은 창을 키우는 중에 다른 일이 생기면 바뀐다
     ghost_turn: AtomicU32,
     /// 옮기기가 끝나면 앱을 끝내기로 했는지
@@ -135,7 +137,7 @@ pub fn clear_old_browser<R: Runtime>(handle: &AppHandle<R>) {
 
 // ── 열기 ──────────────────────────────────────────────────────
 
-/// 지난번에 열려 있던 창을 모두 연다. 폴더를 넘겨받았으면 그 창을 맨 앞에 연다. 아무것도 없으면 홈을 연다.
+/// 지난번에 열려 있던 창을 모두 연다. 폴더를 넘겨받았으면 맨 앞에 오는 창의 새 탭에 연다. 아무것도 없으면 홈을 연다.
 pub fn restore<R: Runtime>(handle: &AppHandle<R>, folder: Option<&Path>) -> Result<()> {
     let app = app(handle);
     let mut windows = app.store.windows()?;
@@ -143,31 +145,52 @@ pub fn restore<R: Runtime>(handle: &AppHandle<R>, folder: Option<&Path>) -> Resu
         windows.clear();
     }
     app.store.forget_windows()?;
-    if let Some(folder) = folder {
-        windows.push((String::new(), json!({ "tabs": one_tab(folder) })));
-    }
     if windows.is_empty() {
-        windows.push((String::new(), Value::Null));
+        return open(handle, Saved { tabs: folder.map_or(Value::Null, one_tab), ..Default::default() });
     }
     for (_, saved) in windows {
         open(handle, serde_json::from_value(saved).unwrap_or_default())?;
     }
+    if let Some(folder) = folder {
+        let front = app.windows.newest.lock().clone();
+        ask(handle, &front, folder);
+    }
     Ok(())
 }
 
-/// 앱을 다시 실행하면 새 창을 연다. 폴더를 넘겨받았으면 그 폴더를 연다.
+/// 앱을 다시 실행하면 새 창을 연다. 폴더를 넘겨받았으면 쓰던 창의 새 탭에 연다.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn reopen<R: Runtime>(handle: &AppHandle<R>, args: impl Iterator<Item = String>) {
-    let app = app(handle);
-    if app.windows.leaving.swap(false, Ordering::Relaxed) {
+    let was_leaving = app(handle).windows.leaving.swap(false, Ordering::Relaxed);
+    if was_leaving {
         show_all(handle);
+    }
+    let folder = folder_in(args);
+    let last = labels(handle).into_iter().find_map(|label| handle.get_webview_window(&label));
+    if let (Some(folder), Some(window)) = (&folder, &last) {
+        ask(handle, window.label(), folder);
+        let _ = window.unminimize();
+        let _ = window.set_focus();
         return;
     }
-    let tabs = folder_in(args).map_or(Value::Null, |path| one_tab(&path));
-    let beside = labels(handle).into_iter().next();
+    if was_leaving {
+        return;
+    }
+    let tabs = folder.as_deref().map_or(Value::Null, one_tab);
     let handle = handle.clone();
     // Windows에서는 메인 스레드가 기다리는 동안 창을 만들 수 없다.
-    thread::spawn(move || open_beside(&handle, beside.as_deref(), tabs));
+    thread::spawn(move || open_beside(&handle, last.as_ref().map(|window| window.label()), tabs));
+}
+
+fn ask<R: Runtime>(handle: &AppHandle<R>, label: &str, folder: &Path) {
+    let folder = explorer_core::paths::display(folder);
+    app(handle).windows.asked.lock().entry(label.to_string()).or_default().push(folder);
+    emit_to(handle, label, CoreEvent::Asked);
+}
+
+/// 새 탭으로 열어 달라고 한 폴더. 한 번 가져가면 비운다.
+pub fn take_asked<R: Runtime>(handle: &AppHandle<R>, label: &str) -> Vec<String> {
+    app(handle).windows.asked.lock().remove(label).unwrap_or_default()
 }
 
 /// 앱을 켤 때 넘겨받은 것 가운데 첫 폴더
@@ -384,6 +407,7 @@ pub fn closed<R: Runtime>(handle: &AppHandle<R>, label: &str) {
     let app = app(handle);
     app.forget(label);
     app.windows.open.lock().remove(label);
+    app.windows.asked.lock().remove(label);
     app.windows.order.lock().retain(|other| other != label);
 }
 

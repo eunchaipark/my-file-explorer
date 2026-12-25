@@ -10,7 +10,7 @@ mod windows;
 
 pub use app::App;
 pub use preview::reply as preview_reply;
-pub use windows::save as save_windows;
+pub use windows::{reopen, save as save_windows};
 
 use explorer_core::{
     connections::{percent_decode, Peek},
@@ -25,7 +25,15 @@ use tauri::{
     AppHandle, Builder, Manager, RunEvent, Runtime, WindowEvent,
 };
 
+/// 앱을 지울 때 지우는 프로그램이 이 말을 붙여 부른다. `nsis.nsh`에 같은 말이 적혀 있다.
+const RESTORE_EXPLORER: &str = "--restore-explorer";
+
 pub fn run() {
+    if std::env::args().nth(1).as_deref() == Some(RESTORE_EXPLORER) {
+        // 지운 앱을 가리키는 채로 두면 폴더가 열리지 않는다. 창은 띄우지 않는다.
+        let _ = platform::set_default_explorer(false);
+        return;
+    }
     // 배포한 앱에는 콘솔이 없다. 켜지지 못하면 까닭을 창으로 알린다.
     #[cfg(not(debug_assertions))]
     std::panic::set_hook(Box::new(|crash| {

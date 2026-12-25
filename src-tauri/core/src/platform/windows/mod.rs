@@ -10,6 +10,7 @@ mod run;
 mod share;
 mod shell;
 mod sta;
+mod takeover;
 mod templates;
 #[cfg(test)]
 mod tests;
@@ -32,6 +33,7 @@ pub use shell::{
     open_terminal, open_website, open_with, programs, recent_files, run_as_admin, shortcut_target, show_menu,
     show_properties, thumbnail, trash_info,
 };
+pub use takeover::{is_default_explorer, set_default_explorer};
 pub use templates::{create_from_template, new_shortcut, new_templates};
 
 use super::{Flags, ODD_NAME};

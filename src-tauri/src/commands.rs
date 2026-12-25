@@ -118,6 +118,23 @@ fn close_window<R: Runtime>(window: WebviewWindow<R>, all: bool) {
     }
 }
 
+/// 바탕화면이나 다른 프로그램에서 연 폴더. 이 창의 새 탭으로 연다.
+#[tauri::command]
+fn asked_folders<R: Runtime>(window: WebviewWindow<R>) -> Vec<String> {
+    windows::take_asked(window.app_handle(), window.label())
+}
+
+/// Win+E와 바탕화면의 폴더가 이 앱으로 열리게 해 두었는지. Windows에 적힌 것이라 볼 때마다 새로 읽는다.
+#[tauri::command]
+fn default_explorer() -> bool {
+    platform::is_default_explorer()
+}
+
+#[tauri::command]
+fn set_default_explorer(on: bool) -> Result<()> {
+    platform::set_default_explorer(on)
+}
+
 #[tauri::command]
 fn leave<R: Runtime>(handle: AppHandle<R>, finish: bool) {
     windows::leave(&handle, finish);
@@ -922,6 +939,9 @@ fn all<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
         save_tabs,
         open_window,
         close_window,
+        asked_folders,
+        default_explorer,
+        set_default_explorer,
         leave,
         drag_tab,
         drag_tab_end,

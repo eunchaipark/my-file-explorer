@@ -19,6 +19,7 @@ use std::{
     os::unix::{ffi::OsStrExt, fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command},
+    sync::atomic::{AtomicBool, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -427,6 +428,17 @@ pub fn run_as_admin(_path: &Path) -> Result<()> {
 
 pub fn open_terminal(_dir: &Path) -> Result<()> {
     windows_only()
+}
+
+static IS_DEFAULT: AtomicBool = AtomicBool::new(false);
+
+pub fn is_default_explorer() -> bool {
+    IS_DEFAULT.load(Ordering::Relaxed)
+}
+
+pub fn set_default_explorer(on: bool) -> Result<()> {
+    IS_DEFAULT.store(on, Ordering::Relaxed);
+    Ok(())
 }
 
 pub fn open_in_explorer(_path: &Path) -> Result<()> {

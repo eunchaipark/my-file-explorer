@@ -1,17 +1,27 @@
 //! 진짜 Windows 기능을 부르는 테스트.
 
-use super::*;
+use super::{takeover::Takeover, *};
 use crate::{
     listing,
     model::{Clipboard, Location, LocationKind, Resolved},
     secret::Secret,
 };
-use std::{fs, sync::Mutex};
-use windows::Win32::System::{
-    DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW},
-    Ole::{CF_DIB, CF_UNICODETEXT},
-    Registry::{
-        RegCloseKey, RegCreateKeyW, RegDeleteTreeW, RegSetKeyValueW, HKEY, REG_DWORD, REG_EXPAND_SZ, REG_VALUE_TYPE,
+use std::{
+    fs,
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        Mutex,
+    },
+};
+use windows::Win32::{
+    Storage::FileSystem::{SetFileAttributesW, FILE_ATTRIBUTE_OFFLINE},
+    System::{
+        DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW},
+        Ole::{CF_DIB, CF_UNICODETEXT},
+        Registry::{
+            RegCloseKey, RegCreateKeyW, RegDeleteTreeW, RegEnumValueW, RegSetKeyValueW, HKEY, REG_DWORD, REG_EXPAND_SZ,
+            REG_VALUE_TYPE,
+        },
     },
 };
 
@@ -356,7 +366,9 @@ struct Lab(HKEY, String);
 
 impl Lab {
     fn new() -> Self {
-        let name = format!("Software\\MyFileExplorerTest{}", std::process::id());
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("Software\\MyFileExplorerTest{}-{number}", std::process::id());
         let mut key = HKEY::default();
         assert_eq!(unsafe { RegCreateKeyW(HKEY_CURRENT_USER, &HSTRING::from(&name), &mut key) }, ERROR_SUCCESS);
         Self(key, name)
@@ -380,6 +392,38 @@ impl Lab {
     }
 }
 
+impl Lab {
+    /// 그 안에 적힌 것을 모두 한 줄씩. 바뀌기 전과 뒤를 견준다.
+    fn all(&self, key: &str) -> Vec<String> {
+        let Some(open) = registry::open(self.0, key) else { return Vec::new() };
+        let mut lines = vec![key.to_string()];
+        for index in 0.. {
+            let (mut name, mut size, mut kind) = ([0u16; 256], 256, 0);
+            let (mut data, mut length) = ([0u8; 1024], 1024);
+            let result = unsafe {
+                let (name, data) = (Some(PWSTR(name.as_mut_ptr())), Some(data.as_mut_ptr()));
+                RegEnumValueW(*open, index, name, &mut size, None, Some(&mut kind), data, Some(&mut length))
+            };
+            if result != ERROR_SUCCESS {
+                break;
+            }
+            lines.push(format!("{key} {} {kind} {:?}", from_wide(&name), &data[..length as usize]));
+        }
+        lines.extend(registry::names(*open).flat_map(|name| self.all(&format!(r"{key}\{name}"))));
+        lines.sort();
+        lines
+    }
+
+    fn takeover(&self, exe: &str) -> Takeover {
+        let place = |name| format!(r"{}\{name}", self.1);
+        Takeover { classes: place("Classes"), backup: place(r"App\Before"), exe: exe.into() }
+    }
+
+    fn read(&self, key: &str) -> Option<String> {
+        registry::text(*registry::open(self.0, key)?, "")
+    }
+}
+
 impl Drop for Lab {
     fn drop(&mut self) {
         unsafe {
@@ -387,6 +431,104 @@ impl Drop for Lab {
             let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(&self.1));
         }
     }
+}
+
+#[test]
+fn only_what_is_on_this_disk_takes_up_room() {
+    if crate::platform::on_wine() {
+        return;
+    }
+    let (_tmp, root) = lab();
+    let file = root.join("같은 글자.txt");
+    fs::write(&file, vec![b'a'; 4 << 20]).unwrap();
+    let size = || {
+        let item = fs::read_dir(&root).unwrap().next().unwrap().unwrap();
+        size_on_disk(&item, &item.metadata().unwrap())
+    };
+    assert_eq!(size(), 4 << 20);
+    // 압축하면 보이는 크기보다 적게 차지한다.
+    assert!(std::process::Command::new("compact").arg("/c").arg(&file).output().unwrap().status.success());
+    assert!((1..1 << 20).contains(&size()), "{}", size());
+    unsafe { SetFileAttributesW(&HSTRING::from(file.as_path()), FILE_ATTRIBUTE_OFFLINE) }.unwrap();
+    assert_eq!(size(), 0);
+    assert_eq!(fs::metadata(&file).unwrap().len(), 4 << 20);
+}
+
+const EXE: &str = r"C:\앱\my-file-explorer.exe";
+const OPEN: &str = r"Classes\Directory\shell\open\command";
+
+#[test]
+fn being_the_default_explorer_can_be_undone_exactly() {
+    let registry = Lab::new();
+    // 다른 프로그램이 적어 둔 것이 있던 사람
+    registry.text(r"Classes\Directory\shell", "", "cmd,open");
+    registry.text(r"Classes\Directory\shell\cmd\command", "", "cmd.exe");
+    registry.text(OPEN, "", r#""%ProgramFiles%\다른 것\other.exe" "%1""#);
+    registry.number(r"Classes\Directory\shell\open", "Position", 3);
+    registry.text(r"Classes\Drive\shell", "무엇", "그대로");
+    registry.text(r"Classes\.txt", "", "txtfile");
+    let before = registry.all("Classes");
+    let takeover = registry.takeover(EXE);
+    assert!(!takeover.is_on());
+    takeover.turn_off().unwrap();
+    assert_eq!(registry.all("Classes"), before);
+    for _ in 0..2 {
+        takeover.turn_on().unwrap();
+        assert!(takeover.is_on());
+    }
+    assert_eq!(registry.read(OPEN).unwrap(), format!("\"{EXE}\" \"%1\""));
+    assert_eq!(registry.read(r"Classes\Drive\shell").unwrap(), "my_file_explorer_here,open");
+    assert!(!registry.all("Classes").iter().any(|line| line.contains("Position")));
+    assert!(registry.all("Classes").contains(&r"Classes\Directory\shell\cmd\command".to_string()));
+    takeover.turn_off().unwrap();
+    assert!(!takeover.is_on());
+    assert_eq!(registry.all("Classes"), before);
+    assert!(registry.all("App").is_empty());
+}
+
+#[test]
+fn nothing_is_left_behind_when_there_was_nothing_before() {
+    let registry = Lab::new();
+    registry.text("Classes", "", "");
+    let before = registry.all("Classes");
+    let takeover = registry.takeover(EXE);
+    takeover.turn_on().unwrap();
+    assert!(registry.all("Classes").len() > 20);
+    takeover.turn_off().unwrap();
+    assert_eq!(registry.all("Classes"), before);
+    assert!(registry.all("App").is_empty());
+}
+
+#[test]
+fn an_app_installed_elsewhere_takes_over_its_own_settings() {
+    let registry = Lab::new();
+    registry.text(OPEN, "", "먼저 있던 것");
+    let before = registry.all("Classes");
+    registry.takeover(r"D:\예전\my-file-explorer.exe").turn_on().unwrap();
+    let takeover = registry.takeover(EXE);
+    assert!(!takeover.is_on());
+    takeover.turn_on().unwrap();
+    assert!(takeover.is_on());
+    takeover.turn_off().unwrap();
+    assert_eq!(registry.all("Classes"), before);
+}
+
+#[test]
+fn what_another_program_set_afterwards_is_kept() {
+    let registry = Lab::new();
+    registry.text(OPEN, "", "먼저 있던 것");
+    registry.text(r"Classes\Drive\shell\open\command", "", "먼저 있던 것");
+    let takeover = registry.takeover(EXE);
+    takeover.turn_on().unwrap();
+    let other = r#""C:\다른 것\other.exe" "%1""#;
+    registry.text(OPEN, "", other);
+    registry.text(r"Classes\Directory\shell", "", "other");
+    assert!(!takeover.is_on());
+    takeover.turn_off().unwrap();
+    assert_eq!(registry.read(OPEN).unwrap(), other);
+    assert_eq!(registry.read(r"Classes\Directory\shell").unwrap(), "other");
+    assert_eq!(registry.read(r"Classes\Drive\shell\open\command").unwrap(), "먼저 있던 것");
+    assert!(!registry.all("Classes").iter().any(|line| line.contains("my_file_explorer_here")));
 }
 
 #[test]

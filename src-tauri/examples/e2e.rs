@@ -3,10 +3,11 @@
 //! 표준 입력으로 `{id, window, cmd, args}`를 한 줄씩 받아 `{id, ok}`나 `{id, error}`로 답하고,
 //! 알림은 `{window, event, payload}`로, 새로 열린 창은 `{opened}`로 알린다.
 //! 글자가 아닌 답은 `{id, raw}`에 담는다. `{id, file, range}`는 그림과 영상을 달라는 것이다.
+//! `{id, again}`은 켜 둔 앱을 그 폴더나 빈 글자로 다시 실행한 것이다.
 //!
 //! 업데이트는 환경 변수 `EXPLORER_UPDATES`에 적힌 주소에 물어보고, `EXPLORER_UPDATE_KEY`로 서명을 확인한다.
 
-use my_file_explorer_lib::{configure, on_event, preview_reply, save_windows, App};
+use my_file_explorer_lib::{configure, on_event, preview_reply, reopen, save_windows, App};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
@@ -96,6 +97,10 @@ fn answer(handle: &AppHandle<MockRuntime>, line: &str) {
         let headers = json!({ "content-type": head("content-type"), "content-range": head("content-range") });
         let (status, raw) = (reply.status().as_u16(), base64(reply.body()));
         return say(&json!({ "id": id, "status": status, "headers": headers, "raw": raw }));
+    }
+    if let Some(folder) = asked["again"].as_str() {
+        reopen(handle, [folder.to_string()].into_iter());
+        return say(&json!({ "id": id, "ok": null }));
     }
     let window = handle.get_webview_window(asked["window"].as_str().unwrap_or_default());
     let result = window.ok_or_else(|| json!("창이 없습니다")).and_then(|window| {

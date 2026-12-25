@@ -1147,6 +1147,8 @@ pub enum CoreEvent {
     FolderSize(FolderSize),
     /// 옮기는 중에 마지막 창을 닫으려 함
     Closing,
+    /// 바탕화면이나 다른 프로그램에서 폴더를 열었음. `asked_folders`로 가져간다
+    Asked,
     /// 다른 창의 탭이 이 창의 탭 줄 위에 있음. 창의 왼쪽에서 잰 실제 픽셀이고, 벗어나면 비어 있다
     TabOver(Option<f64>),
     TabDrop(TabDrop),
