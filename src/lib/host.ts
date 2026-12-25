@@ -174,6 +174,14 @@ export const host = {
   elevateJob: (id: number) => ask<void>('elevate_job', { id }),
   dismissJob: (id: number) => invoke<void>('dismiss_job', { id }),
 
+  // 모아 두기
+  /** 새로 담은 수. 이미 담았거나 담아 둔 폴더의 안에 있는 것이면 세지 않는다. */
+  shelve: (paths: string[]) => ask<number>('shelve', { paths }),
+  unshelve: (paths: string[]) => invoke<void>('unshelve', { paths }),
+  /** 앱 밖에서 지워진 것을 뺀다. */
+  checkShelf: () => invoke<void>('check_shelf'),
+  sendShelf: (mode: TransferMode, dir: string) => ask<void>('send_shelf', { mode, dir }),
+
   // 프로젝트. 무엇을 실행할지는 핵심이 정하고, 여기서는 폴더와 만들 것만 고른다.
   projectAt: (path: string) => invoke<Project | null>('project_at', { path }),
   planBuild: (path: string, goal: BuildGoal) => invoke<BuildPlan>('plan_build', { path, goal }),

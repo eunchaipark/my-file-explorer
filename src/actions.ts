@@ -12,7 +12,7 @@ import { changeSettings, connectionOf, core, diskOf, isFavorite, isRemote, useCo
 import { onRenamed, readDir, useDirs } from './state/dirs';
 import { chosenOne, isBeside, isNarrow, usePanel } from './state/panel';
 import { startMeasuring } from './state/places';
-import { closePreview } from './state/preview';
+import { closePreview, isPreviewing } from './state/preview';
 import { shownList } from './state/shown';
 import {
   activateTab, activePane, activeTab, focusPane, fold, folder, folderOf, go, goUp, isBesides, isListed, lineOf, openTab, parentPlace, pathOf,
@@ -294,7 +294,7 @@ export function download(paths: string[]) {
 }
 
 /** 바꾸는 일을 할 수 없게 연결한 곳인지 */
-export const isLocked = (path: string) => connectionOf(core(), path)?.readOnly ?? false;
+export const isLocked = (path: string, state = core()) => connectionOf(state, path)?.readOnly ?? false;
 
 /** 다른 컴퓨터에 있는 것은 경로가 아니라 주소라고 부른다. */
 export const isAddress = (path: string) => {
@@ -373,15 +373,59 @@ export function transfer(mode: TransferMode, paths: string[], dir: string) {
   if (paths.length) void host.transfer(mode, outermost(paths), dir).catch(report);
 }
 
-export function chooseFolder(mode: TransferMode, paths: string[]) {
-  openDialog({
-    kind: 'pickFolder',
-    title: mode === 'move' ? '어디로 이동할까요?' : '어디에 복사할까요?',
-    action: mode === 'move' ? '이동' : '복사',
-    start: folderOf(activePane()),
-    done: (dir) => transfer(mode, paths, dir),
-  });
+export const chooseFolder = (mode: TransferMode, paths: string[], done = (dir: string) => transfer(mode, paths, dir)) => openDialog({
+  kind: 'pickFolder',
+  title: mode === 'move' ? '어디로 이동할까요?' : '어디에 복사할까요?',
+  action: mode === 'move' ? '이동' : '복사',
+  start: folderOf(activePane()),
+  done,
+});
+
+// ── 모아 두기 ─────────────────────────────────────────────────
+
+/** 모두 이미 담은 것인지 */
+export function isShelved(chosen: string[], { shelf } = core()): boolean {
+  const all = new Set(shelf.map((entry) => pathKey(entry.path)));
+  return all.size > 0 && chosen.length > 0 && outermost(chosen).every((path) => all.has(pathKey(path)));
 }
+
+export const unshelve = (paths: string[]) => void host.unshelve(paths).catch(report);
+
+/** 담는다. 파일은 제자리에 있다. 담았으면 참 */
+export async function shelve(paths: string[]): Promise<boolean> {
+  if (!paths.length) return false;
+  try {
+    if (await host.shelve(outermost(paths))) return true;
+    notify('모아 둔 폴더에 이미 들어 있습니다');
+  } catch (error) {
+    report(error);
+  }
+  return false;
+}
+
+/** 고른 것을 담는다. 모두 이미 담은 것이면 뺀다. */
+export async function toggleShelf(chosen: string[]) {
+  const added = !isShelved(chosen);
+  if (!added) unshelve(outermost(chosen));
+  // 크게 미리 보는 동안에는 아래의 막대가 없으므로 말로 알린다.
+  if ((!added || (await shelve(chosen))) && isPreviewing()) notify(added ? '모아 두었습니다' : '모아 둔 것에서 뺐습니다');
+}
+
+/** 모아 둔 것을 모두 보낸다. 간 것은 목록에서 빠지고, 가지 못한 것은 남는다. */
+export const sendShelf = (mode: TransferMode, dir: string) => void host.sendShelf(mode, dir).catch(report);
+export const chooseForShelf = (mode: TransferMode) => chooseFolder(mode, [], (dir) => sendShelf(mode, dir));
+
+export async function clearShelf() {
+  const paths = core().shelf.map((entry) => entry.path);
+  try {
+    await host.unshelve(paths);
+    notify('모아 둔 것을 비웠습니다', { label: '실행 취소', run: () => void shelve(paths) });
+  } catch (error) {
+    report(error);
+  }
+}
+
+export const checkShelf = () => void (core().shelf.length > 0 && host.checkShelf().catch(() => {}));
 
 /** 클립보드에 글자를 넣는다. */
 export async function putText(text: string) {

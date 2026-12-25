@@ -87,6 +87,9 @@
 }
 .row[data-cut] > :not(.check) { opacity: 0.5; }
 .row[data-hidden] :is(.name, svg, img) { opacity: 0.6; }
+/* 모아 둔 것의 표시 */
+.shelved { display: flex; flex: none; animation: appear var(--t-move); }
+.list:is([data-mode="medium"], [data-mode="large"], [data-mode="extraLarge"]) .shelved { position: absolute; top: 8px; right: 8px; }
 .cell { min-width: 0; padding-right: var(--s-12); overflow: hidden; color: var(--text-secondary); font-size: var(--f-12); text-overflow: ellipsis; white-space: nowrap; }
 .cell[data-end] { padding-right: 0; text-align: right; }
 

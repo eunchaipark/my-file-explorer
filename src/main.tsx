@@ -10,6 +10,7 @@ import './styles/overlay.css';
 import './styles/preview.css';
 
 import { createRoot } from 'react-dom/client';
+import { checkShelf } from './actions';
 import { App } from './App';
 import { Ghost } from './components/Ghost';
 import { forgetDrag, listenOutsideDrops, wasDrag } from './drag';
@@ -53,6 +54,7 @@ async function start() {
   requestIdleCallback(() => {
     setStage();
     askAhead();
+    checkShelf();
   }, { timeout: 2000 });
   if (boot.updated) notify(`${boot.update.version} 버전으로 업데이트했습니다`);
 }

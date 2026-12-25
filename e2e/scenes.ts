@@ -2,7 +2,7 @@
 
 import { expect, type Page } from '@playwright/test';
 import type { AppError, Boot, BuildProgress, Conflict, Job } from '../src/bindings/core';
-import { APP, CONNECTIONS, HOME, KINDS, LONG, LONG_APP, LONGS, NEWER, NOW, PHOTOS, PICTURES, planOf, projectAt, SITE } from './sample';
+import { APP, CONNECTIONS, entriesOf, HOME, KINDS, LONG, LONG_APP, LONGS, NEWER, NOW, PHOTOS, PICTURES, planOf, projectAt, SITE } from './sample';
 import { problem, row } from './windows';
 
 const visit = (path: string | null, kind = 'folder', open: string[] = []) =>
@@ -23,6 +23,9 @@ const brief = (path: string, name: string, size: number, modified: number) => ({
 const conflict = (id: number, name: string): Conflict => ({
   id, source: brief(`${HOME}\\Downloads`, name, 9_900_000, NOW), target: brief(`${HOME}\\Documents\\${LONG}`, name, 1_023_000, NOW - 9e9), canReplace: true,
 });
+
+/** 모아 둔 것. 보고 있는 폴더의 것과 다른 폴더의 것 */
+const SHELF = [...entriesOf(`${HOME}\\Documents`).slice(0, 3), ...entriesOf(LONGS).slice(0, 14)];
 
 export interface Scene {
   boot?: Partial<Boot>;
@@ -215,6 +218,21 @@ export const SCENES: Record<string, Scene> = {
     await page.getByRole('button', { name: '폴더 등록' }).click();
     await page.getByLabel('폴더', { exact: true }).fill(`${HOME}\\Documents`);
     await expect(page.locator('.picker-list')).toContainText('고객 만족도');
+  } },
+  '모아 둔 것': { boot: { ...open(`${HOME}\\Documents`), shelf: SHELF, jobs: [job({})] }, act: (page) => expect(page.locator('.shelved').first()).toBeVisible() },
+  '아이콘으로 본 모아 둔 것': { boot: { ...open(`${HOME}\\Documents`), shelf: SHELF }, act: view(3) },
+  '타일로 본 모아 둔 것': { boot: { ...open(`${HOME}\\Documents`), shelf: SHELF }, act: view(7) },
+  '모아 둔 것과 고른 것': { boot: { ...open(`${HOME}\\Documents`), shelf: SHELF, jobs: [job({})] }, act: (page) => page.keyboard.press('Control+a') },
+  '펼친 모아 둔 것': { boot: { ...open(`${HOME}\\Documents`), shelf: SHELF }, act: async (page) => {
+    await page.getByRole('button', { name: '모아 둔 것' }).click();
+    await expect(page.getByRole('dialog', { name: '모아 둔 것' })).toBeVisible();
+  } },
+  '끌어서 모아 두기': { boot: { ...open(`${HOME}\\Documents`), shelf: SHELF, jobs: [job({})] }, act: async (page) => {
+    const box = (await page.locator('.row').nth(3).locator('.name').boundingBox())!;
+    await page.mouse.move(box.x + 8, box.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 40, box.y + 40, { steps: 4 });
+    await expect(page.locator('.shelf-zone')).toBeVisible();
   } },
   '설정': { boot: open(SITE), act: setting },
   '한꺼번에 이름 변경': { boot: open(`${HOME}\\Documents`), act: async (page) => {

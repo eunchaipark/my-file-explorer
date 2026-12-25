@@ -4,7 +4,7 @@ import {
   AppWindow, Archive, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpDown, Calculator, Check, ChevronDown, ChevronsDownUp,
   ChevronsUpDown, ChevronUp,
   ClipboardPaste, Columns2, Copy, CopyPlus, Download, ExternalLink,
-  FileSymlink, FilePlus, FolderInput, FolderOpen, FolderPlus, Group, History, Image, LayoutGrid, Link, ListChecks, Network,
+  FileSymlink, FilePlus, FolderInput, FolderOpen, FolderPlus, Group, History, Image, Inbox, LayoutGrid, Link, ListChecks, Network,
   PanelRightClose, Pencil, Pin, PinOff, Plus, RefreshCw, RotateCcw, Rows3, Scissors, Settings2, ShieldCheck, SlidersHorizontal,
   Package, ScrollText, Smartphone, SquareTerminal, Star, StarOff, Store, Trash2, Undo2, Unplug, X, Ellipsis, Eye, EyeOff, ZoomIn, ZoomOut,
 } from 'lucide-react';
@@ -56,7 +56,7 @@ const favoriteItem = (path: string): MenuItem =>
     : { label: '즐겨찾기 등록', icon: Star, run: () => act.toggleFavorite(path) };
 
 /** 보기 전용으로 연결한 곳의 것인지. 그러면 바꾸는 일은 메뉴에 내지 않는다. */
-const locked = (paths: string[]) => paths.some(act.isLocked);
+const locked = (paths: string[]) => paths.some((path) => act.isLocked(path));
 
 const cutAndCopy = (paths: string[]): (MenuItem | false)[] => [
   !locked(paths) && { label: '잘라내기', icon: Scissors, keys: 'Ctrl+X', run: () => act.copyFiles(paths, true) },
@@ -144,6 +144,10 @@ const renameItem = (pane: Pane, paths: string[]): MenuItem | false => !locked(pa
   label: paths.length > 1 ? '이름 한꺼번에 변경' : '이름 변경', icon: Pencil, keys: 'F2', run: () => void act.renameSelected(pane),
 };
 
+const shelfItem = (paths: string[]): MenuItem => ({
+  label: act.isShelved(paths) ? '모아 둔 것에서 빼기' : '모아 두기', icon: Inbox, keys: 'Ctrl+B', run: () => void act.toggleShelf(paths),
+});
+
 const wrapItem = (paths: string[]): MenuItem | false => !locked(paths) && {
   label: '고른 것으로 새 폴더', icon: FolderInput, keys: 'Ctrl+G', run: () => void act.newFolderWith(paths),
 };
@@ -198,7 +202,7 @@ async function fileMenu(pane: Pane, entry: Entry, at: At) {
     core().onWindows && program?.others,
     tabs.isScattered(pane) && { label: '들어 있는 폴더 열기', icon: FolderOpen, run: () => act.revealIn(pane.id, entry.path) },
     '-',
-    download(paths), ...cutAndCopy(paths), move, copyPath(paths), renameItem(pane, paths), wrapItem(paths),
+    download(paths), ...cutAndCopy(paths), move, shelfItem(paths), copyPath(paths), renameItem(pane, paths), wrapItem(paths),
     '-',
     trashItem(paths), properties(paths),
     '-',
@@ -233,7 +237,7 @@ async function folderMenu(pane: Pane, entry: Entry, at: At) {
     !locked(paths) && {
       label: '붙여넣기', icon: ClipboardPaste, keys: 'Ctrl+V', disabled: !act.canPaste(), run: () => void act.pasteInto(entry.path),
     },
-    move, copyPath(paths), renameItem(pane, paths), wrapItem(paths),
+    move, shelfItem(paths), copyPath(paths), renameItem(pane, paths), wrapItem(paths),
     '-',
     trashItem(paths), properties(paths),
     '-',
@@ -246,7 +250,7 @@ async function manyMenu(pane: Pane, entries: Entry[], at: At) {
   return menu(
     { label: '모두 열기', icon: ExternalLink, keys: 'Enter', run: () => void act.openEntries(pane.id, entries) },
     '-',
-    download(paths), ...cutAndCopy(paths), await elsewhere(paths), wrapItem(paths), copyPath(paths), renameItem(pane, paths),
+    download(paths), ...cutAndCopy(paths), await elsewhere(paths), shelfItem(paths), wrapItem(paths), copyPath(paths), renameItem(pane, paths),
     '-',
     trashItem(paths), properties(paths),
     '-',
@@ -493,7 +497,7 @@ export function openPreviewMenu(at: At, target?: Element) {
     (here === null || !samePath(here, parentOf(path) ?? '')) && {
       label: '들어 있는 폴더 열기', icon: FolderOpen, run: () => act.revealIn(pane.id, path),
     },
-    copyPath([path]), properties([path]),
+    shelfItem([path]), copyPath([path]), properties([path]),
     '-',
     { label: '새로 고침', icon: RefreshCw, keys: 'F5', run: () => refresh(tabs.placeOf(pane)) },
     { label: '미리보기 닫기', icon: X, keys: 'Space', run: closePreview },
@@ -643,7 +647,7 @@ export async function openRecentMenu(paneId: string, item: RecentItem, at: At) {
     { label: '들어 있는 폴더 열기', icon: FolderOpen, run: () => act.revealIn(paneId, item.path) },
     '-',
     { label: '복사', icon: Copy, run: () => act.copyFiles([item.path], false) },
-    move, copyPath([item.path]),
+    move, shelfItem([item.path]), copyPath([item.path]),
     '-',
     { label: '최근 파일에서 빼기', icon: X, run: () => void host.hideRecent(item.path).catch(report) },
     {

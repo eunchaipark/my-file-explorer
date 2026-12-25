@@ -1,22 +1,25 @@
-import { Copy, Download, FolderOpen, Pause, Pencil, Play, RotateCcw, Scissors, Trash2, X } from 'lucide-react';
-import { useEffect, useSyncExternalStore } from 'react';
+import { Copy, Download, FolderInput, FolderOpen, Inbox, Pause, Pencil, Play, RotateCcw, Scissors, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import * as act from '../actions';
 import type { BuildProgress, Job } from '../bindings/core';
 import { showResults } from '../build';
+import { useDrag } from '../drag';
 import { object, quoted, remaining, spent } from '../lib/format';
 import { host } from '../lib/host';
 import { doing } from '../lib/messages';
-import { sinkAway } from '../lib/motion';
+import { sinkAway, useSlide } from '../lib/motion';
 import { parentOf } from '../lib/paths';
 import { GOALS, madeName, warningFor } from '../lib/projects';
 import { openMoveMenu } from '../menus';
 import { connectionOf, isRemote, useCore } from '../state/core';
+import { grow, useScale } from '../state/scale';
 import { activePane, isListed, placeOf, previewed, setSelection, useTabs, type Pane } from '../state/tabs';
 import { openDialog, report, useUi } from '../state/ui';
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { Fold } from './Fold';
 import { Bar, Button, IconButton, Name, useElapsed } from './parts';
+import { Shelf, ShelfZone } from './Shelf';
 
 const isOver = (job: Job) => job.phase === 'done' || job.phase === 'cancelled';
 
@@ -30,11 +33,14 @@ const useMany = () =>
     return pane && !['home', 'network'].includes(placeOf(pane).kind) && pane.selected.size > 1 ? pane : null;
   });
 
-/** 아래 도구막대가 떠 있는지. 목록은 그만큼 자리를 더 둔다. */
-export function useDocked() {
+/** 아래에 떠 있는 막대가 마지막 줄을 가리지 않게 남길 높이 */
+export function useDockRoom(): number {
   const jobs = useJobs().length > 0;
   const many = useMany() !== null;
-  return jobs || many;
+  const shelf = useCore((state) => state.shelf.length > 0);
+  const scale = useScale((state) => state.value);
+  const pills = Number(jobs) + Number(many) + Number(shelf);
+  return pills ? 24 + pills * grow(28, 20, scale) : 0;
 }
 
 /** 크게 미리 보는 중에 그 형식의 도구막대가 들어올 자리 */
@@ -45,12 +51,20 @@ export function Dock() {
   const jobs = useJobs();
   const many = useMany();
   const previewing = useTabs((state) => previewed(state) !== null);
+  const holds = useCore((state) => state.shelf.length > 0);
+  // 끄는 동안에는 버튼을 누를 수 없으므로 담을 자리가 대신 나온다.
+  const dragging = useDrag(({ payload, outside }) => payload?.kind === 'files' && !payload.shelf && !outside);
+  // 아래에 새 막대가 나오면 위에 있던 것들이 자리를 비켜 올라간다.
+  const dock = useRef<HTMLDivElement>(null);
+  useSlide(dock, '.pill, .toast', [jobs.length > 0, previewing, dragging, holds, many !== null].join());
   return (
-    <div className="dock" data-low={previewing || undefined}>
+    <div ref={dock} className="dock" data-low={previewing || undefined}>
       <ToastView />
       {jobs.length > 0 && <Jobs jobs={jobs} />}
       <div ref={setSlot} className="dock-slot" />
-      {many && !previewing && <Tools pane={many} />}
+      {!previewing && dragging && <ShelfZone />}
+      {!previewing && !dragging && holds && <Shelf small={many !== null} />}
+      {!previewing && !dragging && many && <Tools pane={many} />}
     </div>
   );
 }
@@ -181,8 +195,16 @@ function Tools({ pane }: { pane: Pane }) {
   const paths = [...pane.selected];
   const connection = useCore((state) => connectionOf(state, paths[0]!));
   const locked = connection?.readOnly === true;
-  const tool = (label: string, Icon: typeof Copy, run: (event: React.MouseEvent<HTMLElement>) => void) => (
-    <button type="button" className="button" aria-label={label} data-tip={label} onClick={run}>
+  const shelf = useCore((state) => state.shelf);
+  const shelved = useMemo(() => act.isShelved([...pane.selected]), [shelf, pane.selected]);
+  const tool = (
+    label: string, Icon: typeof Copy, run: (event: React.MouseEvent<HTMLElement>) => void,
+    { keys, on, plain }: { keys?: string; on?: boolean; plain?: boolean } = {},
+  ) => (
+    <button
+      type="button" className="button" aria-label={label} aria-pressed={on} data-plain={plain || undefined}
+      data-tip={keys ? `${label} (${keys})` : label} onClick={run}
+    >
       <Icon size={16} strokeWidth={1.5} /><span>{label}</span>
     </button>
   );
@@ -196,12 +218,14 @@ function Tools({ pane }: { pane: Pane }) {
       ) : (
         <>
           {connection && tool('내려받기', Download, () => act.download(paths))}
-          {!locked && tool('잘라내기', Scissors, () => act.copyFiles(paths, true))}
-          {tool('복사', Copy, () => act.copyFiles(paths, false))}
+          {!locked && tool('잘라내기', Scissors, () => act.copyFiles(paths, true), { plain: true })}
+          {tool('복사', Copy, () => act.copyFiles(paths, false), { plain: true })}
           {!locked && tool('다른 폴더로', FolderOpen, (event) => {
             const { x, y, width, height } = event.currentTarget.getBoundingClientRect();
             void openMoveMenu(paths, { x, y, width, height });
           })}
+          {tool('모아 두기', Inbox, () => void act.toggleShelf(paths), { keys: 'Ctrl+B', on: shelved })}
+          {!locked && tool('새 폴더로', FolderInput, () => void act.newFolderWith(paths), { keys: 'Ctrl+G' })}
           {!locked && tool('이름 변경', Pencil, () => void act.renameSelected(pane))}
           {!locked && tool(paths.some(isRemote) ? '삭제' : '휴지통으로 이동', Trash2, () => act.trashFiles(paths))}
         </>

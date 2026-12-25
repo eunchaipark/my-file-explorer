@@ -26,7 +26,7 @@ import {
 } from '../state/tabs';
 import { closeMenu, openMenu, useUi, type At } from '../state/ui';
 import { ColumnHeader } from './ColumnHeader';
-import { useDocked } from './Dock';
+import { useDockRoom } from './Dock';
 import { FileRow, type LabelFit, type ListColumn } from './FileRow';
 import { takeLeft, useAnchor, type Pointed } from './useAnchor';
 import { useCurtain } from './useCurtain';
@@ -136,7 +136,7 @@ export function FileList(props: FileListProps) {
   const singleClick = useCore((state) => state.settings.singleClick);
   const clipboard = useCore((state) => state.clipboard);
   const renaming = useUi((state) => (state.renaming?.pane === pane.id ? state.renaming.path : null));
-  const docked = useDocked();
+  const below = Math.max(useDockRoom(), 8);
   const [marquee, setMarquee] = useState<Box | null>(null);
 
   // 이름을 쳐서 거르는 동안에는 접어 둔 묶음에 있는 것도 보여 준다.
@@ -146,6 +146,8 @@ export function FileList(props: FileListProps) {
   const entries = useMemo(() => (groups.length === 1 ? groups[0]!.entries : groups.flatMap((group) => group.entries)), [groups]);
   const indexOf = useMemo(() => new Map(entries.map((entry, i) => [entry.path, i])), [entries]);
   const cut = useMemo(() => new Set(clipboard.cut ? clipboard.paths.map(pathKey) : []), [clipboard]);
+  const shelf = useCore((state) => state.shelf);
+  const shelved = useMemo(() => new Set(shelf.map((entry) => pathKey(entry.path))), [shelf]);
 
   const header = (view.mode === 'details' || view.mode === 'tree') && props.onSort !== undefined;
   const bar = grow(28, 20, scale);
@@ -189,7 +191,6 @@ export function FileList(props: FileListProps) {
   };
 
   const total = layout.starts.at(-1)!;
-  const below = docked ? 72 : 8;
   const farthest = Math.max(layout.sideways ? total + EDGE * 2 - width : top + total + below - height, 0);
   const placed = useRef(false);
   const pointed = useRef<Pointed | null>(null);
@@ -203,7 +204,7 @@ export function FileList(props: FileListProps) {
   const [start] = useState(() => (current ? scrollOf(pane.id) : 0));
   const side = layout.sideways ? 'scrollLeft' : 'scrollTop';
   const long: Long = { starts: layout.starts, lead: sight.lead, room: width && (layout.sideways ? width : height), most: farthest };
-  const tail = layout.sideways ? EDGE : docked ? 72 : 8;
+  const tail = layout.sideways ? EDGE : below;
   const look = useRef<(at: number) => void>(() => {});
   /** 펼친 폴더의 안을 보고 있으면, 위에 붙어 있을 폴더들의 줄 */
   const pinnedOver = (first: number) => {
@@ -628,7 +629,7 @@ export function FileList(props: FileListProps) {
             long={long} from={start} to={target} look={look} over={pinnedOver}
             draw={(index) => (
               <StripView
-                key={keyOf(index)} {...{ layout, entries, pane, cut, renaming, step, index }} nodes={tree?.nodes} columns={shownColumns} label={labelFit}
+                key={keyOf(index)} {...{ layout, entries, pane, cut, shelved, renaming, step, index }} nodes={tree?.nodes} columns={shownColumns} label={labelFit}
                 checkbox={checkboxes} start={layout.starts[index]! + (layout.sideways ? EDGE : 0)} under={underOf(layout.strips[index]!)} roof={roof - bar}
                 across={ACROSS.has(view.mode) ? width - layout.edge * 2 : 0}
               />
@@ -692,12 +693,13 @@ interface StripProps {
   columns: ListColumn[];
   label: LabelFit;
   cut: Set<string>;
+  shelved: Set<string>;
   renaming: string | null;
   checkbox: boolean;
 }
 
 const StripView = memo(function StripView(props: StripProps) {
-  const { layout, index, start, across, under, roof, entries, nodes, step, pane, columns, label, cut, renaming, checkbox } = props;
+  const { layout, index, start, across, under, roof, entries, nodes, step, pane, columns, label, cut, shelved, renaming, checkbox } = props;
   const strip = layout.strips[index]!;
   const inside = (
     <>
@@ -714,6 +716,7 @@ const StripView = memo(function StripView(props: StripProps) {
           selected={(step?.current ?? true) && pane.selected.has(entry.path)}
           cursor={(step?.current ?? true) && pane.cursor === entry.path}
           cut={cut.size > 0 && cut.has(pathKey(entry.path))}
+          shelved={shelved.size > 0 && shelved.has(pathKey(entry.path))}
           renaming={renaming === entry.path}
           checkbox={checkbox}
           node={nodes?.get(entry.path)}

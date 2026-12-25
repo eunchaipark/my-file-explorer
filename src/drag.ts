@@ -20,7 +20,8 @@ import * as tabs from './state/tabs';
 import { report } from './state/ui';
 
 export type Payload =
-  | { kind: 'files'; paths: string[]; allFolders: boolean; name: string; icon: Icon; byRight: boolean }
+  /** `shelf`이면 모아 둔 것을 통째로 끄는 것이다. */
+  | { kind: 'files'; paths: string[]; allFolders: boolean; name: string; icon: Icon; byRight: boolean; shelf?: boolean }
   | { kind: 'place'; place: tabs.Place; name: string; icon: Icon; favorite?: Favorite; connection?: Connection }
   | { kind: 'tab'; id: string; name: string; icon: Icon };
 
@@ -48,6 +49,8 @@ type Target =
   /** `lit`은 짙게 할 것. 트리에서는 폴더와 그 안의 것이 함께 짙어진다. */
   | { kind: 'folder'; path: string; name: string | null; element: Element; lit?: Element[]; open: (() => void) | null }
   | { kind: 'trash'; element: Element }
+  /** 아래에 나오는, 모아 둘 자리 */
+  | { kind: 'shelf'; element: Element }
   /** 탭 줄의 `at`번째 자리. 머무르면 그 자리에 있는 탭(`over`)이 열린다. */
   | { kind: 'strip'; at: number; over?: { element: Element; open: () => void } }
   | { kind: 'window'; element: Element }
@@ -133,6 +136,8 @@ function targetAt(payload: Payload, x: number, y: number): Target | null {
   if (away) return { kind: 'window', element: away };
   const trash = closest('trash');
   if (trash) return { kind: 'trash', element: trash };
+  const shelf = closest('shelf');
+  if (shelf) return { kind: 'shelf', element: shelf };
   const tab = closest('tab');
   if (tab) {
     const id = value(tab, 'tab');
@@ -149,7 +154,7 @@ function targetAt(payload: Payload, x: number, y: number): Target | null {
     }
     return { kind: 'folder', path: path ?? '', name: null, ...over };
   }
-  if (closest('strip')) return { kind: 'strip', at: newTabAt(x) };
+  if (closest('strip')) return payload.shelf ? null : { kind: 'strip', at: newTabAt(x) };
   const dir = closest('dir');
   if (dir) {
     const path = value(dir, 'dir');
@@ -212,12 +217,13 @@ function update(x: number, y: number) {
   let text = payload.name;
   if (payload.kind === 'files') {
     const count = `${payload.paths.length}개`;
-    if (payload.paths.length > 1) text = `${count} 선택`;
+    if (payload.paths.length > 1 && !payload.shelf) text = `${count} 선택`;
     if (next?.kind === 'folder') {
       const action = next.path ? actionFor(payload, next.path) : null;
       if (action) text = `${count} ${VERB[action]} · ${next.name ?? placeName(core(), next.path)}`;
       else next = null;
     } else if (next?.kind === 'trash') text = `${count} ${payload.paths.some(isRemote) ? '삭제' : '휴지통으로 이동'}`;
+    else if (next?.kind === 'shelf') text = `${count} 모아 두기`;
   }
   if (next?.kind === 'favorite' && !(payload.kind === 'place' && payload.favorite)) text = '즐겨찾기에 등록';
   if (next?.kind === 'window') text = '새 창으로 열기';
@@ -307,11 +313,14 @@ function dropFiles(payload: Payload & { kind: 'files' }, to: Target, at: { x: nu
       const action = actionFor(payload, to.path);
       if (action === 'menu') openDropMenu(paths, to.path, at);
       else if (action === 'link') void act.makeLinks(paths, to.path);
+      else if (action && payload.shelf) act.sendShelf(action, to.path);
       else if (action) act.transfer(action, paths, to.path);
       return;
     }
     case 'trash':
       return act.trashFiles(paths);
+    case 'shelf':
+      return void act.shelve(paths);
     case 'favorite':
       paths.forEach((path, i) => void act.addFavorite(path, to.at + i));
       return;

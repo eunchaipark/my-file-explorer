@@ -106,9 +106,36 @@
   pointer-events: auto;
 }
 .pill[data-tools] { gap: 4px; padding-left: 8px; }
-.pill[data-tools] .button { min-height: var(--h-control); padding: 0 var(--s-8); background: none; font-weight: 400; white-space: nowrap; }
-.pill[data-tools] .button:hover { background: var(--bg-hover); }
-.pill[data-tools] .button > svg { color: var(--text-secondary); }
+.pill:is([data-tools], .shelf) .button { min-height: var(--h-control); padding: 0 var(--s-8); background: none; font-weight: 400; white-space: nowrap; }
+.pill:is([data-tools], .shelf) .button:hover:not(:disabled) { background: var(--bg-hover); }
+.pill:is([data-tools], .shelf) .button > svg { color: var(--text-secondary); }
+.pill[data-tools] .button[aria-pressed="true"] { background: var(--accent-soft); }
+.pill[data-tools] .button[aria-pressed="true"] > svg { color: var(--accent); }
+/* 모아 둔 것. 여러 개를 고르면 수만 남고 자리를 비켜 준다. */
+.shelf { padding: 4px; }
+.shelf-open { gap: 0; cursor: grab; }
+.shelf-open > b { min-width: 1.2rem; margin: 0 2px 0 var(--s-8); font-weight: 600; font-variant-numeric: tabular-nums; }
+.shelf-open > svg:last-child { transition: rotate var(--t-move) var(--ease); }
+.shelf-open[data-state="open"] > svg:last-child { rotate: 180deg; }
+.slip { display: grid; grid-template-columns: 1fr; transition: grid-template-columns var(--t-move) var(--ease), opacity var(--t-move) var(--ease); }
+.slip[data-shut] { grid-template-columns: 0fr; opacity: 0; }
+.slip > span { min-width: 0; overflow: clip; overflow-clip-margin: 2px; }
+.slip > span > span { display: flex; align-items: center; gap: 4px; width: max-content; }
+.shelf-open .slip > span > span { padding-left: var(--s-8); }
+.shelf-zone { gap: var(--s-8); padding: 4px 24px; color: var(--text-secondary); font-weight: 500; transition: background var(--t-hover), color var(--t-hover), scale var(--t-hover) var(--ease-out); }
+.shelf-zone[data-over] { background: color-mix(in srgb, var(--accent) 14%, var(--bg-surface)); color: var(--text-primary); scale: 1.06; }
+.shelf-sheet { display: flex; flex-direction: column; width: calc(40px + 38rem); max-width: calc(100vw - 16px); max-height: min(var(--radix-popover-content-available-height), 20px + 42rem); }
+.shelf-sheet:focus-visible { outline: none; }
+.shelf-sheet > ul { flex: 1; min-height: 0; margin: 0; padding: 0; overflow: hidden auto; list-style: none; }
+.shelf-sheet li { display: flex; align-items: center; gap: 4px; min-height: var(--h-control); padding-right: 4px; border-radius: var(--radius-sm); transition: background var(--t-hover); }
+.shelf-sheet li:not(.shelf-rest):hover { background: var(--bg-hover); }
+.shelf-line { display: flex; flex: 1; align-self: stretch; align-items: center; gap: var(--s-8); min-width: 0; padding-left: var(--s-8); border-radius: inherit; }
+.shelf-line > svg, .shelf-line > img { flex: none; }
+.shelf-line > small { flex: 0 1 auto; max-width: 45%; margin-left: auto; padding-left: var(--s-8); color: var(--text-secondary); font-size: var(--f-12); }
+.shelf-rest { justify-content: center; color: var(--text-secondary); font-size: var(--f-12); }
+.shelf-sheet > footer { display: flex; flex: none; flex-wrap: wrap; gap: 4px; margin-top: 4px; padding: var(--s-8) 4px 4px; border-top: 1px solid var(--border); }
+.shelf-sheet > footer .button { min-height: var(--h-menu); padding: 0 var(--s-8); font-size: var(--f-12); white-space: nowrap; }
+.shelf-sheet > footer .button:last-child { margin-left: auto; }
 .jobs { flex-direction: column; align-items: stretch; width: min(100%, 44rem); }
 .jobs[data-one] { width: auto; }
 .job { display: flex; align-items: center; gap: var(--s-12); min-width: 0; min-height: 32px; }
@@ -128,7 +155,11 @@
 .build-text > small { display: block; color: var(--text-secondary); font-size: var(--f-11); }
 .build-text > small[data-warns] { color: var(--warning); }
 
-@container main (width < 64rem) { .pill[data-tools] .button > span { display: none; } }
+/* 자리가 모자라면 그림만으로 알아보기 쉬운 것부터 글자를 뺀다. */
+@container main (width < 80rem) { .pill[data-tools] .button[data-plain] > span { display: none; } }
+@container main (width < 68rem) { .pill[data-tools] .button > span { display: none; } }
+@container main (width < 48rem) { .shelf .button:not(.shelf-open) > span { display: none; } }
+@container main (width < 36rem) { .shelf-open .slip { display: none; } }
 @container main (width < 40rem) { .job > small { display: none; } }
 
 /* ── 알림과 툴팁 ─────────────────────────────────────────── */

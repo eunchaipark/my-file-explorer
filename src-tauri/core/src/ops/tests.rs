@@ -903,6 +903,12 @@ fn what_could_not_be_sent_stays_on_the_shelf() {
     lab.engine.cancel(id);
     assert_eq!(lab.engine.wait(id).phase, JobPhase::Cancelled);
     assert_eq!(lab.shelf(), ["C/묶음", "C/c.txt"]);
+
+    // 건너뛰기로 한 것은 가져오지 않기로 정한 것이라 더 묻지 않는다.
+    lab.engine.unshelve(&[lab.path("C/묶음")]);
+    let id = lab.engine.send_shelf("main", Mode::Move, lab.path("D")).unwrap();
+    lab.done(lab.answer(id, ConflictChoice::Skip).id);
+    assert!(lab.shelf().is_empty() && lab.path("C/c.txt").is_file());
 }
 
 #[test]

@@ -13,17 +13,19 @@ test('누른 곳에 맞는 우클릭 메뉴가 나온다', async ({ page }) => {
   await open(page, at(SITE));
   await row(page, '일정.xlsx').click({ button: 'right' });
   await expectMenu(page, [
-    '엑셀로 열기', '다른 프로그램', '잘라내기', '복사', '다른 폴더로', '경로 복사', '이름 변경', '고른 것으로 새 폴더', '휴지통으로 이동', '속성', 'Windows 메뉴',
+    '엑셀로 열기', '다른 프로그램', '잘라내기', '복사', '다른 폴더로', '모아 두기', '경로 복사', '이름 변경', '고른 것으로 새 폴더', '휴지통으로 이동', '속성', 'Windows 메뉴',
   ]);
   await row(page, '코드').click({ button: 'right' });
   await expectMenu(page, [
     '열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '즐겨찾기 등록', '터미널에서 열기', '크기 계산', '잘라내기', '복사', '붙여넣기',
-    '다른 폴더로', '경로 복사', '이름 변경', '고른 것으로 새 폴더', '휴지통으로 이동', '속성', 'Windows 메뉴',
+    '다른 폴더로', '모아 두기', '경로 복사', '이름 변경', '고른 것으로 새 폴더', '휴지통으로 이동', '속성', 'Windows 메뉴',
   ]);
   await row(page, '기획안.docx').click();
   await row(page, '일정.xlsx').click({ modifiers: ['Control'] });
   await row(page, '일정.xlsx').click({ button: 'right' });
-  await expectMenu(page, ['모두 열기', '잘라내기', '복사', '다른 폴더로', '고른 것으로 새 폴더', '경로 복사', '이름 한꺼번에 변경', '휴지통으로 이동', '속성', 'Windows 메뉴']);
+  await expectMenu(page, [
+    '모두 열기', '잘라내기', '복사', '다른 폴더로', '모아 두기', '고른 것으로 새 폴더', '경로 복사', '이름 한꺼번에 변경', '휴지통으로 이동', '속성', 'Windows 메뉴',
+  ]);
   await page.locator('.scroller').click({ button: 'right', position: { x: 300, y: 520 } });
   await expectMenu(page, ['새로 만들기', '붙여넣기', '실행 취소', '보기', '정렬', '묶어 보기', '새로 고침', '터미널에서 열기', '속성', 'Windows 메뉴']);
   await side(page, '작업 SSD').click({ button: 'right' });

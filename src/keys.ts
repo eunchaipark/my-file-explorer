@@ -1,4 +1,4 @@
-/** 단축키. 원래 탐색기와 같고 Alt+1~9, Alt+V, Ctrl+Shift+T, Ctrl+Shift+H만 더했다. 한글 입력 중에도 되도록 글자 대신 자리로 알아본다. */
+/** 단축키. 원래 탐색기와 같고 Alt+1~9, Alt+V, Ctrl+Shift+T, Ctrl+Shift+H, Ctrl+G, Ctrl+B만 더했다. 한글 입력 중에도 되도록 글자 대신 자리로 알아본다. */
 
 import * as act from './actions';
 import type { ViewMode } from './bindings/core';
@@ -96,6 +96,7 @@ const IN_LIST: Record<string, Run> = {
   'Shift+Delete': () => remove(true),
   'Ctrl+Shift+KeyN': () => dir() && void act.newFolder(act.insideOf(pane())!),
   'Ctrl+KeyG': () => dir() && void act.newFolderWith(paths()),
+  'Ctrl+KeyB': () => isTrash() || isNetwork() || void act.toggleShelf(paths()),
   Backspace: () => back(),
   Escape: () => {
     if (useUi.getState().panelOver) useUi.setState({ panelOver: false });
@@ -138,6 +139,7 @@ const IN_PREVIEW: Record<string, Run> = {
   'Ctrl+KeyC': () => useViewer.getState().viewer?.copy?.()?.(),
   'Ctrl+Insert': () => useViewer.getState().viewer?.copy?.()?.(),
   'Ctrl+KeyA': () => useViewer.getState().viewer?.selectAll?.(),
+  'Ctrl+KeyB': () => void act.toggleShelf([pane().cursor!]),
   'Shift+F10': () => previewMenu(),
   ContextMenu: () => previewMenu(),
 };

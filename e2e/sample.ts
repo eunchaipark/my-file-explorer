@@ -115,6 +115,8 @@ const FILES: Record<string, Entry[]> = {
     .concat(file(LONGS, '큰 그림.png', 60 * MB, day(2))),
 };
 
+export const entriesOf = (path: string): Entry[] => FILES[path]!;
+
 const DISKS: Disk[] = [
   { path: 'C:\\', name: '로컬 디스크 (C:)', kind: 'fixed', total: 494.4 * GB, free: 187.3 * GB, ready: true },
   { path: 'D:\\', name: '작업 SSD (D:)', kind: 'removable', total: 1000.9 * GB * 1.0231, free: 82.4 * GB, ready: true },

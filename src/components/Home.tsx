@@ -14,6 +14,7 @@ import { refreshHome, usePlaces } from '../state/places';
 import { registerList } from '../state/shown';
 import { folder, go, isShown, openTab, rememberScroll, scrollOf, searchDeep, setSelection, type Pane } from '../state/tabs';
 import { openDialog, type At } from '../state/ui';
+import { useDockRoom } from './Dock';
 import { Button, EntryName, FileIcon, IconButton, Segmented } from './parts';
 
 const at = (event: { clientX: number; clientY: number }): At => ({ x: event.clientX, y: event.clientY });
@@ -45,6 +46,7 @@ export function Home({ pane }: { pane: Pane }) {
   const typed = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const home = useRef<HTMLDivElement>(null);
+  const room = useDockRoom();
   useSoftChange(list, kind);
   usePassing(scroller, home, () => isShown(pane.id));
   useEffect(() => refreshHome(true), []);
@@ -97,7 +99,7 @@ export function Home({ pane }: { pane: Pane }) {
         onContextMenu={(event) => event.preventDefault()}
       >
         {recent && frequent && (
-          <div ref={home} className="home">
+          <div ref={home} className="home" style={room ? { paddingBottom: room } : undefined}>
             {noFavorites && !query && (
               <div className="home-start">
                 <p>자주 가는 폴더를 등록하면 여기서 바로 열 수 있습니다</p>

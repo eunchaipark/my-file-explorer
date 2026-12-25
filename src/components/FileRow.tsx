@@ -1,4 +1,4 @@
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Inbox } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { renameEntry, startRename } from '../actions';
 import type { Entry, SortKey, ViewMode } from '../bindings/core';
@@ -47,6 +47,8 @@ interface Props {
   selected: boolean;
   cursor: boolean;
   cut: boolean;
+  /** 모아 두었는지 */
+  shelved: boolean;
   renaming: boolean;
   checkbox: boolean;
   /** 트리에서의 자리. 트리가 아니거나 맨 바깥의 파일이면 없다. */
@@ -72,12 +74,13 @@ function sameRow(before: Props, after: Props): boolean {
 }
 
 export const FileRow = memo(function FileRow(props: Props) {
-  const { entry, index, pane, mode, columns, label, selected, cursor, cut, renaming, checkbox, node, passed } = props;
+  const { entry, index, pane, mode, columns, label, selected, cursor, cut, shelved, renaming, checkbox, node, passed } = props;
   const check = checkbox && <span data-check><CheckBox checked={selected} /></span>;
   const sizes = PICTURE[mode];
   const icon = !sizes && <FileIcon entry={entry} />;
   const picture = sizes && <Picture entry={entry} box={sizes[0]} icon={sizes[1]} />;
-  const name = renaming ? <RenameField entry={entry} pane={pane} index={index} /> : <EntryName entry={entry} />;
+  const mark = shelved && <span className="shelved" data-tip="모아 둔 것"><Inbox size={14} strokeWidth={1.5} /></span>;
+  const name = renaming ? <RenameField entry={entry} pane={pane} index={index} /> : <><EntryName entry={entry} />{mark}</>;
   const grip = (inside: ReactNode) => <span className="grip" data-grip={renaming ? undefined : ''}>{inside}</span>;
 
   const tree = mode === 'tree';
@@ -130,7 +133,7 @@ export const FileRow = memo(function FileRow(props: Props) {
         return (
           <>
             {check}{picture}
-            {renaming ? name : <GridName entry={entry} label={label} />}
+            {renaming ? name : <><GridName entry={entry} label={label} />{mark}</>}
           </>
         );
     }
