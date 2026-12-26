@@ -55,6 +55,8 @@ jobs:
         with:
           workspaces: src-tauri
       - run: cargo test --manifest-path src-tauri/Cargo.toml -p explorer-core
+      - name: 파일 1,000개를 옮기고, 지우고, 되돌리는 데 걸리는 시간
+        run: cargo test --manifest-path src-tauri/Cargo.toml -p explorer-core --lib -- --ignored --nocapture many_files
 
   release:
     name: 배포
