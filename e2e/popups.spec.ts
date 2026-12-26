@@ -196,6 +196,8 @@ test('적은 것이 없는 창은 바깥을 누르면 닫히고, 적던 것이 �
   const connect = page.getByRole('dialog', { name: '주소 연결' });
   await page.getByRole('button', { name: '주소 연결' }).click();
   await expect(connect).toBeVisible();
+  // 창은 나온 다음부터 바깥을 누르는지 듣는다. 빠른 컴퓨터에서는 시험이 그보다 먼저 누른다.
+  await app.settled();
   await page.mouse.click(40, 700);
   await expect(connect).toHaveCount(0);
   await page.getByRole('button', { name: '주소 연결' }).click();

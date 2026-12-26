@@ -148,6 +148,7 @@ test('비밀번호를 걸어 만들고, 풀 때는 맞을 때까지 그 자리�
   // 아무것도 적지 않았으면 밖을 눌러 닫을 수 있고, 아무것도 풀지 않는다.
   await choose(app, ['견적.zip'], '압축 풀기');
   await expect(dialog(app)).toBeVisible();
+  await app.settled();
   await page.mouse.click(8, 400);
   await expect(dialog(app)).toHaveCount(0);
   expect(await app.names()).toEqual(['견적', '견적 (2)', '견적.zip']);
