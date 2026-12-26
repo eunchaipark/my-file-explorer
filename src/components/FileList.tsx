@@ -25,7 +25,7 @@ import {
   focusPane, folder, go, isShown, openTab, placeOf, rememberScroll, scrollOf, setSelection, setShut, shutIn, unfolded, unselect, useTabs,
   type Pane,
 } from '../state/tabs';
-import { closeMenu, openMenu, useUi, type At } from '../state/ui';
+import { openMenu, useUi, type At } from '../state/ui';
 import { ColumnHeader } from './ColumnHeader';
 import { useDockRoom } from './Dock';
 import { FileRow, type LabelFit, type ListColumn } from './FileRow';
@@ -425,7 +425,6 @@ export function FileList(props: FileListProps) {
     const box = element.getBoundingClientRect();
     if (event.clientX - box.left >= element.clientWidth || event.clientY - box.top >= element.clientHeight) return;
     clearTimeout(slowClick.current);
-    closeMenu();
     focusPane(pane.id);
     latest.current.focus();
     setByKeys(false);

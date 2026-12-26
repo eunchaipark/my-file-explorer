@@ -13,6 +13,7 @@ import { lookTidy, redoWish, undoWish, wishFor, type Tidying } from '../../state
 import type { Sheet } from '../../tidy';
 import { Fold } from '../Fold';
 import { IconButton, Segmented } from '../parts';
+import { useOutside } from '../useOutside';
 
 /** 부탁이 닿는 것의 수. 하나도 없으면 하기 전에 알려 준다. */
 function reachOf(ask: Ask, { plan }: Sheet): string {
@@ -37,7 +38,9 @@ export function AskBar({ pane, tidying, sheet, turns }: Props) {
   const { root, wish, side, past, future } = tidying;
   const [text, setText] = useState('');
   const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  useOutside(box, () => setOpen(false));
   const typed = text.trim();
   const heard = useMemo(() => (typed ? hear(typed) : null), [typed]);
 
@@ -49,7 +52,7 @@ export function AskBar({ pane, tidying, sheet, turns }: Props) {
   };
   return (
     <>
-      <div className="tidy-ask" onBlur={(event) => event.currentTarget.contains(event.relatedTarget) || setOpen(false)}>
+      <div ref={box} className="tidy-ask" onBlur={(event) => event.currentTarget.contains(event.relatedTarget) || setOpen(false)}>
         {turns && (
           <Segmented label="볼 것" value={side} onChange={(next) => lookTidy(root, { side: next })} options={[{ value: 'map', label: '폴더' }, { value: 'names', label: '이름' }]} />
         )}

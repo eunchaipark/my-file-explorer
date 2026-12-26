@@ -12,7 +12,6 @@ import type { Row, Section } from '../../lib/tidy/rows';
 import { grow, useScale } from '../../state/scale';
 import { focusPane, setSelection, useTabs, type Pane } from '../../state/tabs';
 import { lookTidy, type Tidying } from '../../state/tidy';
-import { closeMenu } from '../../state/ui';
 import { clashAt, editRow, isShut, leaveRows, namePlace, nameRow, openPlaceMenu, openRowMenu, type Sheet } from '../../tidy';
 import { useDockRoom } from '../Dock';
 import { FileIcon, IconButton, Name } from '../parts';
@@ -112,7 +111,6 @@ export function Changes({ ref, pane, tidying, sheet }: Props) {
   };
   const down = (event: PointerEvent) => {
     if ((event.target as Element).closest('button, input')) return;
-    closeMenu();
     focusPane(pane.id);
     scroller.current!.focus({ preventScroll: true });
     const index = indexAt(event);

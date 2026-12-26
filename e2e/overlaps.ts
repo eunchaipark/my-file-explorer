@@ -127,7 +127,9 @@ export function findProblems(): string[] {
     const box = button.getBoundingClientRect();
     if (!box.width || button.closest('.sidebar, .scroller, .dialog-body, .tabs, .home, .menu, .picker-list, .sheet, .thumbs-list, .book-tabs')) continue;
     if (!visible(button, box, false)) continue;
-    if (box.right > innerWidth + 0.5 || box.left < -0.5 || box.bottom > innerHeight + 0.5) problems.push(`창을 벗어남: ${nameOf(button)}`);
+    // 오른쪽 패널은 다 들어가지 않으면 위아래로 스크롤한다.
+    const bottom = button.closest('.panel') ? 0 : box.bottom;
+    if (box.right > innerWidth + 0.5 || box.left < -0.5 || bottom > innerHeight + 0.5) problems.push(`창을 벗어남: ${nameOf(button)}`);
   }
 
   items.sort((a, b) => a.box.left - b.box.left);

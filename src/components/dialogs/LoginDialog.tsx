@@ -17,6 +17,7 @@ interface Props {
 /** 로그인이 필요할 때 보던 화면 위에 뜨는 창. 틀려도 닫지 않고, 들어가면 하려던 일이 이어진다. */
 export function LoginDialog({ connection, error, answer }: Props) {
   const { path, name } = connection;
+  const [typed, setTyped] = useState(false);
   const [user, setUser] = useState(connection.user ?? '');
   const [password, setPassword] = useState('');
   // 지난번에 저장하지 않기로 했으면 이번에도 그대로 둔다.
@@ -40,12 +41,13 @@ export function LoginDialog({ connection, error, answer }: Props) {
   };
   const edit = (set: (value: string) => void) => (value: string) => {
     set(value);
+    setTyped(true);
     setProblem(null);
   };
 
   return (
     <Dialog
-      title={`${name}에 로그인`} body={path} icon={Network} start={user && error.code !== 'accessDenied' ? second : first} keep top
+      title={`${name}에 로그인`} body={path} icon={Network} start={user && error.code !== 'accessDenied' ? second : first} keep={typed || busy} top
       onClose={() => answer(false)} onSubmit={() => void enter(false)}
       footer={
         <>

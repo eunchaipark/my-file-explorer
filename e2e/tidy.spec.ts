@@ -162,6 +162,28 @@ test('말로 적으면 알아들은 뜻을 보여 주고, Enter를 누르면 바
   await expect(row(page, '미팅록 v2.docx')).toBeVisible();
 });
 
+test('펼친 이름 규칙과 말로 고치는 칸의 보기는 다른 곳을 누르면 닫힌다', async ({ app }) => {
+  mess(app);
+  await app.start();
+  const { page } = app;
+  await tidy(app);
+  const rules = page.getByRole('dialog', { name: '이름 규칙' });
+  const heard = page.locator('.tidy-heard');
+  const edge = (await page.locator('.edge[data-side="left"]').boundingBox())!;
+  // 경계선은 누름을 혼자 쓰고, 상자는 끌려고 듣고, 탭 줄은 아무것도 하지 않는다.
+  const spots = [{ x: edge.x + 4, y: edge.y + 700 }, { x: 600, y: 640 }, { x: 700, y: 20 }];
+  for (const spot of spots) {
+    await page.getByRole('button', { name: '이름 규칙' }).click();
+    await expect(rules).toBeVisible();
+    await page.mouse.click(spot.x, spot.y);
+    await expect(rules).toHaveCount(0);
+    await page.getByLabel('말로 고치기').click();
+    await expect(heard).toBeVisible();
+    await page.mouse.click(spot.x, spot.y);
+    await expect(heard).toHaveCount(0);
+  }
+});
+
 test('이름 규칙과 나누는 방법을 고르면 닫지 않아도 뒤에서 바로 바뀐다', async ({ app }) => {
   mess(app);
   await app.start();

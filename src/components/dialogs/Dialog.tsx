@@ -2,7 +2,7 @@ import { Dialog as Radix } from 'radix-ui';
 import type { LucideIcon } from 'lucide-react';
 import type { FormEvent, ReactNode, Ref, RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { fadeAway, useLeave } from '../../lib/motion';
+import { fadeAway, play, useLeave } from '../../lib/motion';
 import { returnFocus } from '../../state/shown';
 import { closeDialog, useUi } from '../../state/ui';
 import { Button } from '../parts';
@@ -18,13 +18,15 @@ interface Props {
   onSubmit?: () => void;
   /** 열리면 커서를 둘 곳. 없으면 `autoFocus`가 붙은 것이나 맨 처음 것 */
   start?: RefObject<HTMLElement | null>;
-  /** 적던 것이 있으므로 바깥을 잘못 눌러도 닫지 않는다. */
+  /** 적던 것이 있으므로 바깥을 잘못 눌러도 닫지 않고, 살짝 움직여 기다리고 있다고 알린다. */
   keep?: boolean;
   /** 다른 입력 창 위에 뜨는 창. 닫히면 포커스가 아래 창으로 돌아간다. */
   top?: boolean;
   /** 긴 줄을 읽어야 하는 창 */
   wide?: boolean;
 }
+
+const NUDGE = [{ scale: 1 }, { scale: 1.02 }, { scale: 1 }];
 
 export function Dialog({ title, body, icon: Icon, children, footer, onClose = closeDialog, onSubmit, start, keep, top, wide }: Props) {
   const box = useLeave<HTMLFormElement>();
@@ -45,7 +47,11 @@ export function Dialog({ title, body, icon: Icon, children, footer, onClose = cl
             event.preventDefault();
             start.current.focus();
           }}
-          onPointerDownOutside={(event) => keep && event.preventDefault()}
+          onPointerDownOutside={(event) => {
+            if (!keep) return;
+            event.preventDefault();
+            play(box.current, NUDGE);
+          }}
           onCloseAutoFocus={(event) => {
             // 아래에 창이 있으면 거기서 쓰던 칸으로 돌아간다.
             if (top && useUi.getState().dialog) return;

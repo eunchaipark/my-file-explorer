@@ -13,6 +13,7 @@ import { focusPane, folder, go, openTab, pathOf, placeOf, type Pane } from '../s
 import { openMenu, report, useUi } from '../state/ui';
 import { Button, IconButton, useLate } from './parts';
 import { titleOf } from './TitleBar';
+import { useOutside } from './useOutside';
 import { useRoom } from './useSize';
 
 const pen = document.createElement('canvas').getContext('2d')!;
@@ -155,6 +156,15 @@ function PathField({ pane, start }: { pane: Pane; start: string }) {
     // 주소를 연결하는 창이 떴으면 포커스는 그 창의 것이다.
     if (!useUi.getState().dialog) focusList();
   };
+  const leave = () => {
+    // 로그인을 묻는 창이 잠깐 가져간 것이면 하던 일을 이어서 한다.
+    if (useUi.getState().question) return;
+    live.current = false;
+    useUi.setState({ typingPath: null });
+    setTimeout(returnFocus);
+  };
+  // 눌러도 포커스를 가져가지 않는 곳이 있다.
+  useOutside(input, leave, '.suggest');
 
   const change = (value: string) => {
     setText(value);
@@ -196,13 +206,7 @@ function PathField({ pane, start }: { pane: Pane; start: string }) {
         spellCheck={false}
         autoComplete="off"
         onChange={(event) => change(event.target.value)}
-        onBlur={() => {
-          // 로그인을 묻는 창이 잠깐 가져간 것이면 하던 일을 이어서 한다.
-          if (useUi.getState().question) return;
-          live.current = false;
-          useUi.setState({ typingPath: null });
-          setTimeout(returnFocus);
-        }}
+        onBlur={leave}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
           if (event.key === 'Enter') void open(list[at] ?? text);

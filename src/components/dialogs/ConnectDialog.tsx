@@ -31,6 +31,7 @@ interface Props {
 
 /** 주소 연결과 주소 편집. 실제로 연결해 보고 되면 저장한다. */
 export function ConnectDialog({ address, pane, connection }: Props) {
+  const [typed, setTyped] = useState(false);
   const [text, setText] = useState(connection?.path ?? address?.path ?? '');
   const [found, setFound] = useState<Address | null>(connection ? { kind: 'share', path: connection.path, name: '', user: null } : address);
   const [user, setUser] = useState(connection?.user ?? address?.user ?? '');
@@ -85,13 +86,14 @@ export function ConnectDialog({ address, pane, connection }: Props) {
   };
   const edit = (set: (value: string) => void) => (value: string) => {
     set(value);
+    setTyped(true);
     setProblem(null);
   };
 
   const web = found?.kind === 'website';
   return (
     <Dialog
-      title={connection ? '주소 편집' : '주소 연결'} start={address && !connection ? fields.user : fields.address} keep
+      title={connection ? '주소 편집' : '주소 연결'} start={address && !connection ? fields.user : fields.address} keep={typed || busy}
       onSubmit={() => void connect(connection?.guest === true && !user.trim())}
       footer={
         <>
@@ -120,7 +122,7 @@ export function ConnectDialog({ address, pane, connection }: Props) {
           />
         </div>
         <Fold open={problem?.about === 'login'}><p className="problem" role="alert">{problem?.text}</p></Fold>
-        <Field label="표시 이름" value={name} placeholder={found?.name} onChange={setName} />
+        <Field label="표시 이름" value={name} placeholder={found?.name} onChange={edit(setName)} />
         <div className="checks">
           <CheckRow checked={save} label="비밀번호 저장" onChange={setSave} />
           <CheckRow checked={readOnly} label="보기 전용" onChange={setReadOnly} />

@@ -23,7 +23,7 @@ import { core, shortPlace, useCore } from '../state/core';
 import { grow, useScale } from '../state/scale';
 import { registerList } from '../state/shown';
 import { focusPane, rememberScroll, scrollOf, setSelection, useTabs, type Pane } from '../state/tabs';
-import { closeMenu, report } from '../state/ui';
+import { report } from '../state/ui';
 import { useDockRoom } from './Dock';
 import { Button, CheckBox, FileIcon, Name } from './parts';
 import { useCurtain } from './useCurtain';
@@ -290,7 +290,6 @@ function Findings({ pane, cleaning }: { pane: Pane; cleaning: Cleaning }) {
   };
   const down = (event: PointerEvent) => {
     if ((event.target as Element).closest('button')) return;
-    closeMenu();
     focusPane(pane.id);
     scroller.current!.focus({ preventScroll: true });
     const { entry, index, onCheck } = partOf(event);

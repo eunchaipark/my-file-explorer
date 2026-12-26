@@ -7,7 +7,7 @@ import { useDrag } from '../drag';
 import { object, quoted, remaining, spent } from '../lib/format';
 import { host } from '../lib/host';
 import { doing } from '../lib/messages';
-import { sinkAway, useSlide } from '../lib/motion';
+import { sinkAway, useLeave, useSlide } from '../lib/motion';
 import { parentOf } from '../lib/paths';
 import { GOALS, madeName, warningFor } from '../lib/projects';
 import { openMoveMenu } from '../menus';
@@ -20,6 +20,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { Fold } from './Fold';
 import { Bar, Button, IconButton, Name, useElapsed } from './parts';
 import { Shelf, ShelfZone } from './Shelf';
+import { useOutside } from './useOutside';
 
 const isOver = (job: Job) => job.phase === 'done' || job.phase === 'cancelled';
 
@@ -84,8 +85,10 @@ function Jobs({ jobs }: { jobs: Job[] }) {
   const open = useUi((state) => state.jobsOpen);
   const [first, ...rest] = jobs;
   const spread = open && rest.length > 0;
+  const box = useLeave<HTMLDivElement>();
+  useOutside(box, () => spread && useUi.setState({ jobsOpen: false }));
   return (
-    <div ref={sinkAway} className="pill jobs" data-one={rest.length || first!.build ? undefined : ''} role="status">
+    <div ref={box} className="pill jobs" data-one={rest.length || first!.build ? undefined : ''} role="status">
       <JobLine job={first!} more={spread ? -1 : rest.length} />
       <Fold open={spread}>{rest.map((job) => <JobLine key={job.id} job={job} more={0} />)}</Fold>
     </div>

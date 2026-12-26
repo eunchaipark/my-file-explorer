@@ -12,6 +12,7 @@ import { Shell } from './components/Shell';
 import { Sidebar } from './components/Sidebar';
 import { TitleBar, titleOf } from './components/TitleBar';
 import { Tooltip } from './components/Tooltip';
+import { useOutside } from './components/useOutside';
 import { useDrag } from './drag';
 import { fadeAway, PANEL, play } from './lib/motion';
 import { useCore } from './state/core';
@@ -35,6 +36,12 @@ export function App({ onReady }: { onReady: () => void }) {
   const main = useRef<HTMLElement>(null);
   useWiden(main, tab?.id, tab?.panes);
 
+  // 창이 좁아 목록 위에 뜬 패널은 다른 곳을 누르면 들어간다. 다른 파일을 누르면 그 파일을 보여 주고, 위에 뜬 메뉴와 입력 창은 다른 곳이 아니다.
+  const slab = useRef<HTMLDivElement>(null);
+  useOutside(slab, ({ target }) => {
+    if (panelOver && (target as Element).closest('.shell')) useUi.setState({ panelOver: false });
+  }, '.panel-open, [data-i]');
+
   // 숨은 창에서는 화면을 그리는 신호가 오지 않을 수 있어, 첫 화면이 만들어지면 곧바로 창을 보여 준다.
   useLayoutEffect(onReady, []);
 
@@ -52,7 +59,7 @@ export function App({ onReady }: { onReady: () => void }) {
           <Dock />
         </main>
         <div className="panel-slot" />
-        <div className="slab" onPointerDown={(event) => event.stopPropagation()}>
+        <div ref={slab} className="slab">
           <Edge side="right" />
           <RightPanel />
         </div>

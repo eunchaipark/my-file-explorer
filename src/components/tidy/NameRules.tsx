@@ -2,15 +2,15 @@
 
 import { ChevronDown } from 'lucide-react';
 import { Popover } from 'radix-ui';
+import { useState } from 'react';
 import { count } from '../../lib/format';
-import { useLeave } from '../../lib/motion';
 import { RULE_SAYS, SHAPE_SAYS } from '../../lib/tidy/ask';
 import { writeName, type Style } from '../../lib/tidy/names';
 import type { Plan } from '../../lib/tidy/plan';
 import type { Rule } from '../../lib/tidy/rename';
-import { returnFocus } from '../../state/shown';
 import { wishFor, type Tidying } from '../../state/tidy';
 import { CheckRow, Segmented } from '../parts';
+import { Sheet } from '../Sheet';
 import { Choices } from '../ViewSettings';
 
 const DAY = { year: 2026, month: 12, day: 3 };
@@ -21,29 +21,23 @@ const SHAPES = Object.entries(SHAPE_SAYS) as [Style['shape'], string][];
 const RULES = Object.entries(RULE_SAYS) as [Rule, string][];
 
 export function NameRules({ tidying, plan }: { tidying: Tidying; plan: Plan }) {
+  const [open, setOpen] = useState(false);
   return (
-    <Popover.Root>
+    <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
         <button type="button" className="tidy-drop">이름 규칙<ChevronDown size={14} strokeWidth={1.5} /></button>
       </Popover.Trigger>
-      <Popover.Portal><Sheet tidying={tidying} plan={plan} /></Popover.Portal>
+      <Popover.Portal><Rules tidying={tidying} plan={plan} shut={() => setOpen(false)} /></Popover.Portal>
     </Popover.Root>
   );
 }
 
-function Sheet({ tidying: { root, wish }, plan: { style, counts } }: { tidying: Tidying; plan: Plan }) {
-  const box = useLeave<HTMLDivElement>('roll');
+function Rules({ tidying: { root, wish }, plan: { style, counts }, shut }: { tidying: Tidying; plan: Plan; shut: () => void }) {
   const choose = (part: Partial<Style>) => wishFor(root, (now) => ({ ...now, style: { ...now.style, ...part } }));
   // 바뀔 것이 없는 규칙은 나오지 않는다. 꺼서 없어진 것은 다시 켤 수 있게 둔다.
   const rules = RULES.filter(([rule]) => counts[rule] || wish.off.includes(rule));
   return (
-    <Popover.Content
-      ref={box} className="menu view-sheet tidy-sheet" aria-label="이름 규칙" align="start" sideOffset={4} collisionPadding={8}
-      onCloseAutoFocus={(event) => {
-        event.preventDefault();
-        returnFocus();
-      }}
-    >
+    <Sheet className="view-sheet tidy-sheet" aria-label="이름 규칙" align="start" shut={shut}>
       <p className="tidy-sample cut" data-tip={sampleOf(style)}>{sampleOf(style)}</p>
       <Choices label="날짜 모양" value={style.shape} options={SHAPES} onChange={(shape) => choose({ shape })} />
       <div className="tidy-pair">
@@ -65,6 +59,6 @@ function Sheet({ tidying: { root, wish }, plan: { style, counts } }: { tidying: 
           ))}
         </section>
       )}
-    </Popover.Content>
+    </Sheet>
   );
 }

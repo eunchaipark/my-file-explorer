@@ -6,14 +6,14 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import * as act from '../actions';
 import type { FolderView } from '../bindings/core';
 import { host } from '../lib/host';
-import { useLeave, useSoftChange } from '../lib/motion';
+import { useSoftChange } from '../lib/motion';
 import { samePath } from '../lib/paths';
 import { directionOf, FAMILIES, familyOf, SHAPES, SORT_KEYS } from '../lib/views';
 import { changeSettings, habitOf, placeName, useCore, viewFrom } from '../state/core';
-import { returnFocus } from '../state/shown';
 import { changeFamily, changeMode, changeOrder, folderOf, isFlat, paneView, resetView, showFlat, sortBy, unfolded, viewShown, type Pane } from '../state/tabs';
 import { report, useUi } from '../state/ui';
 import { Button, CheckRow, Segmented } from './parts';
+import { Sheet } from './Sheet';
 
 /** 찾은 것은 여러 폴더에 흩어져 있어 트리나 단으로 볼 수 없다. 한꺼번에 보던 중이면 그것을 풀고 바꾼다. */
 const familiesFor = (pane: Pane) =>
@@ -35,13 +35,12 @@ export function ViewButton({ pane }: { pane: Pane }) {
           <ChevronDown size={14} strokeWidth={1.5} />
         </button>
       </Popover.Trigger>
-      <Popover.Portal><Sheet pane={pane} /></Popover.Portal>
+      <Popover.Portal><ViewSheet pane={pane} shut={() => show(false)} /></Popover.Portal>
     </Popover.Root>
   );
 }
 
-function Sheet({ pane }: { pane: Pane }) {
-  const box = useLeave<HTMLDivElement>('roll');
+function ViewSheet({ pane, shut }: { pane: Pane; shut: () => void }) {
   const view = useCore((state) => viewShown(state, pane));
   const settings = useCore((state) => state.settings);
   const family = familyOf(view.mode);
@@ -49,13 +48,7 @@ function Sheet({ pane }: { pane: Pane }) {
     <CheckRow label={label} checked={settings[key]} onChange={(on) => void changeSettings({ [key]: on }).catch(report)} />
   );
   return (
-    <Popover.Content
-      ref={box} className="menu view-sheet" aria-label="보기 설정" align="end" sideOffset={4} collisionPadding={8}
-      onCloseAutoFocus={(event) => {
-        event.preventDefault();
-        returnFocus();
-      }}
-    >
+    <Sheet className="view-sheet" aria-label="보기 설정" align="end" shut={shut}>
       <Segmented
         label="보기" className="kinds" value={family} onChange={(next) => changeFamily(pane.id, next)}
         options={familiesFor(pane).map(({ value, text, icon, disabled }) => ({ value, label: text, text, icon, disabled }))}
@@ -83,7 +76,7 @@ function Sheet({ pane }: { pane: Pane }) {
         {toggle('파일 확장자', 'showExtensions')}{toggle('선택 확인란', 'showCheckboxes')}
       </div>
       <Source pane={pane} />
-    </Popover.Content>
+    </Sheet>
   );
 }
 

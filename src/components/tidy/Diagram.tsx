@@ -14,7 +14,6 @@ import { grow, useScale } from '../../state/scale';
 import { shownList } from '../../state/shown';
 import { focusPane, setSelection, type Pane } from '../../state/tabs';
 import { lookTidy, type Tidying } from '../../state/tidy';
-import { closeMenu } from '../../state/ui';
 import { namePlace, openPlaceMenu, openRowMenu, pickPlace, type Sheet } from '../../tidy';
 import { useDockRoom } from '../Dock';
 import { IconButton } from '../parts';
@@ -117,7 +116,6 @@ export function Diagram({ pane, tidying, sheet, width }: Props) {
   const down = (event: PointerEvent) => {
     // 끄는 동안 밑에 있는 폴더를 가리지 않게 치운다.
     tip.current!.hidden = true;
-    closeMenu();
     focusPane(pane.id);
     const at = event.button === 1 ? null : fileAt(event);
     const index = at === null ? -1 : rowOf(at);

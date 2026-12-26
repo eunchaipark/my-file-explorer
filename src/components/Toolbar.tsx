@@ -45,7 +45,7 @@ export function Toolbar({ pane, split }: { pane: Pane; split: boolean }) {
       <SearchField pane={pane} />
       {isFolder && !isWorking(pane) && <ViewButton pane={pane} />}
       <IconButton icon={Ellipsis} label="더보기" {...more} />
-      {!split && <IconButton icon={PanelRight} label="오른쪽 패널" onClick={togglePanel} />}
+      {!split && <IconButton icon={PanelRight} label="오른쪽 패널" className="panel-open" onClick={togglePanel} />}
     </div>
   );
 }

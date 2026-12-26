@@ -241,10 +241,11 @@
 /* 너비가 바뀌면서 없어진 것이 흐려지는 자리. lib/motion.ts의 `fadeOut` */
 .leftovers { position: absolute; z-index: 10; inset: 0; pointer-events: none; }
 
-/* 창이 좁으면 접고, 버튼을 누르면 목록 위에 띄운다. */
+/* 창이 좁으면 접고, 버튼을 누르면 목록 위에 띄운다. 그 버튼을 가리지 않게 위쪽 막대 밑에서부터 놓는다. */
 @container app (width < 108rem) {
   .slab {
     z-index: 20;
+    top: calc(var(--h-title) + var(--h-bar));
     right: 8px;
     bottom: 8px;
     max-width: calc(100% - 16px);

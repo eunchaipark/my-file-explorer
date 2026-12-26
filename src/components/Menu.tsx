@@ -5,6 +5,7 @@ import type { MenuEntry, MenuItem } from '../lib/menu';
 import { useLeave } from '../lib/motion';
 import { returnFocus } from '../state/shown';
 import { closeMenu, pressOutside, useUi, type OpenMenu } from '../state/ui';
+import { useOutside, useWindowLeft } from './useOutside';
 
 const Arrow = () => (
   <svg width="5" height="6" viewBox="0 0 5 6" fill="currentColor"><path d="M0 0 5 3 0 6z" /></svg>
@@ -225,6 +226,11 @@ function SubPopup({ items, swapped, onEnter, replaced }: SubProps) {
 function Popup({ at, items }: OpenMenu) {
   const { width, height, start } = at;
   const box = useLeave<HTMLDivElement>('roll');
+  useOutside(box, ({ button, target }) => {
+    if (button === 0) pressOutside(at, (target as Element).closest('button'));
+    closeMenu();
+  }, '[role="menu"]');
+  useWindowLeft(closeMenu);
   return (
     <DropdownMenu.Content
       ref={box}
@@ -235,9 +241,6 @@ function Popup({ at, items }: OpenMenu) {
       sideOffset={height ? 4 : 0}
       collisionPadding={8}
       {...watchInput}
-      onPointerDownOutside={({ detail: { originalEvent: { target, button } } }) => {
-        if (button === 0 && target instanceof Element) pressOutside(at, target.closest('button'));
-      }}
       onContextMenu={(event) => event.preventDefault()}
       onCloseAutoFocus={(event) => {
         event.preventDefault();

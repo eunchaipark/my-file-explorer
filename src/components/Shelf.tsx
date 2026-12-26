@@ -2,16 +2,16 @@
 
 import { ArrowDownToLine, ChevronUp, Copy, Inbox, X } from 'lucide-react';
 import { Popover } from 'radix-ui';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import * as act from '../actions';
 import type { Entry, TransferMode } from '../bindings/core';
 import { wasDrag, watchDrag } from '../drag';
-import { fadeAway, play, sinkAway, useLeave } from '../lib/motion';
+import { fadeAway, play, sinkAway } from '../lib/motion';
 import { parentOf } from '../lib/paths';
 import { placeName, useCore } from '../state/core';
-import { returnFocus } from '../state/shown';
 import { activePane, useTabs } from '../state/tabs';
 import { Button, EntryName, FileIcon, IconButton } from './parts';
+import { Sheet } from './Sheet';
 
 /** 펼쳤을 때 보여 주는 수 */
 const MOST = 200;
@@ -28,6 +28,7 @@ export function Shelf({ small }: { small: boolean }) {
   const name = useCore((state) => (dir === null ? '' : placeName(state, dir)));
   const locked = useCore((state) => dir !== null && act.isLocked(dir, state));
   const wide = !small && dir !== null && !locked;
+  const [open, setOpen] = useState(false);
   const count = useRef<HTMLElement>(null);
   const last = useRef(shelf.length);
   useEffect(() => {
@@ -45,7 +46,7 @@ export function Shelf({ small }: { small: boolean }) {
     </button>
   );
   return (
-    <Popover.Root>
+    <Popover.Root open={open} onOpenChange={setOpen}>
       <div ref={sinkAway} className="pill shelf" role="group" aria-label="모아 둔 것">
         <Popover.Trigger asChild>
           <button
@@ -68,23 +69,16 @@ export function Shelf({ small }: { small: boolean }) {
           <IconButton icon={X} label="비우기" onClick={() => void act.clearShelf()} />
         </Slip>
       </div>
-      <Popover.Portal><Sheet shelf={shelf} /></Popover.Portal>
+      <Popover.Portal><Held shelf={shelf} shut={() => setOpen(false)} /></Popover.Portal>
     </Popover.Root>
   );
 }
 
-function Sheet({ shelf }: { shelf: Entry[] }) {
-  const box = useLeave<HTMLDivElement>('roll');
+function Held({ shelf, shut }: { shelf: Entry[]; shut: () => void }) {
   // 앱 밖에서 지운 것이 남아 있지 않게 한다.
   useEffect(() => act.checkShelf(), []);
   return (
-    <Popover.Content
-      ref={box} className="menu shelf-sheet" aria-label="모아 둔 것" side="top" sideOffset={8} collisionPadding={8}
-      onCloseAutoFocus={(event) => {
-        event.preventDefault();
-        returnFocus();
-      }}
-    >
+    <Sheet className="shelf-sheet" aria-label="모아 둔 것" side="top" sideOffset={8} shut={shut}>
       <ul>
         {shelf.slice(0, MOST).map((entry) => <Line key={entry.path} entry={entry} />)}
         {shelf.length > MOST && <li className="shelf-rest">그 밖에 {(shelf.length - MOST).toLocaleString()}개</li>}
@@ -94,7 +88,7 @@ function Sheet({ shelf }: { shelf: Entry[] }) {
         <Popover.Close asChild><Button onClick={() => act.chooseForShelf('move')}>폴더 골라 옮기기</Button></Popover.Close>
         <Button kind="plain" onClick={() => void act.clearShelf()}>모두 비우기</Button>
       </footer>
-    </Popover.Content>
+    </Sheet>
   );
 }
 

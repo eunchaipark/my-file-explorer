@@ -9,6 +9,7 @@ import { useLeave } from '../lib/motion';
 import { returnFocus } from '../state/shown';
 import { useUi } from '../state/ui';
 import { Fold } from './Fold';
+import { useOutside } from './useOutside';
 
 /** 한 번에 보이는 줄의 수와, 스크롤해서 볼 수 있는 줄의 수 */
 const SEEN = 9;
@@ -33,11 +34,9 @@ function Box() {
     input.current!.focus();
     void askVisited().then(() => setPlaces(placesToGo()));
     void thingsToDo().then(setCommands);
-    // 이 창을 연 줄을 다시 누르면 그 줄이 닫는다.
-    const outside = ({ target }: Event) => box.current?.contains(target as Node) || (target as Element).closest('[data-jump]') || close();
-    window.addEventListener('pointerdown', outside, true);
-    return () => window.removeEventListener('pointerdown', outside, true);
   }, []);
+  // 이 창을 연 줄을 다시 누르면 그 줄이 닫는다.
+  useOutside(box, () => close(), '[data-jump]');
 
   useEffect(() => {
     if (!path) return;
