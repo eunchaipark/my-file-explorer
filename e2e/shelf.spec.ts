@@ -22,7 +22,7 @@ test('여러 폴더에서 모아 두었다가 한 번에 복사하고, 옮기고
 
   await app.go(app.path('B'));
   await app.row('다').click({ button: 'right' });
-  await app.menu('모아 두기').click();
+  await app.pick('다른 폴더로', '모아 두기');
   await expect(count(app)).toHaveText('2');
   // 담은 것을 다시 누르면 뺀다. 담은 폴더의 안에 있는 것은 따로 담지 않는다.
   await page.keyboard.press('Control+b');

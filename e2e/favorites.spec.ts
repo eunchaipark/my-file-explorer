@@ -28,7 +28,7 @@ test('즐겨찾기의 순서와 표시 이름은 다시 켜도 남는다', async
   expect(app.has('Projects/홈페이지')).toBe(true);
 
   await app.side('회사 사이트').click({ button: 'right' });
-  await app.menu('위로 이동').click();
+  await app.pick('자리 옮기기', '위로 이동');
   await expect.poll(async () => (await app.sides()).slice(1, 5)).toEqual(['바탕화면', '다운로드', '회사 사이트', '문서']);
   await app.drag(app.side('다운로드'), app.side('바탕화면'), {
     before: async () => app.page.mouse.move((await app.side('바탕화면').boundingBox())!.x + 60, (await app.side('바탕화면').boundingBox())!.y + 2),
