@@ -116,7 +116,6 @@ impl Engine {
                 let _ = platform::rename(&away, path);
             }
         }
-        job.view.lock().files_done += piece.measure.files.saturating_sub(done);
         self.progress(job, before + piece.measure.files * PER_FILE);
         measure(path, &|| false)
     }
@@ -138,8 +137,8 @@ impl Engine {
                 self.fail(job, root, error);
             } else {
                 cleaned.freed += bytes;
+                job.view.lock().files_done += count;
             }
-            job.view.lock().files_done += count;
             let before = job.meter.lock().done;
             self.progress(job, before + count * PER_FILE);
         }

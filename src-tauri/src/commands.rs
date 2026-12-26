@@ -8,7 +8,7 @@ use crate::{
 };
 use explorer_core::{
     connections::{read_address as read_text, Peek},
-    error::{AppError, ErrorCode, Result},
+    error::{guarded, AppError, ErrorCode, Result},
     listing::{self, to_path, to_place},
     model::{
         Address, AddressKind, Boot, Connection, ConnectionDraft, CoreEvent, Decision, Entry, FolderView,
@@ -27,7 +27,6 @@ use explorer_core::{
 use serde_json::Value;
 use std::{
     iter,
-    panic::{catch_unwind, AssertUnwindSafe},
     path::{Path, PathBuf},
     sync::{mpsc, Arc},
     thread,
@@ -940,8 +939,10 @@ fn apart<R: Runtime>(
 /// 뜻밖의 문제로 멈추어도 화면이 대답을 끝없이 기다리지 않게 한다.
 fn answer<R: Runtime>(run: &impl Fn(Invoke<R>) -> bool, invoke: Invoke<R>) {
     let resolver = invoke.resolver.clone();
-    if !matches!(catch_unwind(AssertUnwindSafe(|| run(invoke))), Ok(true)) {
-        resolver.reject(AppError::other("뜻밖의 문제로 하지 못했습니다"));
+    match guarded(|| run(invoke)) {
+        Ok(true) => {}
+        Ok(false) => resolver.reject(AppError::unsupported("없는 기능입니다")),
+        Err(error) => resolver.reject(error),
     }
 }
 

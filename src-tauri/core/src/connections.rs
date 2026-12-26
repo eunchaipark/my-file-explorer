@@ -325,7 +325,9 @@ impl Connections {
 
     /// 30분 동안 쓰지 않은 것을 끊는다. 옮기는 중인 곳은 쓰는 중으로 본다.
     pub fn tidy(&self, busy: &dyn Fn(&Path) -> bool) {
-        for row in self.rows.read().clone() {
+        // `for`에 바로 넣으면 다 돌 때까지 목록을 붙들고 있어, 그사이에 연결을 고치는 일과 서로 기다리게 된다.
+        let rows = self.rows.read().clone();
+        for row in rows {
             let idle = {
                 let states = self.states.lock();
                 let state = states.get(&row.id).filter(|state| state.live);

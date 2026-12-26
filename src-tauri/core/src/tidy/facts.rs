@@ -2,7 +2,7 @@
 
 use super::join;
 use crate::{
-    error::{AppError, At, Result},
+    error::{guarded, AppError, At, Result},
     model::TidyDetail,
     platform,
     preview::{picture, sheets, text, words},
@@ -13,7 +13,6 @@ use std::{
     fs::File,
     hash::{DefaultHasher, Hasher},
     io::{BufReader, Read, Seek, SeekFrom},
-    panic::{catch_unwind, AssertUnwindSafe},
     path::Path,
 };
 use zip::ZipArchive;
@@ -31,7 +30,7 @@ pub fn details(root: &Path, list: &[String], cancelled: Cancelled) -> Result<Vec
             }
             let path = join(root, path);
             // 깨진 파일 하나 때문에 나머지를 읽지 못하는 일이 없게 한다.
-            Ok(catch_unwind(AssertUnwindSafe(|| detail(&path))).unwrap_or_default())
+            Ok(guarded(|| detail(&path)).unwrap_or_default())
         })
         .collect()
 }

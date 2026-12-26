@@ -3,6 +3,7 @@
 //! 한 번 센 뒤에는 안쪽 어느 폴더로 들어가도 다시 읽지 않는다. 바뀐 폴더만 다시 읽어, 달라진 만큼을 위 폴더들에 더하고 뺀다.
 
 use crate::{
+    error::guarded,
     listing::millis,
     model::{Entry, SizedItem, SurveyView},
     ops::is_partial_name,
@@ -297,7 +298,8 @@ impl Count {
             let dir = state.tree.path(index);
             state.reading.push(index);
             drop(state);
-            let found = read(&dir, &self.quit);
+            // 읽던 폴더에서 뜻밖의 문제로 멈추면 세는 것이 끝나지 않는다. 그 폴더만 빈 것으로 치고 넘어간다.
+            let found = guarded(|| read(&dir, &self.quit)).unwrap_or_default();
             state = self.state.lock();
             state.reading.retain(|&reading| reading != index);
             if !state.tree.is_gone(index) {

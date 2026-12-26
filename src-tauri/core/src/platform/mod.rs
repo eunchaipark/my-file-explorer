@@ -18,7 +18,10 @@ use crate::{
     paths,
     secret::Secret,
 };
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 /// 점이나 빈칸으로 끝나는 이름처럼, 파일은 있어도 Windows의 셸이 제대로 찾지 못하는 이름에 붙이는 말
 const ODD_NAME: &str = "Windows가 다룰 수 없는 이름입니다. 이름을 바꾼 뒤에 다시 해 주세요";
@@ -108,10 +111,6 @@ pub fn private_trash() -> &'static Path {
     dir.path()
 }
 
-pub fn trash(path: &Path) -> Result<()> {
-    trash::delete(path).map_err(trash_error)
-}
-
 pub fn trash_items() -> Result<Vec<trash::TrashItem>> {
     trash::os_limited::list().map_err(trash_error)
 }
@@ -152,8 +151,8 @@ pub fn trash_on(root: &Path) -> Vec<trash::TrashItem> {
 
 /// 휴지통에 있는 것 가운데 고른 것만 완전히 지운다.
 pub fn purge_ids(ids: &[String]) -> Result<()> {
-    let items = trash_items()?.into_iter().filter(|item| ids.iter().any(|id| *id == item.id.to_string_lossy()));
-    purge(items.collect())
+    let ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    purge(trash_items()?.into_iter().filter(|item| ids.contains(&*item.id.to_string_lossy())).collect())
 }
 
 fn trash_error(err: trash::Error) -> AppError {

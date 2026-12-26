@@ -145,7 +145,7 @@ impl Engine {
             }
             Err(flow) => return Err(flow),
         };
-        job.view.lock().files_done += 1;
+        job.view.lock().files_done += u64::from(done);
         self.progress(job, before + weight);
         Ok(done)
     }

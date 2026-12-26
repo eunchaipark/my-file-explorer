@@ -1,7 +1,11 @@
 //! 화면에 그대로 전하는 오류. 문구는 화면에서 `code`를 보고 고른다.
 
 use serde::Serialize;
-use std::{io, path::Path};
+use std::{
+    io,
+    panic::{catch_unwind, AssertUnwindSafe},
+    path::Path,
+};
 use ts_rs::TS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -53,6 +57,11 @@ pub struct AppError {
 }
 
 pub type Result<T, E = AppError> = std::result::Result<T, E>;
+
+/// 뜻밖의 문제(패닉)로 멈추면 그 일만 실패로 친다. 앱과 함께 돌던 다른 일은 그대로 간다.
+pub fn guarded<T>(work: impl FnOnce() -> T) -> Result<T> {
+    catch_unwind(AssertUnwindSafe(work)).map_err(|_| AppError::other("뜻밖의 문제로 하지 못했습니다"))
+}
 
 impl AppError {
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {

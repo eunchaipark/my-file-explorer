@@ -192,7 +192,7 @@ fn a_name_ending_with_a_dot_never_reaches_another_file() {
         let items = vec![odd.clone()];
         let mut refused = vec![open(&odd), show_menu(&items, false, 0, 0, 0), show_properties(&items, 0)];
         if !crate::platform::on_wine() {
-            refused.push(crate::platform::trash(&odd));
+            refused.push(crate::platform::trash(&odd, false).map(drop));
             refused.push(elevated(&crate::platform::Elevated::Delete(items), 0));
         }
         assert!(refused.iter().all(|r| r.as_ref().is_err_and(|e| e.code == ErrorCode::InvalidName)), "{refused:?}");

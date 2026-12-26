@@ -6,11 +6,12 @@ use super::{
     history::{Action, History, Step},
     plan::{Item, Mode, Node, NodeKind, Pair, Plan, Planner, Target},
     shelf::{Held, Shelf},
-    transfer, who_uses,
+    transfer::{self, Bin},
+    who_uses,
 };
 use crate::{
     clean::{Scan, Scans},
-    error::{AppError, At, ErrorCode, Result},
+    error::{guarded, AppError, At, ErrorCode, Result},
     listing,
     model::{
         BuildLog, BuildProgress, BundleExtras, CoreEvent, Decision, Entry, Failure, HistoryState, Job as JobView,
@@ -27,7 +28,7 @@ use crate::{
 use parking_lot::{Condvar, Mutex, MutexGuard};
 use std::{
     cell::Cell,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -73,9 +74,14 @@ pub(super) enum Spec {
     Trash(Vec<PathBuf>),
     Delete(Vec<PathBuf>),
     Restore(Vec<String>),
-    Apply(Step),
+    /// 되돌리거나 다시 한다. 뒤의 것은 전에 되돌리다가 실패해서 마저 옮겨야 하는 파일이다
+    Apply(Step, Vec<Pair>),
     Build(Box<Order>),
-    Bundle { project: PathBuf, dest: PathBuf, extras: BundleExtras },
+    Bundle {
+        project: PathBuf,
+        dest: PathBuf,
+        extras: BundleExtras,
+    },
     Tidy(Arc<Steps>),
     Clean(Arc<Scan>, Vec<u32>),
 }
@@ -88,7 +94,7 @@ impl Spec {
             Spec::Trash(_) => JobKind::Trash,
             Spec::Delete(_) => JobKind::Delete,
             Spec::Restore(_) => JobKind::Restore,
-            Spec::Apply(_) => JobKind::Undo,
+            Spec::Apply(..) => JobKind::Undo,
             Spec::Build(_) => JobKind::Build,
             Spec::Bundle { .. } => JobKind::Bundle,
             Spec::Tidy(_) => JobKind::Tidy,
@@ -99,7 +105,7 @@ impl Spec {
     /// 읽거나 바꾸는 자리
     fn paths(&self) -> Vec<PathBuf> {
         match self {
-            Spec::Transfer(_, pairs) => pairs.iter().flat_map(|pair| [pair.from.clone(), pair.target()]).collect(),
+            Spec::Transfer(_, pairs) => routes(pairs),
             Spec::Bundle { project, dest, .. } => vec![project.clone(), dest.clone()],
             _ => self.changed(),
         }
@@ -112,12 +118,24 @@ impl Spec {
             Spec::Transfer(Mode::Move, _) => self.paths(),
             Spec::Trash(list) | Spec::Delete(list) => list.clone(),
             Spec::Restore(_) => Vec::new(),
-            Spec::Apply(step) => step_paths(step),
+            Spec::Apply(step, pairs) => step_paths(step).into_iter().chain(routes(pairs)).collect(),
             Spec::Build(order) => vec![order.folder.clone()],
             Spec::Bundle { dest, .. } => vec![dest.clone()],
             Spec::Tidy(steps) => vec![steps.root.clone()],
             Spec::Clean(scan, _) => vec![scan.root().to_path_buf()],
         }
+    }
+}
+
+fn routes(pairs: &[Pair]) -> Vec<PathBuf> {
+    pairs.iter().flat_map(|pair| [pair.from.clone(), pair.target()]).collect()
+}
+
+/// 그 일로 무엇이 생기거나 사라진 자리
+fn place_of(action: &Action) -> Option<&Path> {
+    match action {
+        Action::Created(path) | Action::FolderMade(path) | Action::Moved { to: path, .. } => Some(path),
+        _ => None,
     }
 }
 
@@ -162,6 +180,8 @@ pub(super) struct Job {
     ticket: AtomicU64,
     /// 다시 시도할 것. 옮기기에서는 실패 목록과 차례가 같다
     retry: Mutex<Vec<Pair>>,
+    /// 되돌리는 일에서 아직 되돌리지 못한 것
+    undone: Mutex<Vec<Action>>,
     /// 폴더 정리에서 다시 시도할 것
     pub again: Mutex<Option<Arc<Steps>>>,
     /// 모아 둔 것에서 꺼내 온 것. 다 가져가지 못하면 돌려준다
@@ -340,7 +360,7 @@ impl Engine {
             || self.jobs.lock().iter().any(|(id, job)| {
                 matches!(job.view.lock().phase, JobPhase::Preparing | JobPhase::Waiting | JobPhase::Running)
                     && match job.spec {
-                        Spec::Apply(_) => true,
+                        Spec::Apply(..) => true,
                         Spec::Delete(_) | Spec::Build(_) => false,
                         _ => *id > last,
                     }
@@ -350,13 +370,13 @@ impl Engine {
     pub fn undo(self: &Arc<Self>, window: &str) -> Option<u64> {
         let step = self.history.lock().take_undo()?;
         self.publish_history();
-        Some(self.start_as(window, JobKind::Undo, Spec::Apply(step)))
+        Some(self.start_as(window, JobKind::Undo, Spec::Apply(step, Vec::new())))
     }
 
     pub fn redo(self: &Arc<Self>, window: &str) -> Option<u64> {
         let step = self.history.lock().take_redo()?;
         self.publish_history();
-        Some(self.start_as(window, JobKind::Redo, Spec::Apply(step)))
+        Some(self.start_as(window, JobKind::Redo, Spec::Apply(step, Vec::new())))
     }
 
     /// 실패한 파일만 모아 다시 한다.
@@ -366,17 +386,24 @@ impl Engine {
         let failed: Vec<PathBuf> = job.view.lock().failures.iter().map(|f| PathBuf::from(&f.path)).collect();
         let pairs = std::mem::take(&mut *job.retry.lock());
         let taken = self.take_again(&job, &pairs);
-        let spec = match &job.spec {
-            Spec::Transfer(mode, _) => Spec::Transfer(*mode, pairs),
-            Spec::Trash(_) => Spec::Trash(failed),
-            Spec::Delete(_) => Spec::Delete(failed),
-            Spec::Bundle { .. } => job.spec.clone(),
-            Spec::Tidy(_) => Spec::Tidy(job.again.lock().take()?),
-            // 이미 지운 것은 번호가 있어도 듣지 않는다.
-            Spec::Clean(..) => job.spec.clone(),
-            Spec::Restore(_) | Spec::Apply(_) | Spec::Build(_) => return None,
+        let again = match &job.spec {
+            Spec::Transfer(mode, _) => Some(Spec::Transfer(*mode, pairs)),
+            Spec::Trash(_) => Some(Spec::Trash(failed)),
+            Spec::Delete(_) => Some(Spec::Delete(failed)),
+            Spec::Tidy(_) => job.again.lock().take().map(Spec::Tidy),
+            // 이미 지운 것과 휴지통에서 이미 꺼낸 것은 번호가 있어도 듣지 않는다.
+            Spec::Bundle { .. } | Spec::Clean(..) | Spec::Restore(_) => Some(job.spec.clone()),
+            Spec::Apply(step, _) => {
+                let actions = std::mem::take(&mut *job.undone.lock());
+                Some(Spec::Apply(Step { actions, ..step.clone() }, pairs))
+            }
+            Spec::Build(_) => None,
         };
-        Some(self.launch(&window, spec.kind(), spec, taken))
+        let Some(spec) = again else {
+            self.publish();
+            return None;
+        };
+        Some(self.launch(&window, job.kind, spec, taken))
     }
 
     /// 권한이 없어 실패한 것만 모아 Windows의 관리자 확인 창을 거쳐 이어서 한다.
@@ -409,7 +436,7 @@ impl Engine {
                 taken = self.take_again(&job, &pairs);
             }
             Spec::Restore(_)
-            | Spec::Apply(_)
+            | Spec::Apply(..)
             | Spec::Build(_)
             | Spec::Bundle { .. }
             | Spec::Tidy(_)
@@ -502,7 +529,7 @@ impl Engine {
             }
             Spec::Trash(list) | Spec::Delete(list) => (list.len(), list.first().map(|p| paths::file_name(p))),
             Spec::Restore(ids) => (ids.len(), None),
-            Spec::Apply(step) => (step.actions.len(), Some(step.label.clone())),
+            Spec::Apply(step, pairs) => (step.actions.len() + pairs.len(), Some(step.label.clone())),
             Spec::Build(order) => {
                 // 앱 여러 개를 함께 만들면 메모리가 모자라기 쉽다. 없는 디스크를 같이 쓰는 것으로 쳐서 하나씩 하게 한다.
                 volumes.push(Volume { root: PathBuf::new(), id: "build".into() });
@@ -565,6 +592,7 @@ impl Engine {
             changed: Condvar::new(),
             ticket: AtomicU64::new(0),
             retry: Mutex::default(),
+            undone: Mutex::default(),
             again: Mutex::default(),
             shelved,
             left,
@@ -592,8 +620,19 @@ impl Engine {
 
     // ── 조작 ──────────────────────────────────────────────────
 
+    /// 하는 동안에는 못 한 것을 빼고 돌려준다. 수천 개가 되기도 하는데, 화면은 다 끝난 다음에만 본다.
     pub fn jobs(&self) -> Vec<JobView> {
-        self.jobs.lock().values().map(|job| job.view.lock().clone()).collect()
+        let shown = |job: &Arc<Job>| {
+            let mut view = job.view.lock();
+            if matches!(view.phase, JobPhase::Done | JobPhase::Cancelled) {
+                return view.clone();
+            }
+            let failures = std::mem::take(&mut view.failures);
+            let copy = view.clone();
+            view.failures = failures;
+            copy
+        };
+        self.jobs.lock().values().map(shown).collect()
     }
 
     pub fn busy(&self) -> bool {
@@ -826,8 +865,42 @@ impl Engine {
     fn run(self: Arc<Self>, job: &Arc<Job>) {
         self.publish();
         let mut actions = Vec::new();
-        let result = match &job.spec {
-            Spec::Transfer(mode, pairs) => self.run_transfer(job, *mode, pairs, &mut actions),
+        let result = guarded(|| self.work(job, &mut actions)).unwrap_or_else(|error| {
+            self.give_up(job, &actions, &error);
+            Err(Flow::Cancelled)
+        });
+        let is_done = result.is_ok();
+        // 마무리하다가 멈추어도 작업은 끝난 것이다. 하는 중으로 남으면 앱을 닫지도 업데이트하지도 못한다.
+        let _ = guarded(|| self.settle(job, actions, is_done));
+        self.phase(job, if is_done { JobPhase::Done } else { JobPhase::Cancelled });
+    }
+
+    /// 뜻밖의 문제로 멈췄다. 거기까지 한 것은 되돌릴 수 있게 두고, 남은 것은 다시 시도할 수 있게 적는다.
+    fn give_up(&self, job: &Job, actions: &[Action], error: &AppError) {
+        let told: HashSet<PathBuf> = job.view.lock().failures.iter().map(|f| PathBuf::from(&f.path)).collect();
+        let over: HashSet<&Path> = actions.iter().filter_map(place_of).collect();
+        match &job.spec {
+            Spec::Transfer(_, pairs) => {
+                for pair in pairs.iter().filter(|pair| !told.contains(&pair.from) && !over.contains(&*pair.target())) {
+                    self.fail(job, &pair.from, error.clone());
+                    job.retry.lock().push(pair.clone());
+                }
+            }
+            Spec::Trash(list) | Spec::Delete(list) => {
+                for path in list.iter().filter(|path| !told.contains(*path) && paths::exists(path)) {
+                    self.fail(job, path, error.clone());
+                }
+            }
+            spec => {
+                let path = spec.paths().into_iter().next().unwrap_or_default();
+                self.fail(job, &path, error.clone());
+            }
+        }
+    }
+
+    fn work(&self, job: &Arc<Job>, actions: &mut Vec<Action>) -> Result<(), Flow> {
+        match &job.spec {
+            Spec::Transfer(mode, pairs) => self.run_transfer(job, *mode, pairs, actions),
             Spec::Trash(paths) => self.run_each(
                 job,
                 paths,
@@ -835,28 +908,32 @@ impl Engine {
                     let _released = self.release(path);
                     transfer::trash(path)
                 },
-                &mut actions,
+                actions,
             ),
             Spec::Delete(paths) => self.run_delete(job, paths),
-            Spec::Restore(ids) => self.run_restore(job, ids, &mut actions),
-            Spec::Apply(step) => self.run_apply(job, step, &mut actions),
+            Spec::Restore(ids) => self.run_restore(job, ids, actions),
+            Spec::Apply(step, pairs) => self.run_apply(job, step, pairs, actions),
             Spec::Build(order) => self.run_build(job, order),
-            Spec::Bundle { project, dest, extras } => self.run_bundle(job, project, dest, *extras, &mut actions),
-            Spec::Tidy(steps) => self.run_tidy(job, steps, &mut actions),
-            Spec::Clean(scan, ids) => self.run_clean(job, scan, ids, &mut actions),
-        };
-        const MAX_RESULTS: usize = 200;
-        let results = actions.iter().filter_map(|action| match action {
-            Action::Created(path) | Action::FolderMade(path) | Action::Moved { to: path, .. } => {
-                Some(paths::display(path))
-            }
+            Spec::Bundle { project, dest, extras } => self.run_bundle(job, project, dest, *extras, actions),
+            Spec::Tidy(steps) => self.run_tidy(job, steps, actions),
+            Spec::Clean(scan, ids) => self.run_clean(job, scan, ids, actions),
+        }
+    }
+
+    /// 한 일을 되돌릴 수 있게 적고, 바뀐 것을 알린다.
+    fn settle(&self, job: &Job, actions: Vec<Action>, is_done: bool) {
+        let mut results = actions.iter().filter_map(|action| match action {
+            Action::Created(path) | Action::FolderMade(path) | Action::Moved { to: path, .. } => Some(path.as_path()),
             _ => None,
         });
         // 빌드가 만든 것은 빌드 도구가 한 일이라 되돌릴 일로 적지 않는다. 결과만 이미 적어 두었다.
         // 정리한 것은 폴더 전체라서 따로 가리킬 것이 없다. 그것을 되돌린 것도 마찬가지다.
-        let of_tidy = matches!(&job.spec, Spec::Apply(step) if step.label == label(JobKind::Tidy));
+        let of_tidy = matches!(&job.spec, Spec::Apply(step, _) if step.label == label(JobKind::Tidy));
         if !of_tidy && !matches!(job.kind, JobKind::Build | JobKind::Tidy) {
-            job.view.lock().results = results.take(MAX_RESULTS).collect();
+            // 화면이 골라 줄 것은 한 폴더의 것뿐이다. 폴더끼리 합쳤으면 그 안의 것까지 수만 개가 되기도 한다.
+            let place = results.clone().next().and_then(Path::parent);
+            let beside = results.by_ref().filter(|path| path.parent() == place);
+            job.view.lock().results = beside.map(paths::display).collect();
         }
         self.after(&actions);
         self.touch(job);
@@ -865,21 +942,20 @@ impl Engine {
             let mut history = self.history.lock();
             let id = job.id;
             match (&job.spec, job.kind) {
-                (Spec::Apply(step), JobKind::Undo) => {
+                (Spec::Apply(step, _), JobKind::Undo) => {
                     history.push_redo(Step { id, label: step.label.clone(), actions });
                 }
-                (Spec::Apply(step), _) => history.push_undo(Step { id, label: step.label.clone(), actions }),
+                (Spec::Apply(step, _), _) => history.push_undo(Step { id, label: step.label.clone(), actions }),
                 _ if actions.is_empty() => {}
                 _ => history.record(Step { id, label: label(job.kind).to_string(), actions }),
             }
         }
         self.publish_history();
-        if result.is_ok() {
+        if is_done {
             let mut view = job.view.lock();
             view.progress = 1.0;
             view.eta_secs = None;
         }
-        self.phase(job, if result.is_ok() { JobPhase::Done } else { JobPhase::Cancelled });
     }
 
     /// 옮긴 폴더를 가리키던 즐겨찾기와 열린 탭이 새 자리를 따라가게 한다.
@@ -1340,8 +1416,9 @@ impl Engine {
         for dir in new_dirs.iter().rev() {
             let _ = platform::remove_dir(&dir.to);
         }
+        let mut bin = Bin::default();
         for action in log.iter().filter(|a| matches!(a, Action::Trashed { .. })) {
-            let _ = transfer::restore(action);
+            let _ = transfer::restore(action, &mut bin);
         }
     }
 
@@ -1354,12 +1431,13 @@ impl Engine {
     ) -> Result<(), Flow> {
         self.begin(job, paths.len() as u64);
         for path in paths {
-            match self.persist(job, || op(path)) {
+            let done = self.persist(job, || op(path));
+            self.step(job, done.is_ok());
+            match done {
                 Ok(action) => actions.push(action),
                 Err(Flow::Failed(error)) => self.fail(job, path, error),
                 Err(Flow::Cancelled) => return Err(Flow::Cancelled),
             }
-            self.step(job);
         }
         Ok(())
     }
@@ -1369,7 +1447,7 @@ impl Engine {
         for path in paths {
             let _released = self.release(path);
             let result = transfer::delete(path, &mut || {
-                self.step(job);
+                self.step(job, true);
                 self.checkpoint(job).is_ok()
             });
             match result {
@@ -1384,8 +1462,8 @@ impl Engine {
 
     fn run_restore(&self, job: &Job, ids: &[String], actions: &mut Vec<Action>) -> Result<(), Flow> {
         self.begin(job, ids.len() as u64);
-        let mut items = match platform::trash_items() {
-            Ok(items) => items,
+        let mut items: HashMap<String, trash::TrashItem> = match platform::trash_items() {
+            Ok(items) => items.into_iter().map(|item| (item.id.to_string_lossy().into_owned(), item)).collect(),
             Err(e) => {
                 self.fail(job, Path::new(""), e);
                 return Ok(());
@@ -1393,38 +1471,83 @@ impl Engine {
         };
         for id in ids {
             self.checkpoint(job)?;
-            if let Some(at) = items.iter().position(|item| item.id.to_string_lossy() == *id) {
-                let item = items.swap_remove(at);
+            if let Some(item) = items.remove(id) {
                 let path = item.original_path();
-                match transfer::restore_item(item) {
+                let restored = transfer::restore_item(item);
+                self.step(job, restored.is_ok());
+                match restored {
                     Ok(path) => actions.push(Action::Created(path)),
                     Err(e) => self.fail(job, &path, e),
                 }
+            } else {
+                self.step(job, false);
             }
-            self.step(job);
         }
         Ok(())
     }
 
     /// 적어 둔 일을 거꾸로 되돌리고, 그것을 다시 되돌릴 일을 적는다.
-    fn run_apply(&self, job: &Arc<Job>, step: &Step, actions: &mut Vec<Action>) -> Result<(), Flow> {
-        self.begin(job, step.actions.len() as u64);
+    fn run_apply(&self, job: &Arc<Job>, step: &Step, pairs: &[Pair], actions: &mut Vec<Action>) -> Result<(), Flow> {
+        self.begin(job, (step.actions.len() + pairs.len()) as u64);
         let alone = step.actions.len() == 1;
-        for action in step.actions.iter().rev() {
-            self.checkpoint(job)?;
-            // 바꾸기를 되돌릴 때는 같은 자리의 새 파일과 예전 파일이 함께 휴지통을 지난다.
-            let twice = |path: &Path| {
-                step.actions.iter().any(|a| matches!(a, Action::Trashed { path: other, .. } if other == path))
-            };
-            match self.revert(job, action, alone, &twice, actions) {
-                Ok(()) => {}
-                Err(Flow::Failed(error)) => {
-                    let path = error.path.clone().unwrap_or_default();
-                    self.fail(job, Path::new(&path), error);
-                }
-                Err(Flow::Cancelled) => return Err(Flow::Cancelled),
+        for pair in pairs {
+            if let Some(error) = self.pass(job, || self.move_back(job, pair, actions))? {
+                self.fail(job, &pair.from, error);
+                job.retry.lock().push(pair.clone());
             }
-            self.step(job);
+        }
+        job.undone.lock().clone_from(&step.actions);
+        // 바꾸기를 되돌릴 때는 같은 자리의 새 파일과 예전 파일이 함께 휴지통을 지난다.
+        let twice = step.actions.iter().filter_map(|action| match action {
+            Action::Trashed { path, .. } => Some(path.as_path()),
+            _ => None,
+        });
+        let mut bin = (Bin::default(), twice.collect());
+        for (index, action) in step.actions.iter().enumerate().rev() {
+            if let Some(error) = self.pass(job, || self.revert(job, action, alone, &mut bin, actions))? {
+                let path = error.path.clone().unwrap_or_default();
+                self.fail(job, Path::new(&path), error);
+            } else {
+                job.undone.lock().remove(index);
+            }
+        }
+        Ok(())
+    }
+
+    /// 하나를 되돌리고, 하지 못했으면 까닭을 돌려준다. 폴더 하나에 든 파일이 몇 개든 하나로 센다.
+    fn pass(&self, job: &Job, work: impl FnOnce() -> Result<(), Flow>) -> Result<Option<AppError>, Flow> {
+        self.checkpoint(job)?;
+        let count = || {
+            let view = job.view.lock();
+            (view.failures.len(), view.files_done)
+        };
+        let (failed, done) = count();
+        let error = match work() {
+            Err(Flow::Failed(error)) => Some(error),
+            worked => worked.map(|()| None)?,
+        };
+        let is_done = error.is_none() && count().0 == failed;
+        if is_done {
+            job.view.lock().files_done = done;
+        }
+        self.step(job, is_done);
+        Ok(error)
+    }
+
+    /// 옮겼던 것을 제자리로 옮긴다. 안의 파일 하나가 옮겨지지 않으면 그것만 실패로 적고 나머지를 옮긴다.
+    fn move_back(&self, job: &Arc<Job>, pair: &Pair, actions: &mut Vec<Action>) -> Result<(), Flow> {
+        let plan = Planner::new(Mode::Move, &*self.volumes, &|| self.cancelled(job))
+            .build(std::slice::from_ref(pair))
+            .map_err(|_| Flow::Cancelled)?;
+        if let Some((_, error)) = plan.failures.into_iter().next() {
+            return Err(Flow::Failed(error));
+        }
+        if plan.items.iter().any(|item| item.across) {
+            let plan = Plan { items: plan.items.clone(), ..Default::default() };
+            self.measure(job, &plan);
+        }
+        for item in &plan.items {
+            self.run_item(job, item, Mode::Move, actions)?;
         }
         Ok(())
     }
@@ -1434,7 +1557,7 @@ impl Engine {
         job: &Arc<Job>,
         action: &Action,
         alone: bool,
-        twice: &dyn Fn(&Path) -> bool,
+        (bin, twice): &mut (Bin, HashSet<&Path>),
         actions: &mut Vec<Action>,
     ) -> Result<(), Flow> {
         match action {
@@ -1453,25 +1576,12 @@ impl Engine {
                     return Ok(());
                 }
                 let pair = Pair { from: to.clone(), to: Target::Exactly(from.clone()), finish: false };
-                let plan = Planner::new(Mode::Move, &*self.volumes, &|| self.cancelled(job))
-                    .build(&[pair])
-                    .map_err(|_| Flow::Cancelled)?;
-                if let Some((_, error)) = plan.failures.into_iter().next() {
-                    return Err(Flow::Failed(error));
-                }
-                if plan.items.iter().any(|item| item.across) {
-                    let plan = Plan { items: plan.items.clone(), ..Default::default() };
-                    self.measure(job, &plan);
-                }
-                for item in &plan.items {
-                    self.run_item(job, item, Mode::Move, actions)?;
-                }
-                Ok(())
+                self.move_back(job, &pair, actions)
             }
             Action::Created(path) => {
                 if paths::exists(path) {
                     let _released = self.release(path);
-                    let trash = if twice(path) { transfer::trash_exactly } else { transfer::trash };
+                    let trash = if twice.contains(path.as_path()) { transfer::trash_exactly } else { transfer::trash };
                     actions.push(trash(path).map_err(Flow::Failed)?);
                 }
                 Ok(())
@@ -1493,7 +1603,7 @@ impl Engine {
                 Ok(())
             }
             Action::Trashed { .. } => {
-                actions.push(Action::Created(transfer::restore(action).map_err(Flow::Failed)?));
+                actions.push(Action::Created(transfer::restore(action, bin).map_err(Flow::Failed)?));
                 Ok(())
             }
             Action::FavoriteRemoved(removed) => {
@@ -1613,15 +1723,11 @@ impl Engine {
         self.phase(job, JobPhase::Running);
     }
 
-    fn step(&self, job: &Job) {
-        let done = {
-            let mut view = job.view.lock();
-            view.files_done += 1;
-            view.files_done
-        };
-        if job.meter.lock().total >= done {
-            self.progress(job, done);
-        }
+    /// 하나를 지나갔다. 하지 못한 것은 끝난 수에 넣지 않는다.
+    fn step(&self, job: &Job, is_done: bool) {
+        job.view.lock().files_done += u64::from(is_done);
+        let passed = job.meter.lock().done + 1;
+        self.progress(job, passed);
     }
 }
 

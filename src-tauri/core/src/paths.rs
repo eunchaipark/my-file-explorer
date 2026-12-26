@@ -15,6 +15,12 @@ pub fn key(path: &Path) -> String {
     }
 }
 
+/// 파일이 정말로 있는 자리. 다른 폴더로 이어진 길이면 그 폴더의 경로로 바꾼다. 파일 자신이 링크면 링크의 자리다.
+pub fn real(path: &Path) -> PathBuf {
+    let dir = path.parent().and_then(|dir| dir.canonicalize().ok());
+    dir.zip(path.file_name()).map_or_else(|| path.to_path_buf(), |(dir, name)| dir.join(name))
+}
+
 pub fn same(a: &Path, b: &Path) -> bool {
     key(a) == key(b)
 }

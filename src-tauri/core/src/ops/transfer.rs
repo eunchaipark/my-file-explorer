@@ -8,6 +8,7 @@ use crate::{
 };
 use parking_lot::Mutex;
 use std::{
+    collections::HashMap,
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
@@ -93,7 +94,7 @@ pub fn settle(source: &Path, to: &Path, replace: bool) -> Result<Option<Action>>
         Ok(action) => match patiently(|| platform::rename(source, to)) {
             Ok(()) => Ok(Some(action)),
             Err(e) => {
-                let _ = restore(&action);
+                let _ = restore(&action, &mut Bin::default());
                 Err(e).at(to)
             }
         },
@@ -183,43 +184,65 @@ pub fn finish_move(from: &Path, to: &Path, progress: Progress) -> Result<()> {
 
 /// 휴지통으로만 보낸다. 휴지통에 넣을 수 없으면 지우지 않고 `NoRecycleBin`을 돌려준다.
 pub fn trash(path: &Path) -> Result<Action> {
+    put_in(path, false)
+}
+
+/// 같은 자리의 파일을 잇달아 버릴 때 쓴다. 되돌릴 때 서로 섞이지 않게, 휴지통에서 이것을 가리키는 이름을 꼭 알아 둔다.
+pub fn trash_exactly(path: &Path) -> Result<Action> {
+    put_in(path, true)
+}
+
+fn put_in(path: &Path, exactly: bool) -> Result<Action> {
     let at_secs = now_ms() / 1000;
     if paths::is_root(path) {
         return Err(AppError::unsupported("디스크는 지울 수 없습니다").at(path));
     }
     path.symlink_metadata().at(path)?;
-    platform::trash(path).map_err(|e| e.at(path))?;
-    Ok(Action::Trashed { path: path.to_path_buf(), at_secs, id: None })
+    let id = platform::trash(path, exactly).map_err(|e| e.at(path))?;
+    Ok(Action::Trashed { path: path.to_path_buf(), at_secs, id })
 }
 
-/// 같은 자리의 파일을 잇달아 버릴 때 쓴다. 휴지통 전체를 읽으므로 바꾸기와 되돌리기에서만 쓴다.
-pub fn trash_exactly(path: &Path) -> Result<Action> {
-    let ids = |items: Vec<trash::TrashItem>| -> std::collections::HashSet<_> {
-        items.into_iter().filter(|i| paths::same(&i.original_path(), path)).map(|i| i.id).collect()
-    };
-    let before = ids(platform::trash_items().unwrap_or_default());
-    let mut action = trash(path)?;
-    let new = ids(platform::trash_items().unwrap_or_default()).difference(&before).next().cloned();
-    if let Action::Trashed { id, .. } = &mut action {
-        *id = new.map(|id| id.to_string_lossy().into_owned());
+/// 휴지통에 든 것. 버린 것이 많으면 다 읽는 데 오래 걸려서, 한 번 읽은 것으로 여러 파일을 찾는다.
+#[derive(Default)]
+pub struct Bin(Option<HashMap<String, Vec<trash::TrashItem>>>);
+
+impl Bin {
+    /// 같은 자리에서 여러 번 지웠으면 이번에 지운 것(그 뒤로 가장 먼저 들어간 것)을 고른다.
+    fn take(&mut self, path: &Path, at_secs: i64) -> Result<Option<trash::TrashItem>> {
+        if self.0.is_none() {
+            let mut all: HashMap<_, Vec<_>> = HashMap::new();
+            for item in platform::trash_items()? {
+                all.entry(paths::key(&item.original_path())).or_default().push(item);
+            }
+            self.0 = Some(all);
+        }
+        // 휴지통에는 파일이 정말로 있던 자리가 적힌다.
+        let found = self.0.as_mut().and_then(|all| all.get_mut(&paths::key(&paths::real(path))));
+        let Some(same) = found else { return Ok(None) };
+        let since = same.iter().enumerate().filter(|(_, item)| item.time_deleted >= at_secs - 2);
+        let first = since.min_by_key(|(_, item)| item.time_deleted).map(|(at, _)| at);
+        Ok(first.map(|at| same.swap_remove(at)))
     }
-    Ok(action)
 }
 
 /// 휴지통에서 원래 자리로 되돌린다.
-pub fn restore(action: &Action) -> Result<PathBuf> {
+pub fn restore(action: &Action, bin: &mut Bin) -> Result<PathBuf> {
     let Action::Trashed { path, at_secs, id } = action else {
         return Err(AppError::other("휴지통에 넣은 일이 아닙니다"));
     };
-    // 같은 자리에서 여러 번 지웠으면 이번에 지운 것(그 뒤로 가장 먼저 들어간 것)을 고른다.
-    let item = platform::trash_items()?
-        .into_iter()
-        .filter(|item| match id {
-            Some(id) => item.id.to_string_lossy() == *id,
-            None => paths::same(&item.original_path(), path) && item.time_deleted >= at_secs - 2,
-        })
-        .min_by_key(|item| item.time_deleted)
-        .ok_or_else(|| AppError::new(ErrorCode::NotFound, "휴지통에서 찾을 수 없습니다").at(path))?;
+    let known = id.as_ref().zip(path.parent()).zip(path.file_name()).map(|((id, dir), name)| trash::TrashItem {
+        id: id.into(),
+        name: name.into(),
+        original_parent: dir.into(),
+        time_deleted: *at_secs,
+    });
+    // 이름을 적어 두지 못했거나 그 이름으로는 없으면, 휴지통을 읽어 어디에서 언제 버린 것인지로 찾는다.
+    let item = match known.filter(|item| paths::exists(&platform::trash_place(item))) {
+        Some(item) => item,
+        None => bin
+            .take(path, *at_secs)?
+            .ok_or_else(|| AppError::new(ErrorCode::NotFound, "휴지통에서 찾을 수 없습니다").at(path))?,
+    };
     restore_item(item)?;
     Ok(path.clone())
 }

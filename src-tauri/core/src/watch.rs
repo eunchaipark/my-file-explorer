@@ -1,6 +1,6 @@
 //! 열어 둔 폴더가 바뀌면 알린다.
 
-use crate::{paths, platform};
+use crate::{error::guarded, paths, platform};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use parking_lot::{Condvar, Mutex};
 use std::{
@@ -136,7 +136,8 @@ impl DirWatcher {
                         Err(RecvTimeoutError::Disconnected) => return,
                     };
                 }
-                on_change(dirty.into_values().collect());
+                // 한 번 알리지 못했다고 그만두면, 그 뒤로는 바뀐 것이 화면에 나오지 않는다.
+                let _ = guarded(|| on_change(dirty.into_values().collect()));
                 told_at = Some(Instant::now());
             }
         });

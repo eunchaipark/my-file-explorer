@@ -11,6 +11,7 @@ pub use own::{is_unpacked, Mine};
 pub use places::Spot;
 
 use crate::{
+    error::guarded,
     listing::millis,
     model::{CleanItem, CleanKind, CleanView, KnownFolder},
     paths,
@@ -22,7 +23,6 @@ use parking_lot::{Condvar, Mutex};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    panic::{catch_unwind, AssertUnwindSafe},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU32, Ordering},
@@ -126,7 +126,7 @@ impl Search {
     fn hire(self: &Arc<Self>, kinds: &'static [CleanKind], work: impl FnOnce(&Self) + Send + 'static) {
         let search = self.clone();
         thread::spawn(move || {
-            let _ = catch_unwind(AssertUnwindSafe(|| work(&search)));
+            let _ = guarded(|| work(&search));
             search.finish(kinds);
         });
     }

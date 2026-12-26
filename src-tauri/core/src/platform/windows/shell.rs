@@ -10,12 +10,12 @@ use crate::{
     listing::millis,
     model::{Program, Programs, ShortcutTarget},
     paths,
-    platform::{program_name, Elevated},
+    platform::{program_name, Elevated, ODD_NAME},
     preview::picture,
 };
 use std::{
     fs, mem,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 use windows::{
     core::{h, w, Interface, Owned, HSTRING, PCSTR, PCWSTR, PWSTR},
@@ -464,17 +464,37 @@ unsafe fn file_of(bitmap: HBITMAP) -> Result<Vec<u8>> {
 
 // ── 휴지통과 관리자 권한 ──────────────────────────────────────
 
+/// 휴지통으로 보내고, 그 안에서 이것을 가리키는 이름을 돌려준다. 이름을 알면 휴지통을 다 읽지 않고도 도로 꺼낸다.
+/// `IFileOperation`은 휴지통에 넣을 수 없는 것을 묻지 않고 지울 수 있어서, 휴지통에 넣기만 하는 길을 쓴다.
+pub fn trash(path: &Path, _exactly: bool) -> Result<Option<String>> {
+    // 다른 디스크로 이어진 길로 왔으면 그 디스크의 휴지통에 넣는다.
+    let path = paths::real(path);
+    // `NUL.txt`처럼 셸이 파일이 아니라 장치로 알아듣는 이름도 있다.
+    let is_odd =
+        |part| matches!(part, Component::Normal(name) if paths::validate_name(&name.to_string_lossy()).is_err());
+    if path.components().any(is_odd) {
+        return Err(AppError::new(ErrorCode::InvalidName, ODD_NAME));
+    }
+    com(|| unsafe {
+        let bin: IShellItem = SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None)?;
+        let item = item(&path)?;
+        let source: ITransferSource = item.GetParent()?.BindToHandler(None, &BHID_Transfer)?;
+        let trashed = source.RecycleItem(&item, &bin, TSF_NORMAL.0 as u32)?;
+        Ok(trashed.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING).ok().map(take_text))
+    })
+}
+
 pub fn empty_trash() -> Result<()> {
     let flags = SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND;
     Ok(com(|| unsafe { SHEmptyRecycleBinW(None, PCWSTR::null(), flags) })?)
 }
 
-/// 휴지통 항목이 폴더인지와 크기. 휴지통 안의 실제 파일을 본다.
 /// 버린 것이 실제로 놓여 있는 자리. 디스크마다 따로 있다.
 pub fn trash_place(item: &trash::TrashItem) -> PathBuf {
     PathBuf::from(&item.id)
 }
 
+/// 휴지통 항목이 폴더인지와 크기. 휴지통 안의 실제 파일을 본다.
 pub fn trash_info(item: &trash::TrashItem) -> (bool, u64) {
     if let Ok(meta) = Path::new(&item.id).symlink_metadata() {
         return (meta.is_dir(), if meta.is_dir() { 0 } else { meta.len() });

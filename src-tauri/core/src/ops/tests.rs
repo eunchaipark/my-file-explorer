@@ -8,7 +8,7 @@ use crate::{
     clean::{tests::age, Scan},
     error::ErrorCode,
     model::{
-        BuildTrouble, BundleExtras, CleanKind, Cleaned, ConflictChoice, CoreEvent, Decision, Job, JobPhase,
+        BuildTrouble, BundleExtras, CleanKind, Cleaned, ConflictChoice, CoreEvent, Decision, Job, JobKind, JobPhase,
         KnownFolder, TidyCopy, TidyMove, TidyPlan,
     },
     paths,
@@ -23,7 +23,10 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -42,6 +45,21 @@ impl Volumes for FakeDisks {
     }
 }
 
+/// 켜 두면 작업을 하다가 `함정.txt`를 만났을 때 뜻밖의 문제로 멈춘다.
+struct Trap(FakeDisks, Arc<AtomicBool>);
+
+impl Volumes for Trap {
+    fn of(&self, path: &Path) -> Volume {
+        let in_job = thread::current().name().is_some_and(|name| name.starts_with("job-"));
+        assert!(!(in_job && path.ends_with("함정.txt") && self.1.load(Ordering::Relaxed)), "함정에 빠졌다");
+        self.0.of(path)
+    }
+
+    fn alive(&self, volume: &Volume) -> bool {
+        self.0.alive(volume)
+    }
+}
+
 struct Lab {
     _tmp: tempfile::TempDir,
     root: PathBuf,
@@ -52,6 +70,10 @@ struct Lab {
 
 impl Lab {
     fn new() -> Self {
+        Self::with(&Arc::default())
+    }
+
+    fn with(trap: &Arc<AtomicBool>) -> Self {
         platform::private_trash();
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
@@ -64,7 +86,7 @@ impl Lab {
         let log = events.clone();
         let engine = Engine::new(
             store.clone(),
-            Arc::new(FakeDisks(root.clone())),
+            Arc::new(Trap(FakeDisks(root.clone()), trap.clone())),
             Arc::new(DirWatcher::new(|_| {})),
             Arc::new(move |event| log.lock().push(event)),
         );
@@ -393,6 +415,76 @@ fn undo_never_overwrites_a_newer_file() {
 }
 
 #[test]
+fn what_could_not_be_undone_can_be_tried_again() {
+    let lab = Lab::new();
+    for name in ["가.txt", "나.txt", "폴더/다.txt"] {
+        lab.write(&format!("C/{name}"), name);
+    }
+    lab.done(lab.move_(&["C/가.txt", "C/나.txt", "C/폴더"], "D"));
+    let blocking = lab.write("C/가.txt", "새로 생긴 것");
+    let id = lab.engine.undo("main").unwrap();
+    let job = lab.engine.wait(id);
+    assert_eq!((job.failures.len(), job.files_done), (1, 2));
+    assert_eq!(lab.tree("D"), ["가.txt"]);
+
+    // 자리를 비우고 다시 시도하면 남은 것만 되돌린다. 되돌린 것이므로 다시 할 수 있다.
+    fs::remove_file(blocking).unwrap();
+    let job = lab.done(lab.engine.retry(id).unwrap());
+    assert_eq!((job.kind, job.count), (JobKind::Undo, 1));
+    assert_eq!(lab.read("C/가.txt").unwrap(), "가.txt");
+    assert!(lab.tree("D").is_empty());
+    assert!(lab.engine.history().undo.is_none());
+    lab.redo();
+    lab.redo();
+    assert_eq!(lab.tree("D"), ["가.txt", "나.txt", "폴더/", "폴더/다.txt"]);
+}
+
+#[test]
+fn a_job_that_breaks_down_ends_and_can_go_on() {
+    let trap = Arc::new(AtomicBool::new(false));
+    let lab = Lab::with(&trap);
+    for name in ["가.txt", "함정.txt", "하.txt"] {
+        lab.write(&format!("C/{name}"), name);
+    }
+    let all = ["C/가.txt", "C/함정.txt", "C/하.txt"];
+    trap.store(true, Ordering::Relaxed);
+    let id = lab.move_(&all, "D");
+    let job = lab.engine.wait(id);
+    assert_eq!((job.phase, job.failures.len()), (JobPhase::Cancelled, 3));
+    assert!(!lab.engine.busy());
+    trap.store(false, Ordering::Relaxed);
+    lab.done(lab.engine.retry(id).unwrap());
+    assert_eq!(lab.tree("D"), ["가.txt", "하.txt", "함정.txt"]);
+
+    // 하나씩 되돌리다가 멈춰도 거기까지 한 것과 남은 것을 안다.
+    trap.store(true, Ordering::Relaxed);
+    let id = lab.engine.undo("main").unwrap();
+    assert_eq!(lab.engine.wait(id).failures.len(), 1);
+    assert_eq!(lab.tree("C"), ["하.txt"]);
+    trap.store(false, Ordering::Relaxed);
+    lab.done(lab.engine.retry(id).unwrap());
+    assert_eq!(lab.tree("C"), ["가.txt", "하.txt", "함정.txt"]);
+    lab.redo();
+    lab.redo();
+    assert!(lab.tree("C").is_empty());
+}
+
+#[test]
+fn a_job_ends_even_when_the_news_cannot_be_told() {
+    let lab = Lab::new();
+    let engine = Engine::new(
+        lab.store.clone(),
+        Arc::new(FakeDisks(lab.root.clone())),
+        Arc::new(DirWatcher::new(|_| {})),
+        Arc::new(|event| assert!(!matches!(event, CoreEvent::Dirs(_)), "알리지 못했다")),
+    );
+    let file = lab.write("C/가.txt", "가");
+    let job = engine.wait(engine.transfer("main", Mode::Copy, vec![file], lab.path("D")));
+    assert_eq!((job.phase, engine.busy()), (JobPhase::Done, false));
+    assert_eq!(lab.read("D/가.txt").unwrap(), "가");
+}
+
+#[test]
 fn trashing_can_be_undone() {
     if platform::on_wine() {
         return;
@@ -406,6 +498,72 @@ fn trashing_can_be_undone() {
     assert_eq!(lab.tree("C"), ["파일.txt", "폴더/", "폴더/안.txt"]);
     lab.redo();
     assert!(lab.tree("C").is_empty());
+}
+
+/// 이 이름으로 바로 꺼내야, 휴지통이 가득해도 되돌리는 데 오래 걸리지 않는다.
+#[test]
+fn the_trash_tells_how_it_calls_what_it_took() {
+    if platform::on_wine() {
+        return;
+    }
+    let lab = Lab::new();
+    let file = lab.write("C/a.txt", "a");
+    let id = platform::trash(&file, true).unwrap().unwrap();
+    let item = platform::trash_items().unwrap().into_iter().find(|item| item.id.to_string_lossy() == *id).unwrap();
+    assert!(paths::same(&item.original_path(), &file));
+    assert_eq!(fs::read_to_string(platform::trash_place(&item)).unwrap(), "a");
+}
+
+#[test]
+fn what_was_trashed_through_a_link_comes_back() {
+    if platform::on_wine() {
+        return;
+    }
+    let lab = Lab::new();
+    lab.write("D/진짜/a.txt", "a");
+    if !make_dir_link(&lab.path("D/진짜"), &lab.path("C/링크")) {
+        return;
+    }
+    lab.done(lab.engine.trash("main", vec![lab.path("C/링크/a.txt")]));
+    assert_eq!(lab.read("D/진짜/a.txt"), None);
+    lab.undo();
+    assert_eq!(lab.read("D/진짜/a.txt").unwrap(), "a");
+}
+
+/// 파일이 많을 때 얼마나 걸리는지 적어 둔다.
+/// `cargo test -p explorer-core --lib -- --ignored --nocapture many_files`
+#[test]
+#[ignore = "시간을 재는 시험이라 따로 돌린다"]
+fn many_files_are_handled_in_time() {
+    if platform::on_wine() {
+        return;
+    }
+    const MANY: usize = 1000;
+    let lab = Lab::new();
+    let files: Vec<PathBuf> = (0..MANY).map(|n| lab.write(&format!("C/가/{n:04}.txt"), "가")).collect();
+    let bin = platform::trash_items().unwrap().len();
+    println!("파일 {MANY}개, 휴지통에 이미 {bin}개");
+    let time = |what: &str, work: &dyn Fn()| {
+        let from = Instant::now();
+        work();
+        let took = from.elapsed();
+        println!("{what}: {} ms", took.as_millis());
+        assert!(took < Duration::from_secs(120), "{what}: {took:?}");
+    };
+    let send = |mode| lab.engine.transfer("main", mode, files.clone(), lab.path("C/나"));
+    fs::create_dir(lab.path("C/나")).unwrap();
+    time("옮기기", &|| drop(lab.done(send(Mode::Move))));
+    time("옮긴 것 되돌리기", &|| lab.undo());
+    time("복사", &|| drop(lab.done(send(Mode::Copy))));
+    time("모두 바꾸며 복사", &|| {
+        let id = send(Mode::Copy);
+        lab.answer(id, ConflictChoice::Replace);
+        lab.done(id);
+    });
+    time("바꾼 것 되돌리기", &|| lab.undo());
+    time("휴지통으로", &|| drop(lab.done(lab.engine.trash("main", files.clone()))));
+    time("휴지통에서 되돌리기", &|| lab.undo());
+    time("휴지통 읽기", &|| drop(platform::trash_entries().unwrap()));
 }
 
 #[test]

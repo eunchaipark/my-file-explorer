@@ -13,8 +13,8 @@ use crate::{
 };
 use parking_lot::Mutex;
 use std::{
-    collections::HashMap,
-    ffi::CString,
+    collections::{HashMap, HashSet},
+    ffi::{CString, OsString},
     fs::{self, File, Metadata},
     io::{self, Read, Write},
     os::unix::{ffi::OsStrExt, fs::MetadataExt, process::CommandExt},
@@ -506,6 +506,17 @@ pub fn icon(_path: &Path, _size: u32) -> Result<Vec<u8>> {
 
 pub fn elevated(_op: &Elevated, _owner: isize) -> Result<()> {
     windows_only()
+}
+
+/// 휴지통으로 보낸다. 같은 자리에서 잇달아 버린 것과 구분해야 할 때만(`exactly`) 휴지통을 읽어, 그 안에서 이것을 가리키는 이름을 알아 온다.
+pub fn trash(path: &Path, exactly: bool) -> Result<Option<String>> {
+    let ids = || -> HashSet<OsString> {
+        let items = if exactly { super::trash_items().unwrap_or_default() } else { Vec::new() };
+        items.into_iter().filter(|item| paths::same(&item.original_path(), path)).map(|item| item.id).collect()
+    };
+    let before = ids();
+    trash::delete(path).map_err(super::trash_error)?;
+    Ok(ids().difference(&before).next().map(|id| id.to_string_lossy().into_owned()))
 }
 
 pub fn empty_trash() -> Result<()> {

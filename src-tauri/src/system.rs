@@ -2,6 +2,7 @@
 
 use crate::{app::emit, windows, App};
 use explorer_core::{
+    error::guarded,
     model::{CoreEvent, Disk, Location},
     ops, platform,
 };
@@ -20,6 +21,8 @@ const GATHER: Duration = Duration::from_millis(400);
 const DISKS_AT_LEAST: Duration = Duration::from_secs(30);
 /// 오래 쓰지 않은 연결이 있는지 보는 간격
 const TIDY: Duration = Duration::from_secs(30);
+/// 뜻밖의 문제로 멈춘 다음 다시 볼 때까지
+const AFTER_TROUBLE: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub struct System {
@@ -68,7 +71,7 @@ pub fn tidy<R: Runtime>(handle: AppHandle<R>) {
     let tidy = move || loop {
         thread::sleep(TIDY);
         let app = handle.state::<Arc<App>>();
-        app.connections.tidy(&|path| app.engine.uses(path));
+        let _ = guarded(|| app.connections.tidy(&|path| app.engine.uses(path)));
     };
     thread::Builder::new().name("tidy".into()).spawn(tidy).expect("연결을 살피는 스레드를 만들지 못했습니다");
 }
@@ -79,7 +82,7 @@ pub fn watch<R: Runtime>(handle: AppHandle<R>) {
         let system = &app.system;
         let (mut connected, mut read_at) = (None, Instant::now());
         let mut copied = platform::clipboard_signature();
-        loop {
+        let mut look = || {
             let asked = connected.is_some() && system.wait();
             let now_connected = Some(platform::disk_signature());
             let plugged = now_connected != connected;
@@ -109,6 +112,12 @@ pub fn watch<R: Runtime>(handle: AppHandle<R>) {
                 emit(&handle, CoreEvent::TextScale(scale));
             }
             windows::save(&handle);
+        };
+        loop {
+            // 장치 하나가 이상하게 답했다고 그만두면, 그 뒤로는 디스크를 꽂아도 창을 옮겨도 모른다.
+            if guarded(&mut look).is_err() {
+                thread::sleep(AFTER_TROUBLE);
+            }
         }
     };
     thread::Builder::new().name("system".into()).spawn(watch).expect("지켜보는 스레드를 만들지 못했습니다");

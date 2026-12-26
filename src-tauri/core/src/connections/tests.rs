@@ -268,6 +268,24 @@ mod with_pretend_shares {
         assert!(lab.only().live);
     }
 
+    /// 대답하지 않는 서버는 끊는 데에도 한참 걸린다. 그동안 연결을 고치면 서로 기다리느라 앱이 멈춘 적이 있다.
+    #[test]
+    fn connections_can_be_changed_while_an_idle_one_is_dropped() {
+        let lab = Lab::idle_after("held", Duration::ZERO);
+        lab.add(draft(&lab.share("held-자료", ""), login("", "", false))).unwrap();
+        let id = lab.only().id;
+        thread::scope(|scope| {
+            lab.connections.tidy(&|_| {
+                let (told, renamed) = std::sync::mpsc::channel();
+                let connections = &lab.connections;
+                scope.spawn(move || told.send(connections.rename(id, "바꾼 이름").is_ok()));
+                assert_eq!(renamed.recv_timeout(Duration::from_secs(10)), Ok(true));
+                false
+            });
+        });
+        assert_eq!((lab.only().name.as_str(), lab.only().live), ("바꾼 이름", false));
+    }
+
     #[test]
     fn a_connection_that_cannot_be_reached_is_marked_until_it_opens() {
         let lab = Lab::new("broken");
