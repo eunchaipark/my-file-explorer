@@ -3,7 +3,7 @@
 import { create } from 'zustand';
 import type { Entry, FolderView, Order, SearchProgress, SortKey, ViewMode } from '../bindings/core';
 import { host, nextId } from '../lib/host';
-import { crumbs, isBin, isInside, nameOf, parentOf, pathKey, samePath, serverOf } from '../lib/paths';
+import { crumbs, follower, isBin, isInside, nameOf, parentOf, pathKey, samePath, serverOf } from '../lib/paths';
 import { familyOf, startsDescending, type Family } from '../lib/views';
 import { changeSettings, changeView, clearView, core, orderOf, startOf, trail, useCore, viewOf, type CoreState } from './core';
 import { readDir, reconcile, setShown, useDirs } from './dirs';
@@ -114,6 +114,8 @@ export const useTabs = create<Tabs>()(() => ({ tabs: [], active: '', panes: {}, 
 
 const state = () => useTabs.getState();
 const NOTHING: ReadonlySet<string> = new Set();
+/** 고른 것을 지우거나 다른 곳으로 옮겨 하나도 남지 않은 것. 사람이 푼 것과 구별한다. 오른쪽 패널을 바로 접지 않으려는 것이다. */
+export const LEFT: ReadonlySet<string> = new Set();
 const id = () => `${Date.now().toString(36)}-${nextId()}`;
 
 /** 스크롤은 자주 바뀌어서 상태에 넣지 않고 따로 적어 둔다. */
@@ -171,12 +173,17 @@ function makePane({ visits, at, open = [], shut = [] }: SavedTab['panes'][number
 export const tabFor = (place: Place, select?: string[]): SavedTab => ({ panes: [{ visits: [visit(place, select)], at: 0 }], focus: 0, pinned: false });
 
 const MAX_VISITS = 30;
+/** 이보다 많이 골랐으면 적어 두지 않는다. 앞의 것만 남기면, 모두 고른 줄 알고 지우거나 옮기게 된다. */
+const MAX_CHOSEN = 200;
+/** 한 탭에서 뒤로 갈 수 있는 만큼. 며칠씩 켜 두어도 기록이 끝없이 쌓이지 않는다. */
+const MAX_BACK = 100;
 
 export function saveTab(tab: Tab): SavedTab {
   const panes = tab.panes.map((paneId) => {
     const pane = leave(state().panes[paneId]!);
     const from = Math.max(0, pane.at - MAX_VISITS + 1);
-    return { visits: pane.visits.slice(from, from + MAX_VISITS), at: pane.at - from, open: pane.open, shut: pane.shut };
+    const visits = pane.visits.slice(from, from + MAX_VISITS).map((item) => (item.selected.length > MAX_CHOSEN ? { ...item, selected: [] } : item));
+    return { visits, at: pane.at - from, open: pane.open, shut: pane.shut };
   });
   return { panes, focus: tab.panes.indexOf(tab.focus), pinned: tab.pinned };
 }
@@ -439,7 +446,7 @@ function change(paneId: string, next: Partial<Pane>) {
 /** 지금 자리의 스크롤과 선택을 기록에 적는다. */
 function leave(pane: Pane): Pane {
   const now: Visit = {
-    ...pane.visits[pane.at]!, scroll: scrollOf(pane.id), selected: [...pane.selected].slice(0, 200), cursor: pane.cursor,
+    ...pane.visits[pane.at]!, scroll: scrollOf(pane.id), selected: [...pane.selected], cursor: pane.cursor,
   };
   return { ...pane, visits: pane.visits.with(pane.at, now) };
 }
@@ -486,7 +493,7 @@ export function go(paneId: string, place: Place, select: string[] = [], along = 
   if (left !== undefined && place.kind === 'folder' && (outward || along)) {
     next.columns = isInside(place.path, left) ? left : startOf(core(), place.path);
   }
-  const visits = [...pane.visits.slice(0, pane.at + 1), next];
+  const visits = [...pane.visits.slice(0, pane.at + 1), next].slice(-MAX_BACK);
   arrive(pane, visits.length - 1, visits, outward ? 'back' : 'forward');
 }
 
@@ -527,10 +534,7 @@ export function leavePlace(root: string) {
 
 /** 폴더를 옮기거나 이름을 바꾸면 그 안을 보던 탭도 따라간다. */
 export function followMoved(moved: [string, string][]) {
-  const relocate = (path: string) => {
-    const hit = moved.find(([from]) => isInside(path, from));
-    return hit ? hit[1] + path.slice(hit[0].length) : path;
-  };
+  const relocate = follower(moved);
   /** 찾은 결과도 새 이름과 자리로 바뀐다. 찾던 폴더 밖으로 나간 것은 뺀다. */
   const follow = (entries: Entry[], root: string) => {
     const next = entries.flatMap((entry) => {
@@ -552,26 +556,43 @@ export function followMoved(moved: [string, string][]) {
       const same = path === item.place.path && columns === item.columns && survey?.root === item.survey?.root && tidy === item.tidy && clean === item.clean;
       return same ? item : { ...item, place: folder(path), columns, survey, tidy, clean };
     });
-    const selected = [...pane.selected].map(relocate);
     const open = pane.open.map(relocate);
     const root = relocate(folderOf(pane) ?? core().home);
     const entries = pane.found && follow(pane.found.entries, root);
     const before = pane.found?.before && follow(pane.found.before, root);
     const found = entries === (pane.found?.entries ?? null) && before === pane.found?.before ? pane.found : { ...pane.found!, entries: entries!, before };
     const same = found === pane.found && visits.every((item, i) => item === pane.visits[i]) && open.every((path, i) => path === pane.open[i]);
-    if (same && selected.every((path) => pane.selected.has(path))) continue;
+    if (same && [...pane.selected].every((path) => relocate(path) === path)) continue;
     changed = true;
-    panes[pane.id] = {
-      ...pane, visits, open, found, selected: new Set(selected),
-      cursor: pane.cursor && relocate(pane.cursor), anchor: pane.anchor && relocate(pane.anchor),
+    const next = { ...pane, visits, open, found };
+    const listed = found && new Set(found.entries.map((entry) => entry.path));
+    /** 고른 것의 새 자리. 다른 폴더로 나가서 이 목록에 없으면 null */
+    const follows = (path: string) => {
+      const to = relocate(path);
+      const dir = parentOf(to) ?? '';
+      const stays = to === path || samePath(dir, relocate(parentOf(path) ?? '')) || (listed ? listed.has(to) : isListed(next, dir));
+      return stays ? to : null;
     };
+    const selected = [...pane.selected].map(follows).filter((path) => path !== null);
+    // 나간 것을 가리키고 있었으면 그대로 둔다. 화살표를 누르면 그 자리에 와 있는 것부터 고른다.
+    const keep = (path: string | null) => path && (follows(path) ?? path);
+    panes[pane.id] = { ...next, selected: selected.length ? new Set(selected) : pane.selected.size ? LEFT : pane.selected, cursor: keep(pane.cursor), anchor: keep(pane.anchor) };
   }
   if (!changed) return;
+  const before = state().panes;
   useTabs.setState({ panes });
   for (const pane of Object.values(panes)) {
     const path = pathOf(pane);
-    if (path !== null) void readDir(path);
+    if (path !== null && path !== pathOf(before[pane.id]!)) void readDir(path);
   }
+}
+
+/** 지웠거나 옮겨 가서 목록에서 없어진 것을 고른 것에서도 뺀다. 남겨 두면 없는 파일을 두고 ‘휴지통으로 이동’ 같은 버튼이 나온다. */
+export function unselect(paneId: string, isGone: (path: string) => boolean) {
+  const pane = state().panes[paneId];
+  if (!pane?.selected.size) return;
+  const left = [...pane.selected].filter((path) => !isGone(path));
+  if (left.length < pane.selected.size) change(paneId, { selected: left.length ? new Set(left) : LEFT });
 }
 
 // ── 보기, 정렬, 묶기 ──────────────────────────────────────────
@@ -918,7 +939,7 @@ function openWork(paneId: string, path: string, work: 'tidy' | 'clean') {
   const now = before.visits[before.at]![work];
   if (now !== undefined && samePath(now, path)) return;
   const pane = leave(before);
-  const visits = [...pane.visits.slice(0, pane.at + 1), { ...visit(folder(path)), [work]: path }];
+  const visits = [...pane.visits.slice(0, pane.at + 1), { ...visit(folder(path)), [work]: path }].slice(-MAX_BACK);
   arrive(pane, visits.length - 1, visits, 'forward');
 }
 

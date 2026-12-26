@@ -2,13 +2,13 @@
  * 오른쪽 패널이 목록 옆에 나와 있을지. 고른 것을 보여 줄 때만 나오고, 고른 것을 풀면 접혀 목록이 그 자리까지 넓어진다.
  *
  * 나오고 들어갈 때마다 목록의 너비가 바뀐다. 그래서 두 번 눌러 열거나, 끌어 옮기거나, 여러 개를 고르는 동안에는
- * 누르려던 것이 다른 자리로 가지 않게 그대로 둔다.
+ * 누르려던 것이 다른 자리로 가지 않게 그대로 둔다. 고른 것을 지우거나 옮겨 없어졌을 때도, 이어서 다른 것을 고르려는 참일 수 있다.
  */
 
 import { create } from 'zustand';
 import { isMark } from '../lib/clean';
 import { core, useCore } from './core';
-import { activePane, activeTab, lineOf, placeOf, tidyOf, useTabs } from './tabs';
+import { activePane, activeTab, LEFT, lineOf, placeOf, tidyOf, useTabs } from './tabs';
 import { useUi } from './ui';
 import { isNarrow, useWidths } from './widths';
 
@@ -25,6 +25,8 @@ export const usePanel = create<Panel>(() => ({ out: false, held: false }));
 const RESTS = 350;
 /** 고른 것을 푼 다음 다른 것을 고르기를 기다리는 시간 */
 const LINGERS = 150;
+/** 고른 것이 없어진 다음 손을 멈추기를 기다리는 시간 */
+const STILL = 1500;
 
 /** 패널에 보일 것. 여러 개를 골랐으면 마지막에 누른 것 */
 export function chosenOne(tabs = useTabs.getState()): string | null {
@@ -57,10 +59,18 @@ export function watchPanel() {
   let place = '';
   let timer = 0;
   let pressed = false;
+  /** 마지막으로 마우스나 키보드를 쓴 때 */
+  let used = 0;
   /** 하나를 고르면 나오고, 다 풀면 접힌다. 여러 개를 고르는 중이면 있던 대로 둔다. */
   const wanted = () => (chosenOne() === null ? false : activePane().selected.size === 1 || usePanel.getState().out);
 
   const move = (out: boolean) => usePanel.setState((now) => ({ out, held: now.held && (out || !now.out) }));
+
+  const foldWhenStill = () => {
+    const rest = used + STILL - performance.now();
+    if (rest > 0) timer = window.setTimeout(foldWhenStill, rest);
+    else move(false);
+  };
 
   const settle = () => {
     clearTimeout(timer);
@@ -69,7 +79,10 @@ export function watchPanel() {
     if (out === usePanel.getState().out || pressed || useUi.getState().renaming || useUi.getState().menu) return;
     // 이미 열려 있으면 목록이 움직이지 않으므로 기다릴 것이 없다.
     if (out && usePanel.getState().held) move(true);
-    else timer = window.setTimeout(() => move(out), out ? RESTS : LINGERS);
+    else if (!out && activePane().selected === LEFT) {
+      used = performance.now();
+      foldWhenStill();
+    } else timer = window.setTimeout(() => move(out), out ? RESTS : LINGERS);
   };
   const look = () => {
     if (!useTabs.getState().tabs.length) return;
@@ -89,6 +102,7 @@ export function watchPanel() {
     pressed = on;
     settle();
   };
+  for (const type of ['pointermove', 'wheel', 'keydown']) window.addEventListener(type, () => (used = performance.now()), { capture: true, passive: true });
   window.addEventListener('pointerdown', press(true), true);
   for (const type of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(type, press(false), true);
 }

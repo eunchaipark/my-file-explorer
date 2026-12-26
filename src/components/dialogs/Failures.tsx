@@ -11,6 +11,8 @@ import { Button, Name } from '../parts';
 import { Dialog } from './Dialog';
 
 const MOST = 200;
+/** 관리자 권한으로 이어서 할 수 있는 일 */
+const CAN_ELEVATE = ['copy', 'move', 'trash', 'delete'];
 
 /** 묶을 때는 프로젝트의 파일을 읽기만 한다. 저장할 곳에서 생긴 문제가 아니면 읽지 못한 것이다. */
 const isUnread = (job: Job, { path, error }: Failure) =>
@@ -51,7 +53,7 @@ export function Failures({ id }: { id: number }) {
         <>
           <Button onClick={run(dismiss)}>{bundling ? '닫기' : '건너뛰기'}</Button>
           {has('noRecycleBin') ? <Button kind="danger" onClick={run(deleteForever)}>완전히 삭제</Button>
-            : has('accessDenied') && core().onWindows && !bundling && job.kind !== 'clean' && !failures.some((failure) => isRemote(failure.path)) ? (
+            : has('accessDenied') && core().onWindows && CAN_ELEVATE.includes(job.kind) && !failures.some((failure) => isRemote(failure.path)) ? (
               <>
                 <Button onClick={run(() => host.retryJob(id))}>다시 시도</Button>
                 <Button kind="primary" autoFocus onClick={run(() => host.elevateJob(id))}>관리자 권한으로 계속</Button>

@@ -314,11 +314,16 @@ function moveCursor(event: KeyboardEvent): boolean {
   const now = pane();
   const at = list.entries.findIndex((entry) => entry.path === now.cursor);
   const last = list.entries.length - 1;
+  // 가리키던 것을 지웠으면 맨 위로 가지 않고, 그 자리에 와 있는 것이나 그 앞의 것을 고른다.
+  const gap = list.gap ?? -1;
   let to: number;
-  if (event.code in STEPS) to = at < 0 ? 0 : list.step(at, ...STEPS[event.code]!);
+  if (event.code in STEPS && at < 0) to = Math.min(Math.max(gap - Number(/Left|Up/.test(event.code)), 0), last);
+  else if (event.code in STEPS) to = list.step(at, ...STEPS[event.code]!);
   else if (event.code === 'Home') to = 0;
   else if (event.code === 'End') to = last;
-  else if (event.code === 'PageDown' || event.code === 'PageUp') to = at < 0 ? 0 : list.page(at, event.code === 'PageDown' ? 1 : -1);
+  else if (event.code === 'PageDown' || event.code === 'PageUp') {
+    to = at < 0 && gap < 0 ? 0 : list.page(Math.min(Math.max(at, gap), last), event.code === 'PageDown' ? 1 : -1);
+  }
   else return false;
   const path = list.entries[to]!.path;
   if (event.shiftKey) {

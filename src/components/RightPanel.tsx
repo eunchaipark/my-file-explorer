@@ -13,7 +13,7 @@ import { connectionOf, placeName, shownName, useCore } from '../state/core';
 import { chosenOne, usePanel } from '../state/panel';
 import { programsOf, startMeasuring, stopMeasuring, useMeasured, useProgramNames } from '../state/places';
 import { canSurvey, seenBy, useSurvey } from '../state/survey';
-import { activePane, activeTab, folder, go, openClean, openSurvey, pathOf, previewed, useTabs } from '../state/tabs';
+import { activePane, activeTab, folder, go, LEFT, openClean, openSurvey, pathOf, previewed, useTabs } from '../state/tabs';
 import { useUi, type At } from '../state/ui';
 import { isNarrow } from '../state/widths';
 import { Bar, Button, FileIcon, levelOf, LevelText } from './parts';
@@ -29,11 +29,13 @@ export function RightPanel() {
   const last = useRef<Entry | null>(null);
   if (found) last.current = found;
   const entry = found ?? (asked || over ? null : last.current);
+  // 지웠거나 옮겨 간 것은 흐리게 두고 누르지 못하게 한다. 손을 멈추면 접힌다.
+  const gone = useTabs((state) => state.tabs.length > 0 && activePane(state).selected === LEFT) && !found && entry !== null;
   const panel = useRef<HTMLElement>(null);
   useSoftChange(panel, entry ? 'info' : 'disks');
   return (
     <aside
-      ref={panel} className="panel" aria-label="오른쪽 패널" data-area="panel"
+      ref={panel} className="panel" aria-label="오른쪽 패널" data-area="panel" inert={gone}
       onContextMenu={(event) => openPanelMenu({ x: event.clientX, y: event.clientY })}
     >
       {entry ? <Info entry={entry} /> : <Disks />}

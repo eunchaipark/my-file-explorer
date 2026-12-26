@@ -22,7 +22,8 @@ import { useCore } from '../state/core';
 import { grow, useScale } from '../state/scale';
 import { registerList, type ShownList } from '../state/shown';
 import {
-  focusPane, folder, go, isShown, openTab, placeOf, rememberScroll, scrollOf, setSelection, setShut, shutIn, unfolded, useTabs, type Pane,
+  focusPane, folder, go, isShown, openTab, placeOf, rememberScroll, scrollOf, setSelection, setShut, shutIn, unfolded, unselect, useTabs,
+  type Pane,
 } from '../state/tabs';
 import { closeMenu, openMenu, useUi, type At } from '../state/ui';
 import { ColumnHeader } from './ColumnHeader';
@@ -126,6 +127,23 @@ function useSettling(entries: Entry[], shape: string, ready: boolean, covered: b
   return on;
 }
 
+/** 지웠거나 옮겨 간 것을 고른 것에서 빼고, 가리키던 것이 없어졌으면 그 자리에 와 있는 것의 차례를 알아 둔다. */
+function useGap(paneId: string | null, entries: Entry[], indexOf: ReadonlyMap<string, number>): RefObject<number> {
+  const gap = useRef(-1);
+  const last = useRef({ entries, indexOf });
+  useLayoutEffect(() => {
+    const before = last.current;
+    last.current = { entries, indexOf };
+    const cursor = paneId === null ? null : (useTabs.getState().panes[paneId]?.cursor ?? null);
+    if (before.indexOf === indexOf || paneId === null) return;
+    unselect(paneId, (path) => before.indexOf.has(path) && !indexOf.has(path));
+    let at = cursor === null || indexOf.has(cursor) ? -1 : (before.indexOf.get(cursor) ?? gap.current);
+    while (at >= 0 && at < before.entries.length && !indexOf.has(before.entries[at]!.path)) at++;
+    gap.current = at < 0 ? -1 : (indexOf.get(before.entries[at]?.path ?? '') ?? entries.length);
+  }, [paneId, entries, indexOf]);
+  return gap;
+}
+
 export function FileList(props: FileListProps) {
   const { pane, view, tree, columns, dir, ready, step, onOpen, onMenu } = props;
   // 고른 것, 키보드, 기억하는 스크롤은 보고 있는 폴더의 것이다. 옆 단은 누르면 그 단으로 옮겨 온 다음에 고른다.
@@ -149,6 +167,7 @@ export function FileList(props: FileListProps) {
   const groups = useMemo(() => (filtering ? props.groups : shutGroups(props.groups, shut)), [props.groups, shut, filtering]);
   const entries = useMemo(() => (groups.length === 1 ? groups[0]!.entries : groups.flatMap((group) => group.entries)), [groups]);
   const indexOf = useMemo(() => new Map(entries.map((entry, i) => [entry.path, i])), [entries]);
+  const gap = useGap(current ? pane.id : null, entries, indexOf);
   const cut = useMemo(() => new Set(clipboard.cut ? clipboard.paths.map(pathKey) : []), [clipboard]);
   const shelf = useCore((state) => state.shelf);
   const shelved = useMemo(() => new Set(shelf.map((entry) => pathKey(entry.path))), [shelf]);
@@ -313,6 +332,9 @@ export function FileList(props: FileListProps) {
       },
       get nodes() {
         return latest.current.nodes;
+      },
+      get gap() {
+        return gap.current;
       },
       step: (...args) => latest.current.step(...args),
       page: (...args) => latest.current.page(...args),

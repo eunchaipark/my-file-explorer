@@ -3,7 +3,7 @@ import type { Entry } from '../bindings/core';
 import { diskSize, fileSize, object, remaining, toward, when } from './format';
 import { matches, startsWith } from './hangul';
 import { kindOf } from './kinds';
-import { crumbs, extOf, isInside, join, nameOf, parentOf, pathKey, serverOf, setWindowsPaths, splitName, volumeOf } from './paths';
+import { crumbs, extOf, follower, isInside, join, nameOf, parentOf, pathKey, serverOf, setWindowsPaths, splitName, volumeOf } from './paths';
 import { groupEntries, sortEntries } from './sort';
 
 const entry = (name: string, more: Partial<Entry> = {}): Entry => ({
@@ -35,6 +35,15 @@ describe('경로', () => {
   it('Linux의 폴더는 Linux에서 시작한다', () => {
     expect(crumbs('\\\\wsl.localhost\\Ubuntu\\home').map((c) => c.name)).toEqual(['Linux', 'Ubuntu', 'home']);
     expect(parentOf('\\\\wsl.localhost')).toBeNull();
+  });
+
+  it('옮긴 것을 옮긴 차례대로 따라간다', () => {
+    const follow = follower([
+      ['C:\\가', 'D:\\가'], ['C:\\1.txt', 'C:\\.임시'], ['C:\\2.txt', 'C:\\1.txt'], ['C:\\.임시', 'C:\\2.txt'], ['D:\\가\\안', 'E:\\밖'],
+    ]);
+    expect(['c:\\가\\사진.jpg', 'C:\\가', 'C:\\가나', 'C:\\가\\안\\3.txt'].map(follow)).toEqual(['D:\\가\\사진.jpg', 'D:\\가', 'C:\\가나', 'E:\\밖\\3.txt']);
+    // 이름을 서로 바꾼 것은 임시 이름을 거친다.
+    expect(['C:\\1.txt', 'C:\\2.txt', 'C:\\3.txt'].map(follow)).toEqual(['C:\\2.txt', 'C:\\1.txt', 'C:\\3.txt']);
   });
 
   it('컴퓨터와 공유 폴더를 가린다', () => {

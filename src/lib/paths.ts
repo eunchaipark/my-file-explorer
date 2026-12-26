@@ -27,6 +27,32 @@ export function isInside(child: string, parent: string): boolean {
   return a === b || a.startsWith(b.endsWith(separator()) ? b : b + separator());
 }
 
+/**
+ * 옮기기 전의 경로가 지금은 어디인지 알려 주는 것을 만든다. 이름을 서로 바꿀 때처럼 같은 것을 여러 번 옮겼으면, 옮긴 차례대로 끝까지 따라간다.
+ * 수천 개를 한꺼번에 옮기기도 하므로 옮긴 것과 하나하나 견주지 않고, 위 폴더로 거슬러 오르며 찾는다.
+ */
+export function follower(moved: [string, string][]): (path: string) => string {
+  const turns = new Map<string, number[]>();
+  moved.forEach(([from], turn) => {
+    const key = pathKey(from);
+    turns.set(key, [...(turns.get(key) ?? []), turn]);
+  });
+  const sep = separator();
+  return (path) => {
+    let at = path;
+    for (let done = -1; ;) {
+      let [next, length] = [Infinity, 0];
+      for (let end = at.length; end > 0; end = at.lastIndexOf(sep, end - 1)) {
+        const turn = turns.get(pathKey(at.slice(0, end)))?.find((one) => one > done) ?? Infinity;
+        if (turn < next) [next, length] = [turn, end];
+      }
+      if (next === Infinity) return at;
+      at = moved[next]![1] + at.slice(length);
+      done = next;
+    }
+  };
+}
+
 /** 폴더와 그 안의 것을 함께 골랐으면 폴더만 남긴다. 안의 것은 폴더를 따라간다. */
 export function outermost(paths: string[]): string[] {
   const keys = paths.map(pathKey);

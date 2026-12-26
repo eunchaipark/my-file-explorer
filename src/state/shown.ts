@@ -9,6 +9,8 @@ export interface ShownList {
   entries: Entry[];
   /** 트리로 볼 때, 펼치고 접을 수 있는 줄의 자리 */
   nodes?: ReadonlyMap<string, Node>;
+  /** 가리키던 것이 없어졌으면, 그 자리에 지금 와 있는 것의 차례. 맨 끝에 있던 것이면 항목의 수와 같다. 그 밖에는 -1이나 없음 */
+  readonly gap?: number;
   /** 한 칸 옆이나 아래의 항목. 끝이면 그대로 */
   step(index: number, dx: number, dy: number): number;
   /** 한 화면에 들어가는 만큼 */

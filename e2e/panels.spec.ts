@@ -188,3 +188,42 @@ test('크게 미리 보고 닫는 동안 덮인 목록은 그 자리에 그대�
   const { widths, spots } = await seen(page);
   expect([widths.length, spots.length], `너비 ${widths.join()}, 자리 ${spots.join()}`).toEqual([1, 1]);
 });
+
+test('하나씩 지우는 동안 오른쪽 패널은 그 자리에 있고, 손을 멈추면 접힌다', async ({ app }) => {
+  app.files(FILES);
+  await app.start();
+  const { page } = app;
+  await app.go(app.path('A'));
+  const panel = page.locator('.shell[data-panel]');
+  const kept = async (name: string) => {
+    await page.keyboard.press('Delete');
+    await expect(app.row(name)).toHaveCount(0);
+    // 다음 것으로 손을 옮기는 동안
+    for (let i = 0; i < 24; i++) {
+      await page.mouse.move(420 + i * 4, 420 - i * 4);
+      await page.waitForTimeout(25);
+      expect(await panel.count(), `${name}을 지운 다음 ${i}`).toBe(1);
+    }
+  };
+  await app.row('02 회의록.txt').click();
+  await expect(panel).toHaveCount(1);
+  await kept('02 회의록.txt');
+  // 지운 것의 정보는 흐리고, 버튼도 눌리지 않는다.
+  await expect(page.locator('.panel')).toHaveAttribute('inert');
+  await app.row('03 회의록.txt').click();
+  await expect(page.locator('.panel h3')).toHaveText('03 회의록.txt');
+  await expect(page.locator('.panel')).not.toHaveAttribute('inert');
+  await kept('03 회의록.txt');
+  await page.keyboard.press('ArrowDown');
+  expect(await app.selected()).toEqual(['04 회의록.txt']);
+  await expect(page.locator('.panel h3')).toHaveText('04 회의록.txt');
+  await kept('04 회의록.txt');
+  // 손을 멈추면 목록이 그 자리까지 넓어진다.
+  await expect(panel).toHaveCount(0);
+
+  // 고른 것을 직접 풀면 기다리지 않는다.
+  await app.row('05 회의록.txt').click();
+  await expect(panel).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0, { timeout: 1000 });
+});

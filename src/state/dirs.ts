@@ -3,7 +3,7 @@
 import { create } from 'zustand';
 import type { AppError, Entry, ListingPart } from '../bindings/core';
 import { host, nextId, toAppError } from '../lib/host';
-import { isInside, nameOf, parentOf, pathKey, serverOf } from '../lib/paths';
+import { follower, nameOf, parentOf, pathKey, serverOf } from '../lib/paths';
 
 export interface Dir {
   path: string;
@@ -174,5 +174,6 @@ export function onRenamed(from: string, to: string) {
 
 /** 폴더가 통째로 옮겨졌다. 예전 자리에서 읽은 것은 모두 잊는다. */
 export function onMoved(moved: [string, string][]) {
-  forget(Object.keys(useDirs.getState()).filter((key) => moved.some(([from]) => isInside(key, from))));
+  const follow = follower(moved);
+  forget(Object.keys(useDirs.getState()).filter((key) => follow(key) !== key));
 }
