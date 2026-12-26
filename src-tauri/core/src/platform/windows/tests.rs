@@ -341,10 +341,11 @@ fn what_is_taken_out_leaves_nothing_in_the_bin() {
     if crate::platform::on_wine() {
         return;
     }
+    // 꺼내면 Windows가 권한을 폴더에서 다시 물려받게 한다. 물려받았다는 표시 `(I)`는 빼고 견준다.
     let rights = |path: &Path| {
         let told = std::process::Command::new("icacls").arg(path).output().unwrap();
         assert!(told.status.success());
-        String::from_utf8_lossy(&told.stdout).into_owned()
+        String::from_utf8_lossy(&told.stdout).replace("(I)", "")
     };
     let (_tmp, root) = lab();
     for (name, inside) in [("꺼낼 글.txt", ""), ("꺼낼 폴더", "속.txt")] {
