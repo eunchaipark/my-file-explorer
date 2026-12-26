@@ -16,7 +16,7 @@ import { join, relative, resolve } from 'node:path';
 import { App, look, shown } from './app';
 import {
   captureWindow, closeChrome, closeExplorers, desktopFolder, effects, explorers, folderSettings, front, openChrome, openFromProgram, openInDialog, openInExplorer,
-  openOnDesktop, powershell, shootDesktop, SHOTS, wheel, winE,
+  openOnDesktop, powershell, shootDesktop, SHOTS, unzipByExplorer, wheel, winE, zipByExplorer,
 } from './desktop';
 import { docx, hangul, pptx, xlsx } from './documents';
 import { pdf, png, scenery, video } from './made';
@@ -794,6 +794,96 @@ if (previous) {
     }
     console.log(`C 드라이브 ${Math.round((Date.now() - since) / 1000)}초\n${lines.join('\n')}`);
     await shoot('디스크의 용량');
+  });
+
+  test('다른 프로그램이 만든 zip을 풀고, 여기서 만든 zip은 그 프로그램들로도 풀린다', async ({ app, shoot }) => {
+    const seven = WINDOWS ? 'C:\\Program Files\\7-Zip\\7z.exe' : '7z';
+    const password = 'p@ss 1!';
+    const trip = { '일정 표.txt': Buffer.from('첫째 날 – 동백꽃'), '사진/바다.png': png(320, 200, scenery(0.4)) };
+    const at = (...names: string[]) => app.path('받은 것', ...names);
+    for (const [name, inside] of Object.entries(trip)) app.files({ [`받은 것/제주 여행/${name}`]: inside });
+    app.files({ '받은 것/메모.txt': '우유, 달걀', '푼 곳/': '' });
+    aged(at('제주 여행'), 40);
+    // zip에는 만든 곳의 시각을 적는다. 리눅스에서 도는 앱은 서울에 있는 것으로 친다.
+    const tool = (program: string, ...args: string[]) => void execFileSync(program, args, { cwd: at(), stdio: 'pipe', env: { ...process.env, ...(!WINDOWS && { TZ: 'Asia/Seoul' }) } });
+    if (WINDOWS) {
+      zipByExplorer([at('제주 여행'), at('메모.txt')], at('탐색기.zip'));
+      // 인터넷에서 받은 것이라는 표시까지 붙인다.
+      powershell(`Compress-Archive -LiteralPath '${at('제주 여행')}' -DestinationPath '${at('받음.zip')}'
+        Set-Content -LiteralPath '${at('받음.zip')}' -Stream Zone.Identifier -Value "[ZoneTransfer]\`r\`nZoneId=3"`);
+    } else {
+      tool('zip', '-qr', '탐색기.zip', '제주 여행', '메모.txt');
+      tool('python3', '-m', 'zipfile', '-c', '받음.zip', '제주 여행');
+    }
+    tool(seven, 'a', '-tzip', '-mem=AES256', `-p${password}`, '잠긴 것.zip', '제주 여행');
+    /** 처음 것과 내용과 날짜가 같은지. zip은 날짜를 2초 단위로 적는다. */
+    const same = (dir: string) => expect(() => {
+      for (const [name, inside] of Object.entries(trip)) {
+        expect(readFileSync(app.path(dir, name)).equals(inside), `${dir}/${name}`).toBe(true);
+        expect(Math.abs(statSync(app.path(dir, name)).mtimeMs - statSync(at('제주 여행', name)).mtimeMs), `${dir}/${name}의 날짜`).toBeLessThan(2100);
+      }
+    }).toPass({ timeout: 10_000 });
+
+    await app.start();
+    const { page } = app;
+    const dialog = page.getByRole('dialog');
+    const spot = { position: { x: 60, y: 12 } };
+    const choose = async (name: string, ...labels: string[]) => {
+      await app.row(name).click({ ...spot, button: 'right' });
+      await app.pick(...labels);
+    };
+    await app.go(at());
+    // zip을 여는 프로그램을 따로 정하지 않았으면, 두 번 눌러 앱 안에서 안을 본다.
+    await app.row('탐색기.zip').dblclick(spot);
+    await expect(page.locator('.preview .crumbs h1')).toHaveText('탐색기.zip');
+    await expect(shown(page)).toContainText('제주 여행');
+    await shoot('압축 파일의 안');
+    await page.locator('.preview').getByRole('button', { name: '압축 풀기' }).click();
+    await expect(app.toast()).toContainText('‘탐색기.zip’의 압축을 풀었습니다');
+    await expect.poll(() => app.selected()).toEqual(['탐색기']);
+    await same('받은 것/탐색기/제주 여행');
+    expect(app.read('받은 것/탐색기/메모.txt')).toBe('우유, 달걀');
+
+    await choose('받음.zip', '압축 풀기');
+    await expect.poll(() => app.selected()).toEqual(['제주 여행 (2)']);
+    await same('받은 것/제주 여행 (2)');
+    if (WINDOWS) expect(powershell(`Get-Content -LiteralPath '${at('제주 여행 (2)', '일정 표.txt')}' -Stream Zone.Identifier`)).toContain('ZoneId=3');
+
+    await choose('잠긴 것.zip', '압축 풀기');
+    await expect(dialog).toContainText('비밀번호가 필요합니다');
+    await shoot('잠긴 압축 파일');
+    await page.keyboard.type(password);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => app.selected()).toEqual(['제주 여행 (3)']);
+    await same('받은 것/제주 여행 (3)');
+
+    await app.row('제주 여행').click(spot);
+    await app.row('메모.txt').click({ ...spot, modifiers: ['ControlOrMeta'] });
+    await choose('메모.txt', '압축하기');
+    await expect(dialog.getByLabel('이름', { exact: true })).toHaveValue('받은 것.zip');
+    await shoot('압축하기');
+    await page.keyboard.press('Enter');
+    await expect(app.toast()).toContainText('‘받은 것.zip’으로 압축했습니다');
+    if (WINDOWS) {
+      unzipByExplorer(at('받은 것.zip'), app.path('푼 곳/탐색기'), '메모.txt');
+      powershell(`Expand-Archive -LiteralPath '${at('받은 것.zip')}' -DestinationPath '${app.path('푼 곳/PowerShell')}'`);
+    } else {
+      tool('unzip', '-q', '받은 것.zip', '-d', app.path('푼 곳/탐색기'));
+    }
+    await same('푼 곳/탐색기/제주 여행');
+    expect(app.read('푼 곳/탐색기/메모.txt')).toBe('우유, 달걀');
+    if (WINDOWS) await same('푼 곳/PowerShell/제주 여행');
+
+    await choose('제주 여행', '압축하기');
+    await dialog.getByLabel('이름', { exact: true }).fill('잠근 여행.zip');
+    await dialog.getByRole('checkbox', { name: '비밀번호 걸기' }).click();
+    await dialog.getByLabel('비밀번호', { exact: true }).fill(password);
+    await page.keyboard.press('Enter');
+    await expect(app.toast()).toContainText('‘잠근 여행.zip’으로 압축했습니다');
+    tool(seven, 'x', `-p${password}`, `-o${app.path('푼 곳/7-Zip')}`, '잠근 여행.zip');
+    await same('푼 곳/7-Zip/제주 여행');
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => app.has('받은 것/잠근 여행.zip')).toBe(false);
   });
 
   test('Android 프로젝트를 진짜 APK로 만들고, 보내기 좋게 묶는다', async ({ app, shoot }) => {

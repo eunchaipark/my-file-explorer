@@ -13,7 +13,7 @@ const visit = (path: string | null, kind = 'folder', open: string[] = []) =>
 const tab = (...panes: ReturnType<typeof visit>[]) => ({ panes, focus: 0, pinned: false });
 export const job = (more: Partial<Job>): Job => ({
   id: 1, kind: 'copy', phase: 'running', window: 'w1', count: 4, firstName: '강의 1편.mp4', dest: 'D:\\', filesDone: 1, filesTotal: 4, progress: 0.62,
-  etaSecs: 20, verifying: false, conflicts: [], failures: [], results: [], build: null, cleaned: null, ...more,
+  etaSecs: 20, verifying: false, conflicts: [], failures: [], results: [], build: null, cleaned: null, links: 0, ...more,
 });
 /** 빌드. `made`는 만든 파일의 이름이고, `why`는 실패한 까닭이다. */
 export const buildJob = (more: Partial<Job>, build: Partial<BuildProgress> = {}, made: string[] = [], why?: string): Job => job({
@@ -112,6 +112,13 @@ const small = (ext: string): Scene => ({
     await expect(page.locator('.small-take[data-look="ready"]')).toBeVisible();
   },
 });
+
+/** 이름이 긴 파일의 메뉴에서 압축하기를 고른다. */
+const packing = async (page: Page) => {
+  await row(page, `${LONG}.jpg`).click({ button: 'right' });
+  await pick(page, '압축하기');
+  await expect(page.getByRole('dialog')).toBeVisible();
+};
 
 /** 폴더를 정리하는 모습. 좁으면 그림이 먼저 보인다. */
 const tidy = (act?: (page: Page) => Promise<unknown>, more: Scene = {}): Scene => ({
@@ -511,6 +518,30 @@ export const SCENES: Record<string, Scene> = {
     await page.getByRole('checkbox', { name: 'Git 기록' }).click();
     await expect(page.locator('.dialog')).toContainText('파일 2,107개');
   } },
+  '압축하기': { boot: open(LONGS), act: async (page) => {
+    await packing(page);
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('alert').filter({ hasText: '같은 이름이 이미 있습니다' })).toBeVisible();
+  } },
+  '비밀번호를 걸어 압축하기': { boot: open(LONGS), act: async (page) => {
+    await packing(page);
+    await page.getByRole('checkbox', { name: '비밀번호 걸기' }).click();
+    await page.getByLabel('비밀번호', { exact: true }).fill('한글 비밀번호');
+    await expect(page.getByRole('alert')).toBeVisible();
+  } },
+  '잠긴 zip': { boot: open(LONGS), act: async (page) => {
+    await row(page, `${LONG}.zip`).click({ button: 'right' });
+    await pick(page, '압축 풀기');
+    await page.getByLabel('비밀번호', { exact: true }).fill('틀린 것');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('alert')).toContainText('맞지 않습니다');
+  } },
+  '일부를 풀지 못한 zip': {
+    boot: { ...open(LONGS), jobs: [job({ kind: 'unpack', phase: 'done', count: 1, firstName: `${LONG}.zip`, dest: LONGS, filesDone: 1280, links: 3, failures: [
+      { path: `${LONGS}\\${LONG}\\${LONG}.jpg`, name: `${LONG}.jpg`, error: { code: 'other', message: '압축 파일이 손상되어 읽을 수 없습니다', path: null, program: null } },
+    ] })] },
+    act: press('자세히'),
+  },
   '비어 있음': { boot: { ...open(`${SITE}\\사진 원본`), favorites: [], disks: [] } },
   '미리보기 · 그림': look('jpg'),
   '미리보기 · 글': look('txt', (page) => seek(page, '고객')),

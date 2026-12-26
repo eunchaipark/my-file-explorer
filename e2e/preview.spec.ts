@@ -335,7 +335,7 @@ test('압축 파일에 든 것을 보여 준다', async ({ app }) => {
   const { page } = app;
   await app.go(app.path('A'));
   await look(app, '묶음.zip');
-  await expect(facts(page)).toHaveText('파일 3개 · 풀면 2KB');
+  await expect(facts(page)).toContainText('파일 3개 · 풀면 2KB');
   await expect(page.locator('.zip-row')).toHaveCount(4);
   await expect(page.locator('.zip-row').first()).toContainText('사진');
   await search(page, '오름');

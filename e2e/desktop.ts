@@ -22,6 +22,31 @@ export function powershell(script: string): string {
 }
 const lines = (text: string) => text.split(/\r?\n/).filter(Boolean);
 
+/** 원래 탐색기의 ‘압축(ZIP) 폴더’로 만든다. 탐색기는 시키면 바로 대답하고 뒤에서 하므로, 하나씩 다 들어갈 때까지 기다린다. */
+export function zipByExplorer(from: string[], zip: string) {
+  powershell(`
+    [IO.File]::WriteAllBytes('${zip}', [byte[]](0x50, 0x4B, 5, 6 + ,0 * 18))
+    $folder = (New-Object -ComObject Shell.Application).NameSpace('${zip}')
+    $count = 0
+    foreach ($one in @(${from.map((path) => `'${path}'`).join(', ')})) {
+      $folder.CopyHere($one, 0x614)
+      $count++
+      for ($i = 0; $i -lt 300; $i++) {
+        Start-Sleep -Milliseconds 100
+        try { [IO.File]::Open('${zip}', 'Open', 'ReadWrite', 'None').Close(); if ($folder.Items().Count -ge $count) { break } } catch {}
+      }
+    }`);
+}
+
+/** 원래 탐색기로 푼다. `last`가 나올 때까지 기다린다. */
+export function unzipByExplorer(zip: string, to: string, last: string) {
+  powershell(`
+    New-Item -ItemType Directory -Force '${to}' | Out-Null
+    $shell = New-Object -ComObject Shell.Application
+    $shell.NameSpace('${to}').CopyHere($shell.NameSpace('${zip}').Items(), 0x614)
+    for ($i = 0; $i -lt 300 -and -not (Test-Path -LiteralPath '${join(to, last)}'); $i++) { Start-Sleep -Milliseconds 100 }`);
+}
+
 /** 바탕화면째로 찍는다. 화면이 없는 컴퓨터에서는 찍지 못한다. */
 export function shootDesktop(name: string): boolean {
   mkdirSync(SHOTS, { recursive: true });

@@ -106,7 +106,7 @@ test('다른 곳을 눌러 닫으면 누른 것도 그대로 되고, 연 버튼�
   await page.getByRole('button', { name: '보기 설정' }).click();
   await expect(page.locator('.view-sheet')).toBeVisible();
   await expect(page.getByRole('menu')).toHaveCount(0);
-  await app.row('폴더').click({ button: 'right' });
+  await app.row('폴더').click({ button: 'right', position: { x: 60, y: 12 } });
   await expect(app.menu('열기')).toBeVisible();
   await expect(page.locator('.view-sheet')).toHaveCount(0);
 });

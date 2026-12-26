@@ -273,12 +273,12 @@ const TABLE: TableInfo = {
 const tableRow = (i: number): TableRow => ({
   number: i + 2, cells: [String(i + 1), '2026-10-18', '30대', String((i % 5) + 1), '네', i % 3 ? '좋았습니다' : LONG, '06035', String(i * 1200)],
 });
+const inZip = (path: string, size: number, locked = false) => ({ path, isDir: false, size, modified: '2026-05-03T14:13:20', locked });
 const ZIPPED: Archive = {
-  files: 1284, size: 210 * MB,
+  files: 1284, size: 210 * MB, locked: true,
   entries: [
-    { path: '글꼴/', isDir: true, size: 0, modified: null }, { path: '글꼴/프리텐다드.woff2', isDir: false, size: 2 * MB, modified: '2026-05-03T14:13:20' },
-    { path: `글꼴/${LONG}/${LONG}.woff2`, isDir: false, size: 3 * MB, modified: '2026-05-03T14:13:20' },
-    { path: '읽어보기.txt', isDir: false, size: 1 * KB, modified: '2026-05-03T14:13:20' },
+    { path: '글꼴/', isDir: true, size: 0, modified: null, locked: false }, inZip('글꼴/프리텐다드.woff2', 2 * MB),
+    inZip(`글꼴/${LONG}/${LONG}.woff2`, 3 * MB, true), inZip('읽어보기.txt', 1 * KB, true),
   ],
 };
 /** 사진과 영상, 워드 문서에는 축소판이 있고 나머지에는 없다. */
@@ -430,6 +430,9 @@ export function sample(change: Partial<Boot> = {}, answers: Answers = {}): Core 
     build_log: ({ from }: { from: number }) => ({ first: from, lines: from ? [] : BUILT }),
     allowed_builds: () => [APP],
     plan_bundle: ({ path }: { path: string }) => bundleOf(path),
+    plan_pack: ({ paths, dest }: { paths: string[]; dest: string | null }) => ({ name: `${LONG}.zip`, dest: dest ?? paths[0]!.slice(0, paths[0]!.lastIndexOf('\\')) }),
+    pack: () => Promise.reject({ code: 'alreadyExists', message: '같은 이름이 이미 있습니다', path: null, program: null }),
+    unpack: ({ paths }: { paths: string[] }) => Promise.reject({ code: 'locked', message: '', path: paths[0], program: null }),
     drop_tab: () => 'left',
     modifiers: () => ({ ctrl: false, shift: false, alt: false, rightButton: false }),
     ...answers,
