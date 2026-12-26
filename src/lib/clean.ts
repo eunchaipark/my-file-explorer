@@ -7,17 +7,17 @@ import { matches } from './hangul';
 /** 갈래의 이름과, 무엇이고 지우면 어떻게 되는지 */
 export const KINDS: Record<CleanKind, { title: string; note: string }> = {
   trash: { title: '휴지통', note: '비우면 다시 꺼낼 수 없습니다' },
-  temp: { title: '임시 파일', note: '프로그램이 잠깐 쓰고 남긴 것. 하루가 지난 것만 지웁니다' },
-  browser: { title: '브라우저 캐시', note: '사이트를 빨리 열려고 담아 둔 것. 로그인과 방문 기록은 그대로입니다' },
-  app: { title: '앱 캐시', note: '앱이 빨리 열리려고 담아 둔 것. 필요하면 다시 만듭니다' },
+  temp: { title: '임시 파일', note: '프로그램이 쓰고 남긴, 하루가 지난 것' },
+  browser: { title: '브라우저 캐시', note: '로그인과 방문 기록은 그대로입니다' },
+  app: { title: '앱 캐시', note: '앱이 필요할 때 다시 만듭니다' },
   report: { title: '오류 보고', note: '프로그램이 멈출 때 남긴 기록' },
-  tool: { title: '개발 도구가 받아 둔 것', note: '지우면 다음에 빌드할 때 다시 내려받습니다' },
-  copy: { title: '똑같은 파일', note: '내용이 똑같은 파일이 다른 곳에 하나 더 있습니다' },
-  installer: { title: '다 쓴 설치 파일', note: '받은 지 한 달이 지난 것. 설치한 프로그램은 그대로입니다' },
-  archive: { title: '풀어 둔 압축 파일', note: '안에 든 것이 모두 옆에 풀려 있습니다' },
+  tool: { title: '개발 도구가 받아 둔 것', note: '다음에 빌드할 때 다시 내려받습니다' },
+  copy: { title: '똑같은 파일', note: '내용이 같은 파일이 하나 더 있습니다' },
+  installer: { title: '다 쓴 설치 파일', note: '설치한 프로그램은 그대로입니다' },
+  archive: { title: '풀어 둔 압축 파일', note: '안에 든 것이 모두 옆에 있습니다' },
   large: { title: '크고 오래 안 쓴 파일', note: '100MB가 넘고 반년 넘게 열지 않은 것' },
   received: { title: '메신저로 받은 오래된 파일', note: '받은 지 반년이 지난 것' },
-  project: { title: '다시 받을 수 있는 프로젝트 폴더', note: '석 달 넘게 열지 않은 프로젝트의 라이브러리와 만든 결과. 코드는 그대로입니다' },
+  project: { title: '다시 받을 수 있는 프로젝트 폴더', note: '코드는 그대로입니다' },
 };
 
 export type SectionKey = 'junk' | 'own';
@@ -25,11 +25,11 @@ export type SectionKey = 'junk' | 'own';
 /** 성격이 다른 둘을 섞지 않는다. 갈래의 차례는 늘 같아서, 찾는 동안에도 줄이 오르내리지 않는다. */
 export const SECTIONS: Record<SectionKey, { title: string; note: string; nothing: string; kinds: readonly CleanKind[] }> = {
   junk: {
-    title: '지워도 되는 것', note: '프로그램이 다시 만들거나 오래전에 버린 것입니다. 바로 지웁니다', nothing: '지울 것이 없습니다',
+    title: '지워도 되는 것', note: '바로 지웁니다', nothing: '지울 것이 없습니다',
     kinds: ['trash', 'temp', 'browser', 'app', 'report', 'tool'],
   },
   own: {
-    title: '살펴볼 내 파일', note: '고른 것만 휴지통으로 옮깁니다. 되돌릴 수 있습니다', nothing: '살펴볼 것이 없습니다',
+    title: '살펴볼 내 파일', note: '휴지통으로 옮깁니다', nothing: '살펴볼 것이 없습니다',
     kinds: ['copy', 'installer', 'archive', 'large', 'received', 'project'],
   },
 };
@@ -216,8 +216,8 @@ export function titleOf({ kind, name, path }: CleanItem): string {
 export function busyNote(kind: CleanKind, items: readonly CleanItem[]): string {
   const names = items.filter(({ inUse }) => inUse).map(({ name }) => name);
   if (!names.length) return '';
-  const all = names.length > 2 ? `${names.slice(0, 2).join(', ')} 외 ${names.length - 2}개` : names.join(', ');
-  return kind === 'tool' ? `${subject(all)} 일하는 중입니다. 끝나면 지울 수 있습니다` : `${object(all)} 닫으면 지울 수 있습니다`;
+  const all = names.length > 1 ? `${names[0]} 외 ${names.length - 1}개` : names[0]!;
+  return kind === 'tool' ? `${subject(all)} 일을 마치면 지울 수 있습니다` : `${object(all)} 닫으면 지울 수 있습니다`;
 }
 
 /** 갈래의 오른쪽에 적는 개수와 크기. 일부만 골랐으면 그것도 적는다. */
@@ -232,14 +232,9 @@ export function sumText({ all, chosen, state }: Group, searching: boolean): { ma
 /** 비우기 전에 물을 말. 내 파일만 골랐으면 되돌릴 수 있으므로 묻지 않는다. */
 export function question({ junk, bin, own }: Tally): { title: string; body: string; action: string; danger: boolean } | null {
   if (!junk.count) return null;
-  const says = [
-    bin.count > 0 && `휴지통에 있던 ${count(bin.count)}개는 완전히 지워져 되돌릴 수 없습니다.`,
-    own.count > 0 && `내 파일 ${count(own.count)}개는 휴지통으로 옮깁니다. 휴지통을 비워야 그만큼 자리가 납니다.`,
-  ].filter(Boolean).join('\n');
-  return {
-    title: `${fileSize(junk.bytes)}를 바로 비웁니다`, body: says || '프로그램이 필요할 때 다시 만드는 것입니다. 내 파일은 그대로입니다.',
-    action: '비우기', danger: bin.count > 0,
-  };
+  const body = bin.count ? `휴지통에 있던 ${count(bin.count)}개는 되돌릴 수 없습니다`
+    : own.count ? `내 파일 ${count(own.count)}개는 휴지통으로 옮깁니다` : '프로그램이 필요할 때 다시 만듭니다';
+  return { title: `${fileSize(junk.bytes)}를 바로 비웁니다`, body, action: '비우기', danger: bin.count > 0 };
 }
 
 /** 끝난 뒤의 알림 */

@@ -75,8 +75,7 @@
   border-radius: 1px;
   background: var(--accent);
 }
-.side-hint { padding: var(--s-4) 8px var(--s-8); color: var(--text-secondary); font-size: var(--f-12); word-break: keep-all; }
-.side-hint .button { margin-top: var(--s-8); }
+.side-hint { padding: var(--s-4) 8px var(--s-8); }
 .side-section[data-over] { border-radius: var(--radius-sm); }
 
 /* 새 버전이 나왔을 때만 맨 아래에 나온다. */

@@ -13,7 +13,7 @@ export const isClosed = (code: string) => code === 'accessDenied' || code === 'r
  */
 export async function unpack(paths: string[], dest: string | null = null, passwords: string[] = [], asked?: string): Promise<boolean> {
   const askFolder = () => openDialog({
-    kind: 'pickFolder', title: '이 폴더에는 쓸 수 없습니다', body: '압축을 풀 폴더를 골라 주세요.', action: '압축 풀기', start: null,
+    kind: 'pickFolder', title: '이 폴더에는 쓸 수 없습니다', body: '압축을 풀 폴더를 골라 주세요', action: '압축 풀기', start: null,
     done: (to) => void unpack(paths, to, passwords),
   });
   // 보기 전용으로 연결한 곳에는 풀 수 없다. 고치게 할지 묻는 대신 풀 곳을 묻는다.

@@ -4,6 +4,7 @@ import { Check, Copy, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { putText } from '../actions';
 import type { Disk, Entry } from '../bindings/core';
+import { splitMiddle } from '../lib/format';
 import { iconUrl } from '../lib/host';
 import { hasOwnIcon, kindOf } from '../lib/kinds';
 import { useMark } from '../lib/motion';
@@ -99,17 +100,6 @@ export function CheckRow({ checked, onChange, label, hint }: CheckProps) {
       </div>
     </button>
   );
-}
-
-const TAIL = 3;
-
-/** 줄일 때 남길 끝부분. 이름의 마지막 세 글자와 확장자 */
-export function splitMiddle(text: string): [string, string] {
-  const chars = [...text];
-  const dot = text.lastIndexOf('.');
-  const ext = dot > 0 ? [...text.slice(dot)].length : 0;
-  const keep = Math.min((ext <= 9 ? ext : 0) + TAIL, chars.length);
-  return [chars.slice(0, -keep).join(''), chars.slice(-keep).join('')];
 }
 
 /** 자리가 모자라면 …로 줄이는 이름. 파일은 가운데를 줄여 확장자를 남긴다. */

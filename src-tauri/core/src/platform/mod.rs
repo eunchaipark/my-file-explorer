@@ -24,7 +24,7 @@ use std::{
 };
 
 /// 점이나 빈칸으로 끝나는 이름처럼, 파일은 있어도 Windows의 셸이 제대로 찾지 못하는 이름에 붙이는 말
-const ODD_NAME: &str = "Windows가 다룰 수 없는 이름입니다. 이름을 바꾼 뒤에 다시 해 주세요";
+const ODD_NAME: &str = "Windows가 다룰 수 없는 이름입니다";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Flags {

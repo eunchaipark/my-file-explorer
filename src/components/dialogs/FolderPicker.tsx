@@ -96,7 +96,7 @@ export async function checkFolder(text: string): Promise<{ path: string } | { pr
   if (!text.trim()) return { problem: '폴더를 골라 주세요' };
   const found = await host.resolve(text, null).catch((error) => (toAppError(error).code === 'cancelled' ? 'cancelled' : null));
   if (found === 'cancelled') return { problem: null };
-  if (found?.kind === 'address') return { problem: '등록하지 않은 주소입니다. 사이드바의 ‘연결’에서 먼저 등록해 주세요' };
+  if (found?.kind === 'address') return { problem: '사이드바의 ‘연결’에서 먼저 등록해 주세요' };
   if (found?.kind !== 'folder') return { problem: '폴더를 찾을 수 없습니다' };
   return serverOf(found.path) === null ? { path: found.path } : { problem: '그 안에 있는 폴더를 골라 주세요' };
 }

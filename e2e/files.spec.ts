@@ -372,7 +372,7 @@ test('새 폴더를 만들면 바로 이름을 적고, 지운 것은 휴지통�
   await app.go(app.path('A'));
   await app.row('나.txt').click();
   await page.keyboard.press('Shift+Delete');
-  await expect(page.getByRole('dialog')).toContainText('‘나.txt’ 항목을 완전히 삭제합니다');
+  await expect(page.getByRole('dialog')).toContainText(/‘나\.txt’[을를] 완전히 삭제합니다/);
   await expect(page.getByRole('dialog')).toContainText('되돌릴 수 없습니다');
   await page.getByRole('button', { name: '취소' }).click();
   expect(app.has('A/나.txt')).toBe(true);

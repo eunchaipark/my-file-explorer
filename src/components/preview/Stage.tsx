@@ -251,7 +251,7 @@ function Ask({ entry, onLoad }: { entry: Entry; onLoad: () => void }) {
   return (
     <div className="empty">
       <About entry={entry} />
-      <p>{connection ? `‘${connection.name}’에서 ${fileSize(entry.size)}를 내려받아야 볼 수 있습니다` : '큰 파일이라 불러오는 데 시간이 걸릴 수 있습니다'}</p>
+      <p>{connection ? `${fileSize(entry.size)}를 내려받아야 볼 수 있습니다` : '큰 파일이라 시간이 걸릴 수 있습니다'}</p>
       <div><Button onClick={onLoad}>미리보기 불러오기</Button></div>
     </div>
   );

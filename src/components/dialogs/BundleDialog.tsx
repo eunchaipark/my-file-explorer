@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { bundle } from '../../build';
 import type { Amount, BundleExtras, BundlePlan } from '../../bindings/core';
-import { count, fileSize } from '../../lib/format';
+import { brief, count, fileSize } from '../../lib/format';
 import { host } from '../../lib/host';
 import { closeDialog, openDialog, type Dialog as Open } from '../../state/ui';
 import { Fold } from '../Fold';
@@ -36,8 +36,8 @@ export function BundleDialog(dialog: Open & { kind: 'bundle' }) {
   });
   return (
     <Dialog
-      title={`‘${name.normalize('NFC')}’ 묶기`} onClose={close} onSubmit={() => plan && bundle(plan, extras)}
-      body={plan || !late ? '다른 사람에게 보내기 좋게 zip 하나로 묶습니다.' : '들어갈 파일을 살펴보는 중입니다. 파일이 많으면 조금 걸립니다.'}
+      title={`‘${brief(name, 24)}’ 묶기`} onClose={close} onSubmit={() => plan && bundle(plan, extras)}
+      body={plan || !late ? '다른 사람에게 보내기 좋게 zip 하나로 묶습니다' : '들어갈 파일을 살펴보는 중입니다'}
       start={plan ? main : cancel} footer={<><Cancel ref={cancel} onClick={close} /><Button ref={main} type="submit" kind="primary" disabled={!plan}>묶기</Button></>}
     >
       <Fold open={plan !== null}>{plan && <Choice plan={plan} extras={extras} onChange={setExtras} onMove={() => change(plan)} />}</Fold>
@@ -63,14 +63,14 @@ function Choice({ plan: { contents, leftOut, links, git, secrets, secret, dest, 
           <ul className="left-out">
             {leftOut.map((item) => <li key={item.name}>{item.name.normalize('NFC')}{item.count > 1 && <small>{count(item.count)}곳</small>}</li>)}
           </ul>
-          <p className="note">받은 사람이 빌드하거나 내려받으면 다시 생깁니다.</p>
+          <p className="note">받은 사람이 빌드하거나 내려받으면 다시 생깁니다</p>
         </>
       )}
-      {links > 0 && <p className="note">다른 곳을 가리키는 링크 {count(links)}개도 뺍니다. 받는 컴퓨터에는 가리키는 것이 없습니다.</p>}
+      {links > 0 && <p className="note">다른 곳을 가리키는 링크 {count(links)}개도 뺍니다</p>}
       {(git.files > 0 || secrets.length > 0) && <h3>더 넣을 것</h3>}
       {git.files > 0 && (
         <CheckRow
-          checked={extras.git} label={`Git 기록 (${fileSize(git.size)})`} hint="예전에 지운 파일과 고친 내용도 모두 들어갑니다."
+          checked={extras.git} label={`Git 기록 (${fileSize(git.size)})`} hint="예전에 지운 파일과 고친 내용도 모두 들어갑니다"
           onChange={(on) => onChange({ ...extras, git: on })}
         />
       )}

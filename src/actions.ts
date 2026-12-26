@@ -1,7 +1,7 @@
 /** 사용자가 시키는 일. 메뉴, 단축키, 버튼, 끌어 놓기가 모두 여기를 거친다. */
 
 import type { Connection, Entry, TransferMode } from './bindings/core';
-import { object } from './lib/format';
+import { brief, object, quoted } from './lib/format';
 import { host, toAppError } from './lib/host';
 import { isShortcut, isZip } from './lib/kinds';
 import { explain, explainConnect } from './lib/messages';
@@ -64,7 +64,7 @@ const targetOf = (link: string) =>
 async function missingTarget(link: string, target: string) {
   const remove = await confirm({
     title: '바로 가기가 가리키는 항목이 없습니다',
-    body: `${target}\n옮겼거나 지운 것 같습니다.`,
+    body: target,
     action: '바로 가기 버리기',
   });
   if (remove) await host.trash([link]).catch(report);
@@ -290,8 +290,8 @@ export async function disconnect(connection: Connection) {
 
 export async function removeConnection({ id, name, saved }: Connection) {
   const yes = await confirm({
-    title: `‘${name}’ 연결을 목록에서 뺍니다`,
-    body: `그곳에 있는 파일은 그대로입니다.${saved ? ' 저장한 비밀번호는 지웁니다.' : ''}`,
+    title: `‘${brief(name)}’ 연결을 목록에서 뺍니다`,
+    body: saved ? '파일은 그대로 두고, 저장한 비밀번호는 지웁니다' : '그곳에 있는 파일은 그대로입니다',
     action: '빼기',
   });
   if (yes) await host.removeConnection(id).catch(report);
@@ -479,8 +479,8 @@ export function trashFiles(chosen: string[]) {
 export async function deleteFiles(chosen: string[]) {
   const paths = outermost(withoutBin(chosen));
   if (!paths.length || !(await mayChange(paths))) return;
-  const what = paths.length === 1 ? `‘${nameOf(paths[0]!)}’ 항목` : `${paths.length}개 항목`;
-  const yes = await confirm({ title: `${what}을 완전히 삭제합니다`, body: '되돌릴 수 없습니다.', action: '삭제', danger: true });
+  const what = paths.length === 1 ? quoted(brief(nameOf(paths[0]!)), object) : `${paths.length}개를`;
+  const yes = await confirm({ title: `${what} 완전히 삭제합니다`, body: '되돌릴 수 없습니다', action: '삭제', danger: true });
   if (yes) void host.delete(paths).catch(report);
 }
 
@@ -488,8 +488,8 @@ export const emptyTrash = () => void host.trashEntries().then((entries) => purge
 
 export async function purgeTrash(ids: string[] | null, count: number) {
   if (count === 0) return;
-  const title = ids ? `${count}개 항목을 완전히 삭제합니다` : `휴지통에 있는 ${count}개 항목을 모두 삭제합니다`;
-  const yes = await confirm({ title, body: '되돌릴 수 없습니다.', action: ids ? '삭제' : '휴지통 비우기', danger: true });
+  const title = ids ? `${count}개를 완전히 삭제합니다` : `휴지통에 있는 ${count}개를 모두 삭제합니다`;
+  const yes = await confirm({ title, body: '되돌릴 수 없습니다', action: ids ? '삭제' : '휴지통 비우기', danger: true });
   if (yes) await host.purge(ids).catch(report);
 }
 
@@ -556,7 +556,7 @@ async function asAdmin<T>(path: string, work: (admin: boolean) => Promise<T>): P
     if (toAppError(error).code !== 'accessDenied' || !core().onWindows || isRemote(path)) throw error;
     const yes = await confirm({
       title: '관리자 권한이 필요합니다',
-      body: 'Windows의 확인 창이 나오면 허용해 주세요.',
+      body: 'Windows의 확인 창이 나오면 허용해 주세요',
       action: '계속',
     });
     if (!yes) throw { ...toAppError(error), code: 'cancelled' };

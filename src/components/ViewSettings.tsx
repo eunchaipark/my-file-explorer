@@ -5,6 +5,7 @@ import { Popover } from 'radix-ui';
 import { useEffect, useRef, type ReactNode } from 'react';
 import * as act from '../actions';
 import type { FolderView } from '../bindings/core';
+import { brief } from '../lib/format';
 import { host } from '../lib/host';
 import { useSoftChange } from '../lib/motion';
 import { samePath } from '../lib/paths';
@@ -54,10 +55,7 @@ function ViewSheet({ pane, shut }: { pane: Pane; shut: () => void }) {
         options={familiesFor(pane).map(({ value, text, icon, disabled }) => ({ value, label: text, text, icon, disabled }))}
       />
       <Shape pane={pane} view={view} />
-      <CheckRow
-        label="하위 폴더까지 한꺼번에 보기" hint="안에 든 파일을 한 목록에 모읍니다. 다른 폴더로 가면 풀립니다"
-        checked={isFlat(pane)} onChange={(on) => showFlat(pane.id, on)}
-      />
+      <CheckRow label="하위 폴더까지 한꺼번에 보기" checked={isFlat(pane)} onChange={(on) => showFlat(pane.id, on)} />
       <Choices
         label="정렬" value={view.sort} options={SORT_KEYS} onChange={(sort) => view.sort === sort || sortBy(pane.id, sort)}
         side={(
@@ -128,11 +126,11 @@ function Source({ pane }: { pane: Pane }) {
   return (
     <footer>
       <p>
-        {own ? '이 폴더에서 정한 보기입니다. 하위 폴더도 이렇게 보입니다'
-          : from !== null ? `‘${name}’에서 정한 보기를 따릅니다`
-          : habit === 'album' ? '사진과 동영상 폴더는 그림이 보이게 시작합니다'
-          : habit === 'newest' ? '다운로드 폴더는 최근에 받은 것부터 보여 줍니다'
-          : '따로 정하지 않은 폴더의 기본 보기입니다'}
+        {own ? '이 폴더에서 정한 보기'
+          : from !== null ? `‘${brief(name, 10)}’에서 정한 보기`
+          : habit === 'album' ? '사진 폴더의 기본 보기'
+          : habit === 'newest' ? '다운로드 폴더의 기본 보기'
+          : '기본 보기'}
       </p>
       <div>
         {own && <Button onClick={() => resetView(pane.id)}>되돌리기</Button>}

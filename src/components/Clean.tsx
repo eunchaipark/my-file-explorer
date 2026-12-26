@@ -101,8 +101,8 @@ function Overview({ cleaning: { root, groups, searching, seen } }: { cleaning: C
 // ── 찾은 것 ───────────────────────────────────────────────────
 
 const CHORES = [
-  { title: 'Windows 업데이트가 남긴 것', note: '업데이트 파일과 이전 Windows는 Windows의 저장소 설정에서 지웁니다', open: host.openStorageSettings },
-  { title: '드라이브 최적화', note: '흩어진 조각을 모으는 일은 Windows에 맡깁니다', open: host.openDriveOptimizer },
+  { title: 'Windows 업데이트가 남긴 것', note: 'Windows의 저장소 설정에서 지웁니다', open: host.openStorageSettings },
+  { title: '드라이브 최적화', note: '흩어진 조각을 모읍니다', open: host.openDriveOptimizer },
 ];
 
 /** 스크롤되는 줄 하나 */
@@ -178,7 +178,7 @@ function Findings({ pane, cleaning }: { pane: Pane; cleaning: Cleaning }) {
       if (text) add({ type: 'note', text }, note);
     }
     if (onWindows && !filters) {
-      add({ type: 'title', title: 'Windows에서 할 일', note: '관리자 권한이 드는 일은 Windows의 화면을 엽니다' }, title);
+      add({ type: 'title', title: 'Windows에서 할 일', note: 'Windows의 화면을 엽니다' }, title);
       for (const chore of CHORES) add({ type: 'chore', chore }, tall);
     }
     const lineOf = lines.flatMap((one, at) => (one.type === 'head' || one.type === 'item' ? [at] : []));
@@ -390,14 +390,14 @@ const labelOf = (line: Exclude<Line, { type: 'item' }>) =>
 // ── 줄 ────────────────────────────────────────────────────────
 
 const Title = ({ title, note }: { title: string; note: string }) => (
-  <div className="clean-title"><h3>{title}</h3><small className="cut" data-tip={note}>{note}</small></div>
+  <div className="clean-title"><h3>{title}</h3><small className="whole"><span>{note}</span></small></div>
 );
 
 function Chore({ title, note, open }: (typeof CHORES)[number]) {
   return (
     <button type="button" className="row clean-line" onClick={() => void open().catch(report)}>
       <span className="clean-lead"><ExternalLink size={20} strokeWidth={1.5} /></span>
-      <span className="clean-text"><span className="cut">{title}</span><small className="cut" data-tip={note}>{note}</small></span>
+      <span className="clean-text"><span className="cut">{title}</span><small className="whole"><span>{note}</span></small></span>
     </button>
   );
 }
@@ -426,7 +426,7 @@ const Head = memo(function Head({ id, index, selected, cursor, group, open, sear
         <ChevronRight className="clean-turn" size={16} strokeWidth={1.5} />
         <Mark size={20} strokeWidth={1.5} />
       </span>
-      <span className="clean-text"><b className="cut">{title}</b><small className="cut" data-tip={says === note ? note : `${note}\n${says}`}>{says}</small></span>
+      <span className="clean-text"><b className="cut">{title}</b><small className="whole"><span>{says}</span></small></span>
       <span className="clean-end"><small>{many}</small><b>{size}</b></span>
     </div>
   );
@@ -437,7 +437,7 @@ function noteOf(item: CleanItem): string {
   const { kind, inUse, files, modified, keep, isDir } = item;
   if (inUse) return busyNote(kind, [item]);
   if (kind === 'trash') return `버린 것 ${count(files)}개`;
-  if (keep !== null) return `${folderText(item)} · 남겨 둘 것은 ${shortPlace(core(), parentOf(keep) ?? keep)}에 있습니다`;
+  if (keep !== null) return `${folderText(item)} · 남길 것은 ${shortPlace(core(), parentOf(keep) ?? keep)}`;
   const date = modified === null ? '' : when(modified);
   if (isOwn(kind)) return [folderText(item), date].filter(Boolean).join(' · ');
   return [isDir || files > 1 ? `파일 ${count(files)}개` : '', date].filter(Boolean).join(' · ');

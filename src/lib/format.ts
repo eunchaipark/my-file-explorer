@@ -121,3 +121,26 @@ export const object = (word: string) => `${word}${finalSound(word).any ? '을' :
 
 /** 따옴표로 묶은 이름에 조사를 붙인다. `quoted('사진.zip', toward)`는 `‘사진.zip’으로` */
 export const quoted = (word: string, attach: (word: string) => string) => `‘${word}’${attach(word).slice(word.length)}`;
+
+/** 줄일 때 남길 끝부분. 이름의 마지막 세 글자와 확장자 */
+export function splitMiddle(text: string): [string, string] {
+  const chars = [...text];
+  const dot = text.lastIndexOf('.');
+  const ext = dot > 0 ? [...text.slice(dot)].length : 0;
+  const keep = Math.min((ext <= 9 ? ext : 0) + 3, chars.length);
+  return [chars.slice(0, -keep).join(''), chars.slice(-keep).join('')];
+}
+
+/** 한글 한 자를 1로 친 너비 */
+export const spanOf = (text: string) => [...text].reduce((sum, letter) => sum + (letter >= '\u1100' ? 1 : 0.55), 0);
+
+/** 문장에 넣는 이름. 길면 가운데를 줄여, 문장이 한 줄에 들어가고 번호와 확장자도 보인다. */
+export function brief(name: string, room = 18): string {
+  const text = name.normalize('NFC');
+  if (spanOf(text) <= room) return text;
+  const [head, tail] = splitMiddle(text);
+  const chars = [...head];
+  const left = room - spanOf(tail) - 1;
+  while (chars.length && spanOf(chars.join('')) > left) chars.pop();
+  return `${chars.join('').trimEnd()}…${tail.trimStart()}`;
+}

@@ -115,11 +115,11 @@ test('비밀번호를 걸어 만들고, 풀 때는 맞을 때까지 그 자리�
   await choose(app, ['견적'], '압축하기');
   await dialog(app).getByRole('checkbox', { name: '비밀번호 걸기' }).click();
   await expect(field(app, '비밀번호')).toBeFocused();
-  await expect(dialog(app)).toContainText('잊으면 풀 방법이 없습니다');
+  await expect(dialog(app)).toContainText('Windows의 압축 폴더로는 풀리지 않습니다');
   await page.keyboard.press('Enter');
   await expect(dialog(app).getByRole('alert')).toHaveText('비밀번호를 적어 주세요');
   await field(app, '비밀번호').fill('비밀 1!');
-  await expect(dialog(app).getByRole('alert')).toContainText('영문, 숫자, 기호로 적어 주세요');
+  await expect(dialog(app).getByRole('alert')).toContainText('영문, 숫자, 기호로만 적어 주세요');
   await page.keyboard.press('Enter');
   await expect(dialog(app)).toBeVisible();
   await field(app, '비밀번호').fill('p@ss 1!');
@@ -131,7 +131,7 @@ test('비밀번호를 걸어 만들고, 풀 때는 맞을 때까지 그 자리�
   expect(bytes.includes(Buffer.from('3,000원').toString('latin1'))).toBe(false);
 
   await choose(app, ['견적.zip'], '압축 풀기');
-  await expect(dialog(app)).toContainText('‘견적.zip’을 풀 비밀번호를 적어 주세요');
+  await expect(dialog(app)).toContainText('견적.zip');
   await expect(field(app, '비밀번호')).toBeFocused();
   await page.keyboard.type('p@ss');
   await page.keyboard.press('Enter');
@@ -161,10 +161,10 @@ test('잠긴 zip을 여러 개 풀면 맞은 비밀번호를 다음 것에도 �
   await app.go(app.path('A'));
   for (const [name, password] of [['1', 'same'], ['2', 'same'], ['3', 'other']] as const) await lock(app, [`${name}.txt`], `${name}.zip`, password);
   await choose(app, ['1.zip', '2.zip', '3.zip', '4.zip'], '다른 폴더로', '압축 풀기', '문서');
-  await expect(dialog(app)).toContainText('‘1.zip’을 풀');
+  await expect(dialog(app)).toContainText('1.zip');
   await page.keyboard.type('same');
   await page.keyboard.press('Enter');
-  await expect(dialog(app)).toContainText('‘3.zip’을 풀');
+  await expect(dialog(app)).toContainText('3.zip');
   await expect(field(app, '비밀번호')).toHaveValue('');
   await expect(field(app, '비밀번호')).toBeFocused();
   await page.keyboard.type('other');

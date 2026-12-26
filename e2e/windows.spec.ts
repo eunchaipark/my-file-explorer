@@ -235,7 +235,7 @@ test('닫을지 묻는 동안 작업이 끝나면 그대로 닫는다', async ({
   const { core } = await open(page, { ...at(SITE), jobs: [job({})] });
   const dialog = page.getByRole('dialog');
   core.emit({ type: 'closing' });
-  await expect(dialog).toContainText('1개 작업을 마저 끝내고 닫을까요?');
+  await expect(dialog).toContainText('작업 1개가 아직 끝나지 않았습니다');
   await dialog.getByRole('button', { name: '취소' }).click();
   await expect(dialog).toHaveCount(0);
   core.emit({ type: 'closing' });
@@ -313,9 +313,18 @@ test('빌드하는 동안 앱을 닫으면 무엇이 멈추는지 알려 준다'
   const { core } = await open(page, { ...at(APP), jobs: [buildJob({})] });
   const dialog = page.getByRole('dialog');
   core.emit({ type: 'closing' });
-  await expect(dialog).toContainText('빌드를 마저 끝내고 닫을까요? 그만두면 앱이 만들어지지 않습니다.');
+  await expect(dialog).toContainText('그만두면 앱이 만들어지지 않습니다');
   await dialog.getByRole('button', { name: '그만두고 닫기' }).click();
   await expect.poll(() => calls(page, 'leave')).toEqual([{ finish: false }]);
+});
+
+test('서명이 없는 앱을 만들면 서명하는 방법을 바로 볼 수 있다', async ({ page }) => {
+  await open(page, { ...at(APP), jobs: [buildJob({ phase: 'done' }, { caution: 'unsigned' }, ['app-release-unsigned.apk'])] }, { open_website: () => null });
+  await page.getByRole('button', { name: '자세히' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('서명이 없어 설치할 수 없습니다');
+  await dialog.getByRole('button', { name: '서명하는 방법 보기' }).click();
+  await expect.poll(() => calls(page, 'open_website')).toEqual([{ url: 'https://developer.android.com/studio/publish/app-signing' }]);
 });
 
 test('묻지 않기로 한 빌드는 설정에서 모두 되돌린다', async ({ page }) => {
@@ -324,9 +333,9 @@ test('묻지 않기로 한 빌드는 설정에서 모두 되돌린다', async ({
   await page.getByRole('button', { name: '더보기' }).first().click();
   await page.locator('.menu-item', { hasText: '설정' }).last().click();
   const line = page.locator('.setting', { hasText: '모두 다시 묻기' });
-  await expect(line).toContainText('프로젝트 2개에서 앱을 만들 때 묻지 않고 바로 실행합니다.');
+  await expect(line).toContainText('프로젝트 2개는 묻지 않고 빌드합니다');
   await line.getByRole('button', { name: '모두 다시 묻기' }).click();
-  await expect(line).toContainText('프로젝트마다 처음 한 번은 실행할 명령을 보여 주고 묻습니다.');
+  await expect(line).toContainText('프로젝트마다 처음 한 번 묻습니다');
   await expect(line.getByRole('button', { name: '모두 다시 묻기' })).toBeDisabled();
 });
 
@@ -551,7 +560,7 @@ test('다른 컴퓨터에 연결하지 못하면 까닭과 할 수 있는 일을
     },
   });
   const empty = page.locator('.empty');
-  await expect(empty).toContainText('‘NAS’에 연결할 수 없습니다. 주소와 네트워크를 확인해 주세요');
+  await expect(empty).toContainText('‘NAS’에 연결할 수 없습니다');
   await empty.getByRole('button', { name: '주소 편집' }).click();
   await expect(page.getByLabel('경로 입력')).toHaveValue(NAS);
   await page.keyboard.press('Escape');
@@ -668,7 +677,7 @@ test('완전 삭제는 몇 개인지 알리고 확인한 뒤에 한다', async (
   await row(page, '회의록 3.docx').click({ modifiers: ['Shift'] });
   await page.keyboard.press('Shift+Delete');
   const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('3개 항목을 완전히 삭제합니다');
+  await expect(dialog).toContainText('3개를 완전히 삭제합니다');
   await expect(dialog).toContainText('되돌릴 수 없습니다');
   await dialog.getByRole('button', { name: '취소' }).click();
   expect(await calls(page, 'delete')).toEqual([]);

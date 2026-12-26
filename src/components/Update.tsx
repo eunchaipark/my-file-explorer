@@ -46,7 +46,7 @@ export function UpdateCard() {
 
 /** 설치 프로그램이 앱을 끄기 직전에 모든 창에 나온다. 새 일을 시작하지 못하게 막기도 한다. */
 export function Installing() {
-  return <Dialog title="새 버전을 설치합니다" body="앱이 잠깐 꺼졌다가, 지금 열어 둔 창과 탭 그대로 다시 켜집니다." top onClose={() => {}} />;
+  return <Dialog title="새 버전을 설치합니다" body="잠깐 꺼졌다가 창과 탭 그대로 다시 켜집니다" top onClose={() => {}} />;
 }
 
 /** 설정 창의 한 구역 */
@@ -83,7 +83,7 @@ export function UpdateSettings() {
       </Fold>
       {update.supported && (
         <CheckRow
-          checked={automatic} label="새 버전 자동으로 확인" hint="GitHub에 새 버전이 있는지만 물어봅니다."
+          checked={automatic} label="새 버전 자동으로 확인" hint="GitHub에 새 버전이 있는지만 물어봅니다"
           onChange={(on) => {
             changeSettings({ checkUpdates: on });
             if (on && !found) void check();

@@ -1,13 +1,13 @@
 /** 빌드가 어디까지 되었는지와 빌드 도구가 적은 것. 실패했으면 까닭도 함께 보여 준다. */
 
-import { ChevronDown, FolderOpen, SquareTerminal, TriangleAlert } from 'lucide-react';
+import { ChevronDown, ExternalLink, FolderOpen, SquareTerminal, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { openTerminal } from '../../actions';
 import { build, showResults } from '../../build';
 import type { BuildProgress, Job } from '../../bindings/core';
 import { object, spent } from '../../lib/format';
 import { host } from '../../lib/host';
-import { explainTrouble, GOALS, warningFor } from '../../lib/projects';
+import { explainTrouble, GOALS, SIGNING, warningFor } from '../../lib/projects';
 import { nameOf } from '../../lib/paths';
 import { core, useCore } from '../../state/core';
 import { closeDialog, report } from '../../state/ui';
@@ -34,6 +34,7 @@ function Record({ job, build: { project, goal, since, trouble, caution } }: { jo
   const title = waiting ? '차례를 기다리는 중' : !over ? `${what} 만드는 중` : failed ? `${what} 만들지 못했습니다` : `${what} 만들었습니다`;
   const text = async () => ((await host.buildLog(job.id, 0))?.lines ?? []).join('\r\n');
   const name = job.firstName.normalize('NFC');
+  const todo = trouble && explainTrouble(trouble);
   return (
     <Dialog
       wide title={title} body={over || waiting ? name : `${name} · ${spent(elapsed)}`}
@@ -51,15 +52,18 @@ function Record({ job, build: { project, goal, since, trouble, caution } }: { jo
       }
     >
       <Fold open={failed}>
-        <p>{explainTrouble(trouble)}</p>
+        {todo && <p>{todo}</p>}
         <pre className="reason">{job.failures[0]?.error.message}</pre>
       </Fold>
       <Fold open={over && !failed}>
         {job.results.map((path) => (
           <div key={path} className="made"><FileIcon entry={{ name: nameOf(path), path, isDir: false }} /><Name text={nameOf(path).normalize('NFC')} /></div>
         ))}
-        {!job.results.length && <p>만든 파일을 찾지 못했습니다. 어디에 만들었는지 아래 기록에서 확인해 주세요.</p>}
-        {caution && <p className="caution"><TriangleAlert size={16} strokeWidth={1.5} /><span>{warningFor(caution, goal).join('. ')}</span></p>}
+        {!job.results.length && <p>만든 파일이 어디에 있는지 아래 기록에서 확인해 주세요</p>}
+        {caution && <p className="caution"><TriangleAlert size={16} strokeWidth={1.5} /><span>{warningFor(caution, goal)}</span></p>}
+        {caution && caution !== 'devServer' && (
+          <div className="helps"><Button icon={ExternalLink} onClick={() => void host.openWebsite(SIGNING).catch(report)}>서명하는 방법 보기</Button></div>
+        )}
       </Fold>
       <Fold open={over}>
         <button type="button" className="turn" aria-expanded={open} onClick={() => setOpen(!open)}>

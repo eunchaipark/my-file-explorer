@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import * as act from '../actions';
 import type { AppError, Connection, Entry, FolderView, SortKey } from '../bindings/core';
-import { count, fileSize, fullDate, when, withAnd } from '../lib/format';
+import { brief, count, fileSize, fullDate, when, withAnd } from '../lib/format';
 import { matches } from '../lib/hangul';
 import { host } from '../lib/host';
 import { kindOf } from '../lib/kinds';
@@ -240,7 +240,7 @@ function Lost({ connection, error }: { connection: Connection; error: AppError |
   };
   return (
     <div className="notice" role="status">
-      <span className="cut">{login ? '로그인이 필요합니다' : `${withAnd(connection.name)} 연결이 끊겼습니다`}</span>
+      <span className="cut">{login ? '로그인이 필요합니다' : `${withAnd(brief(connection.name))} 연결이 끊겼습니다`}</span>
       <Button disabled={busy} onClick={() => void resume()}>{busy ? '연결하는 중' : login ? '로그인' : '다시 연결'}</Button>
     </div>
   );
@@ -260,7 +260,7 @@ function Unreachable({ pane, connection, path, error }: { pane: Pane; connection
   return (
     <div className="empty" role="alert">
       <p>
-        {login ? `${withAnd(connection.name)} 연결하려면 로그인해야 합니다`
+        {login ? `${withAnd(brief(connection.name))} 연결하려면 로그인해야 합니다`
           : isRoot || isBroken(error) ? explainConnect(error, connection.path) : explainFolder(error, path)}
       </p>
       <div>
@@ -296,7 +296,7 @@ function Closed({ pane, path, error }: { pane: Pane; path: string; error: AppErr
   };
   return (
     <div className="empty" role="alert">
-      <p>{phone && remote ? '휴대폰에 연결할 수 없습니다. 휴대폰이 켜져 있는지 확인해 주세요' : explainFolder(error, path)}</p>
+      <p>{phone && remote ? '휴대폰에 연결할 수 없습니다' : explainFolder(error, path)}</p>
       <div>
         {login && <Button onClick={() => void act.connectTo(path, pane.id)}>주소 연결</Button>}
         {remote && !login && <Button onClick={() => retryDir(path)}>다시 연결</Button>}

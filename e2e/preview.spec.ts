@@ -465,7 +465,7 @@ test('큰 파일은 묻고 나서 읽고, 다른 컴퓨터의 것은 얼마나 �
   await expect(small.getByRole('button', { name: LOAD })).toBeVisible();
   await page.keyboard.press('Space');
   await expect(view).toContainText('이미지 · 60MB');
-  await expect(view).toContainText('큰 파일이라 불러오는 데 시간이 걸릴 수 있습니다');
+  await expect(view).toContainText('큰 파일이라 시간이 걸릴 수 있습니다');
   expect(read).toEqual([]);
   await view.getByRole('button', { name: LOAD }).click();
   await expect(view.locator('.picture img')).toBeVisible();
@@ -481,13 +481,13 @@ test('큰 파일은 묻고 나서 읽고, 다른 컴퓨터의 것은 얼마나 �
   await page.keyboard.press('Enter');
   await row(page, '증조할머니 앨범.pdf').click();
   await page.keyboard.press('Space');
-  await expect(view).toContainText('‘집 NAS’에서 44.1MB를 내려받아야 볼 수 있습니다');
+  await expect(view).toContainText('44.1MB를 내려받아야 볼 수 있습니다');
   expect(await calls(page, 'preview_bytes')).toEqual([]);
   // 영상은 보는 만큼만 읽지만, 다른 컴퓨터의 큰 영상은 묻는다.
   await page.keyboard.press('Escape');
   await row(page, '가족 모임.mov').click();
   await page.keyboard.press('Space');
-  await expect(view).toContainText('‘집 NAS’에서 652MB를 내려받아야 볼 수 있습니다');
+  await expect(view).toContainText('652MB를 내려받아야 볼 수 있습니다');
   await view.getByRole('button', { name: LOAD }).click();
   await expect(view.locator('video')).toBeVisible();
   expect(errors).toEqual([]);

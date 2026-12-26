@@ -1,27 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import type { BuildNeeds, Project, ProjectKind, Unbuildable } from '../bindings/core';
 import { quoted, spent, subject, toward } from './format';
-import { explainTrouble, madeName, remedyFor, useOf, warningFor, type Obstacle } from './projects';
+import { explainTrouble, madeName, remedyFor, warningFor, type Obstacle } from './projects';
 
 const project = (kind: ProjectKind): Project => ({ path: 'C:\\dev\\budget-app', name: 'budget-app', kind, goals: [], unbuildable: null });
-const java = (from: number, to: number | null, found: number[] = [], gradle = '8.5'): BuildNeeds => ({ kind: 'java', gradle, from, to, found });
+const java = (from: number, to: number | null, found: number[] = []): BuildNeeds => ({ kind: 'java', gradle: '8.5', from, to, found });
 
 describe('빌드를 막는 것', () => {
-  it('필요한 자바와 이 컴퓨터에 있는 자바를 함께 알려 준다', () => {
+  it('Android 스튜디오에 든 자바로 되면 그것을 권한다', () => {
     const { title, body, site } = remedyFor(java(17, 21, [8, 11]), project('android'));
-    expect(title).toBe('JDK 17~21이 필요합니다');
-    expect(body).toContain('(Gradle 8.5)');
-    expect(body).toContain('JDK 8, 11만 있습니다');
-    // Android 스튜디오에 든 자바로 되면 그것을 권한다.
+    expect([title, body]).toEqual(['JDK 17~21이 필요합니다', 'Android 스튜디오를 설치하면 함께 깔립니다']);
     expect(site?.url).toBe('https://developer.android.com/studio');
   });
 
   it('스튜디오의 자바로는 안 되면 맞는 버전을 바로 받게 한다', () => {
     const old = remedyFor(java(8, 11, [21]), project('android'));
-    expect(old.title).toBe('JDK 8~11이 필요합니다');
+    expect([old.title, old.body]).toEqual(['JDK 8~11이 필요합니다', '이 컴퓨터에는 JDK 21만 있습니다']);
     expect(old.site).toEqual({ label: 'JDK 11 받기', url: 'https://adoptium.net/temurin/releases/?version=11' });
     expect(remedyFor(java(25, null), project('android')).site?.label).toBe('JDK 25 받기');
-    expect(remedyFor(java(17, 17, [21], ''), project('android'))).toMatchObject({ title: 'JDK 17이 필요합니다', site: { label: 'JDK 17 받기' } });
+    expect(remedyFor(java(17, 17, [21]), project('android'))).toMatchObject({ title: 'JDK 17이 필요합니다', site: { label: 'JDK 17 받기' } });
   });
 
   it('프로젝트에서 고칠 것은 할 일이나 실행할 명령을 알려 준다', () => {
@@ -43,24 +40,11 @@ describe('빌드를 막는 것', () => {
 });
 
 describe('만든 앱', () => {
-  it('무엇에 쓰는 것인지는 무엇으로 만든 앱인지에 따라 다르다', () => {
-    // 시험용이라도 React Native는 컴퓨터에 매여 있고, Android는 바로 깔린다.
-    expect(useOf('testApk', 'android')).toBe('휴대폰에 바로 설치해 볼 수 있습니다');
-    expect(useOf('testApk', 'reactNative')).toContain('개발 서버');
-    expect(useOf('testApk', 'flutter')).toContain('배포용보다 느립니다');
-    expect(useOf('releaseApk', 'android')).toContain('서명 열쇠');
-    expect(useOf('releaseApk', 'flutter')).toBe('휴대폰에 바로 설치할 수 있습니다');
-    expect(useOf('storeBundle', 'android')).toContain('Play 스토어');
-  });
-
   it('쓰기 전에 알아야 하는 것은 만든 것에 맞게 적는다', () => {
-    expect(warningFor('unsigned', 'releaseApk')[0]).toBe('서명이 없어 설치할 수 없습니다');
-    expect(warningFor('unsigned', 'releaseApk')[1]).toContain('시험용 APK로 충분합니다');
-    // 스토어에 올리려던 사람에게 시험용을 권하지 않는다.
-    expect(warningFor('unsigned', 'storeBundle')[0]).toBe('서명이 없어 스토어에 올릴 수 없습니다');
-    expect(warningFor('unsigned', 'storeBundle')[1]).not.toContain('시험용');
-    expect(warningFor('testKey', 'storeBundle')[0]).toContain('스토어에 올릴 수 없습니다');
-    expect(warningFor('devServer', 'testApk')[1]).toContain('npm start');
+    expect(warningFor('unsigned', 'releaseApk')).toBe('서명이 없어 설치할 수 없습니다');
+    expect(warningFor('unsigned', 'storeBundle')).toBe('서명이 없어 스토어에 올릴 수 없습니다');
+    expect(warningFor('testKey', 'storeBundle')).toContain('스토어에 올릴 수 없습니다');
+    expect(warningFor('devServer', 'testApk')).toContain('개발 서버');
   });
 
   it('여러 개를 만들었으면 몇 개인지 적는다', () => {
@@ -71,9 +55,8 @@ describe('만든 앱', () => {
     expect(madeName({ results: [at('가계부.apk'.normalize('NFD'))] })[0]).toBe('가계부.apk');
   });
 
-  it('까닭을 모르면 기록을 보라고 한다', () => {
-    expect(explainTrouble('network')).toContain('인터넷');
-    expect(explainTrouble(null)).toContain('빌드 도구가 적은 것');
+  it('까닭을 모르면 빌드 도구가 적은 것만 보여 준다', () => {
+    expect([explainTrouble('network'), explainTrouble('unknown')]).toEqual(['인터넷 연결을 확인하고 다시 시도해 주세요', null]);
   });
 });
 

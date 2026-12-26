@@ -218,12 +218,9 @@ function Favorites() {
         </div>
       ))}
       {at !== null && at >= favorites.length && <div className="side-line" />}
-      {/* 홈에는 같은 안내와 버튼이 가운데에 있다. */}
+      {/* 홈에는 같은 버튼이 가운데에 있다. */}
       {favorites.length === 0 && place.kind !== 'home' && (
-        <div className="side-hint" data-drop-favorites="">
-          자주 가는 폴더를 등록하면 여기서 바로 열 수 있습니다
-          <div><Button onClick={add}>폴더 등록</Button></div>
-        </div>
+        <div className="side-hint" data-drop-favorites=""><Button onClick={add}>폴더 등록</Button></div>
       )}
     </Section>
   );

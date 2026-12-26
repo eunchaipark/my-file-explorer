@@ -221,7 +221,7 @@ test('디스크의 휴지통 폴더는 앱의 휴지통으로 이어지고, 지�
   await row(page, '휴지통').click({ button: 'right' });
   await expectMenu(page, ['열기', '새 탭에서 열기', OPENS, '휴지통 비우기']);
   await page.keyboard.press('Delete');
-  await expect(page.getByRole('dialog')).toContainText('휴지통에 있는 3개 항목을 모두 삭제합니다');
+  await expect(page.getByRole('dialog')).toContainText('휴지통에 있는 3개를 모두 삭제합니다');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   // 다른 것과 함께 골랐으면 그것만 뺀다.

@@ -4,8 +4,9 @@ import { ExternalLink, FolderOpen, SquareTerminal, TriangleAlert } from 'lucide-
 import { useRef, useState } from 'react';
 import { chooseFolder, openTerminal } from '../../actions';
 import { agree, build } from '../../build';
+import { brief } from '../../lib/format';
 import { host } from '../../lib/host';
-import { GOALS, remedyFor, useOf } from '../../lib/projects';
+import { GOALS, remedyFor } from '../../lib/projects';
 import { core } from '../../state/core';
 import { report, type Dialog as Open } from '../../state/ui';
 import { Fold } from '../Fold';
@@ -24,21 +25,20 @@ export function AskBuild({ plan }: Open & { kind: 'askBuild' }) {
   const run = useRef<HTMLButtonElement>(null);
   return (
     <Dialog
-      title={`‘${project.name.normalize('NFC')}’에서 빌드를 실행할까요?`}
-      body="프로젝트에 든 빌드 스크립트가 이 컴퓨터에서 실행됩니다. 직접 만들었거나 믿을 수 있는 프로젝트일 때만 실행해 주세요."
+      title={`‘${brief(project.name)}’에서 빌드를 실행할까요?`} body="믿을 수 있는 프로젝트일 때만 실행해 주세요"
       // 받은 프로젝트는 Enter를 잘못 눌러 실행하지 않게 한다.
       start={downloaded ? safe : run} onSubmit={() => agree(plan)}
       footer={<><Cancel ref={safe} /><Button ref={run} type="submit" kind="primary">빌드 실행</Button></>}
     >
       {downloaded && (
-        <p className="caution"><TriangleAlert size={16} strokeWidth={1.5} /><span>인터넷에서 받은 프로젝트입니다. 누가 만들었는지 먼저 확인해 주세요.</span></p>
+        <p className="caution"><TriangleAlert size={16} strokeWidth={1.5} /><span>인터넷에서 받은 프로젝트입니다</span></p>
       )}
       <Command text={command} />
       <dl className="terms">
-        <dt>만드는 것</dt><dd>{GOALS[goal].name}. {useOf(goal, project.kind)}</dd>
+        <dt>만드는 것</dt><dd>{GOALS[goal].name}</dd>
         <dt>실행할 폴더</dt><dd>{folder}</dd>
       </dl>
-      <p className="note">처음에는 필요한 것을 인터넷에서 내려받느라 오래 걸릴 수 있습니다. 이 프로젝트에서 같은 명령은 다음부터 묻지 않습니다.</p>
+      <p className="note">이 프로젝트에서 같은 명령은 다음부터 묻지 않습니다</p>
     </Dialog>
   );
 }

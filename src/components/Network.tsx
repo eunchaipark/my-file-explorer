@@ -70,7 +70,7 @@ function Nothing({ pane, path, searching }: { pane: Pane; path: string; searchin
   return (
     <div className="empty">
       <p>
-        {all ? '찾은 컴퓨터가 없습니다. 이름이나 주소를 알면 바로 열 수 있습니다'
+        {all ? '찾은 컴퓨터가 없습니다'
           : isLinux(server) ? '설치한 Linux가 없습니다' : '공유한 폴더가 없습니다'}
       </p>
       <div>

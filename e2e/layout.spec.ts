@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { findProblems } from './overlaps';
+import { findLongTexts, findProblems } from './overlaps';
 import { NOW, sample } from './sample';
 import { SCENES } from './scenes';
 import { connect, settled } from './shim';
@@ -25,6 +25,8 @@ for (const scale of SCALES) {
         await page.waitForTimeout(60);
         await settled(page);
         found.push(...(await page.evaluate(findProblems)).map((problem) => `${width}px ${problem}`));
+        // 글자를 크게 해 둔 사람에게는 줄이 바뀌어도 다 보이는 것이 낫다.
+        if (scale === 1) found.push(...(await page.evaluate(findLongTexts)).map((problem) => `${width}px ${problem}`));
       }
       expect([...errors, ...found]).toEqual([]);
     });

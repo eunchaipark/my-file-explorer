@@ -524,7 +524,7 @@ test('보기 설정에서 정렬하고 묶고, 무엇을 따르는지 보고 되
   const { page } = app;
   await page.getByRole('button', { name: '보기 설정' }).click();
   const sheet = page.getByRole('dialog', { name: '보기 설정' });
-  await expect(sheet).toContainText('기본 보기입니다');
+  await expect(sheet).toContainText('기본 보기');
   const sort = sheet.getByRole('radiogroup', { name: '정렬' });
   await sort.getByRole('radio', { name: '크기' }).click();
   await expect.poll(() => app.names()).toEqual(['안', '큰.png', '중간.txt', '작은.txt']);
@@ -532,17 +532,17 @@ test('보기 설정에서 정렬하고 묶고, 무엇을 따르는지 보고 되
   await expect.poll(() => app.names()).toEqual(['안', '작은.txt', '중간.txt', '큰.png']);
   await sheet.getByRole('radiogroup', { name: '묶기' }).getByRole('radio', { name: '종류' }).click();
   await expect(page.locator('.group').first()).toBeVisible();
-  await expect(sheet).toContainText('이 폴더에서 정한 보기입니다');
+  await expect(sheet).toContainText('이 폴더에서 정한 보기');
 
   // 하위 폴더에서는 위에서 정한 것을 따른다고 알려 준다.
   await app.go(app.path('Work/안'));
   await page.keyboard.press('Alt+v');
-  await expect(sheet).toContainText('‘Work’에서 정한 보기를 따릅니다');
+  await expect(sheet).toContainText('‘Work’에서 정한 보기');
   await expect(sort.getByRole('radio', { name: '크기' })).toHaveAttribute('aria-checked', 'true');
   await sort.getByRole('radio', { name: '이름' }).click();
-  await expect(sheet).toContainText('이 폴더에서 정한 보기입니다');
+  await expect(sheet).toContainText('이 폴더에서 정한 보기');
   await sheet.getByRole('button', { name: '되돌리기' }).click();
-  await expect(sheet).toContainText('‘Work’에서 정한 보기를 따릅니다');
+  await expect(sheet).toContainText('‘Work’에서 정한 보기');
   await expect(sort.getByRole('radio', { name: '크기' })).toHaveAttribute('aria-checked', 'true');
 
   // 열어 둔 채로 목록을 눌러도 바로 골라진다.
@@ -678,7 +678,7 @@ test('사진 폴더는 처음부터 축소판으로 보이고, 바꾸면 바꾼 
   await mode(page).toHaveAttribute('data-mode', 'large');
   await expect(app.row('산.png').locator('.miniature')).toBeVisible();
   await page.keyboard.press('Alt+v');
-  await expect(page.locator('.view-sheet footer')).toContainText('그림이 보이게');
+  await expect(page.locator('.view-sheet footer')).toContainText('사진 폴더의 기본 보기');
   await page.keyboard.press('Escape');
   await app.go(app.path('Pictures/제주'));
   await mode(page).toHaveAttribute('data-mode', 'large');

@@ -255,16 +255,14 @@ fn start(_: &Update, installer: &[u8]) -> Result<(), Error> {
 fn not_checked(error: &Error) -> AppError {
     AppError::other(match error {
         Error::Reqwest(error) if error.is_connect() || error.is_timeout() => "인터넷에 연결하지 못했습니다",
-        Error::ReleaseNotFound => "배포한 버전을 찾지 못했습니다. GitHub 저장소가 공개되어 있는지 확인해 주세요",
-        _ => "새 버전을 확인하지 못했습니다. 잠시 뒤 다시 시도해 주세요",
+        Error::ReleaseNotFound => "배포한 버전을 찾지 못했습니다",
+        _ => "새 버전을 확인하지 못했습니다",
     })
 }
 
 fn not_received(error: &Error) -> AppError {
     AppError::other(match error {
-        Error::Reqwest(_) | Error::Network(_) | Error::Io(_) => {
-            "업데이트를 내려받지 못했습니다. 인터넷 연결을 확인해 주세요"
-        }
-        _ => "받은 파일이 이 앱의 업데이트가 맞는지 확인하지 못해 설치하지 않았습니다",
+        Error::Reqwest(_) | Error::Network(_) | Error::Io(_) => "업데이트를 내려받지 못했습니다",
+        _ => "이 앱의 업데이트가 맞는지 확인하지 못했습니다",
     })
 }

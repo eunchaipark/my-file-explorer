@@ -59,12 +59,12 @@ export function SettingsDialog() {
   const applyToAll = () => {
     const view = paneView(core(), activePane());
     return ask(
-      { title: '모든 폴더에 지금 폴더의 보기를 적용합니다', body: '폴더마다 정해 둔 보기는 지워집니다.', action: '적용' },
+      { title: '모든 폴더에 지금 폴더의 보기를 적용합니다', body: '폴더마다 정해 둔 보기는 지워집니다', action: '적용' },
       () => host.setEveryView(view), '모든 폴더에 적용했습니다',
     );
   };
   const reset = () => ask(
-    { title: '설정과 폴더 보기를 처음 상태로 되돌립니다', body: '즐겨찾기와 최근 기록은 그대로 둡니다.', action: '되돌리기' },
+    { title: '설정과 폴더 보기를 처음 상태로 되돌립니다', body: '즐겨찾기와 최근 기록은 그대로 둡니다', action: '되돌리기' },
     async () => {
       await changeSettings(core().defaults);
       await host.setEveryView(core().defaults.defaultView);
@@ -79,20 +79,17 @@ export function SettingsDialog() {
       {toggle('showExtensions', '파일 확장자 보기')}
       {toggle('showHidden', '숨긴 항목 보기')}
       <Fold open={settings.showHidden}>
-        {toggle('showProtected', '보호된 시스템 파일 보기', 'Windows가 쓰는 파일입니다. 지우거나 바꾸면 컴퓨터가 켜지지 않을 수 있습니다.')}
+        {toggle('showProtected', '보호된 시스템 파일 보기', '지우거나 바꾸면 컴퓨터가 켜지지 않을 수 있습니다')}
       </Fold>
       {toggle('showCheckboxes', '선택 확인란')}
-      {toggle('compact', '간단히 보기', '목록의 줄 사이를 좁힙니다.')}
-      {toggle('motion', '부드럽게 움직이기', '끄면 메뉴와 창이 움직임 없이 바로 열리고 닫힙니다.')}
+      {toggle('compact', '간단히 보기', '목록의 줄 사이를 좁힙니다')}
+      {toggle('motion', '부드럽게 움직이기', '끄면 메뉴와 창이 바로 열리고 닫힙니다')}
       {toggle('panelPreview', '오른쪽 패널에 파일 미리보기')}
       {toggle('panelInfo', '오른쪽 패널에 파일 정보')}
 
       <h3>열기</h3>
       {state.onWindows && (
-        <CheckRow
-          checked={isDefault} label="기본 탐색기로 지정" onChange={makeDefault}
-          hint="Win+E와 바탕화면의 폴더를 이 앱으로 엽니다. 끄거나 앱을 지우면 원래대로 돌아갑니다."
-        />
+        <CheckRow checked={isDefault} label="기본 탐색기로 지정" hint="Win+E와 바탕화면의 폴더를 이 앱으로 엽니다" onChange={makeDefault} />
       )}
       {toggle('singleClick', '한 번 눌러 열기')}
       {toggle('restoreWindows', '앱을 켤 때 지난번 창과 탭 되살리기')}
@@ -115,13 +112,13 @@ export function SettingsDialog() {
 
       <h3>폴더 보기</h3>
       <div className="setting">
-        <div>모든 폴더에 같은 보기 적용<small>지금 폴더의 보기, 정렬, 열을 다른 폴더에도 씁니다.</small></div>
+        <div>모든 폴더에 같은 보기 적용<small>지금 보는 폴더의 보기를 씁니다</small></div>
         <Button onClick={() => void applyToAll()}>적용</Button>
       </div>
 
       <h3>최근 파일</h3>
       <div className="setting">
-        <div>기록하지 않을 폴더<small>{excluded.length ? '이 폴더 안의 파일은 홈에 나타나지 않습니다.' : '지정한 폴더가 없습니다.'}</small></div>
+        <div>기록하지 않을 폴더<small>{excluded.length ? '이 폴더의 파일은 홈에 나오지 않습니다' : '지정한 폴더가 없습니다'}</small></div>
         <Button onClick={() => pick('기록하지 않을 폴더', '추가', (path) => host.excludeFolder(path, true))}>추가</Button>
       </div>
       {excluded.map((path) => (
@@ -131,10 +128,10 @@ export function SettingsDialog() {
         </div>
       ))}
       <div className="setting">
-        <div>최근 기록<small>파일 자체는 지워지지 않습니다.</small></div>
+        <div>최근 기록<small>파일 자체는 지워지지 않습니다</small></div>
         <Button
           onClick={() => void ask(
-            { title: '최근 파일 기록을 모두 지웁니다', body: '파일 자체는 지워지지 않습니다.', action: '기록 지우기' },
+            { title: '최근 파일 기록을 모두 지웁니다', body: '파일 자체는 지워지지 않습니다', action: '기록 지우기' },
             () => host.hideRecent(null), '최근 기록을 지웠습니다',
           )}
         >
@@ -146,7 +143,7 @@ export function SettingsDialog() {
       <div className="setting">
         <div>
           빌드 허락
-          <small>{allowed ? `프로젝트 ${allowed}개에서 앱을 만들 때 묻지 않고 바로 실행합니다.` : '앱을 만들 때 프로젝트마다 처음 한 번은 실행할 명령을 보여 주고 묻습니다.'}</small>
+          <small>{allowed ? `프로젝트 ${allowed}개는 묻지 않고 빌드합니다` : '프로젝트마다 처음 한 번 묻습니다'}</small>
         </div>
         <Button disabled={!allowed} onClick={() => void host.forgetBuilds().then(recount, report)}>모두 다시 묻기</Button>
       </div>
@@ -156,7 +153,7 @@ export function SettingsDialog() {
 
       <h3>앱 정보</h3>
       <div className="setting">
-        <div>오픈 소스 고지<small>이 앱에 들어 있는 공개 프로그램과 글꼴의 사용 조건입니다.</small></div>
+        <div>오픈 소스 고지<small>이 앱에 든 프로그램과 글꼴의 사용 조건</small></div>
         <Button onClick={() => openDialog({ kind: 'notices' })}>보기</Button>
       </div>
     </Dialog>

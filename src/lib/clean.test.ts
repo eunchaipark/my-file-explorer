@@ -149,9 +149,8 @@ describe('적을 말', () => {
     const on = (kind: CleanKind, ...list: string[]) => busyNote(kind, [...list.map((name) => make(kind, name, { inUse: true })), make(kind, '꺼진 것')]);
     expect(on('browser')).toBe('');
     expect(on('browser', 'Chrome')).toBe('Chrome을 닫으면 지울 수 있습니다');
-    expect(on('app', 'VS Code', 'Discord')).toBe('VS Code, Discord를 닫으면 지울 수 있습니다');
-    expect(on('app', 'VS Code', 'Discord', 'Slack', 'Teams')).toBe('VS Code, Discord 외 2개를 닫으면 지울 수 있습니다');
-    expect(on('tool', 'Gradle')).toBe('Gradle이 일하는 중입니다. 끝나면 지울 수 있습니다');
+    expect(on('app', 'VS Code', 'Discord')).toBe('VS Code 외 1개를 닫으면 지울 수 있습니다');
+    expect(on('tool', 'Gradle')).toBe('Gradle이 일을 마치면 지울 수 있습니다');
   });
 
   it('찾는 중인지, 없는지, 몇 개인지 적는다', () => {
@@ -162,10 +161,11 @@ describe('적을 말', () => {
   it('되돌릴 수 없는 것이 있을 때만 묻는다', () => {
     const [none, some] = [{ count: 0, bytes: 0 }, { count: 24, bytes: 3 * MB }];
     expect(question({ junk: none, bin: none, own: some })).toBeNull();
-    expect(question({ junk: some, bin: none, own: none })).toMatchObject({ title: '3MB를 바로 비웁니다', danger: false, body: expect.stringContaining('내 파일은 그대로') });
-    const both = question({ junk: some, bin: some, own: { count: 12, bytes: MB } })!;
-    expect(both.danger).toBe(true);
-    expect(both.body).toBe('휴지통에 있던 24개는 완전히 지워져 되돌릴 수 없습니다.\n내 파일 12개는 휴지통으로 옮깁니다. 휴지통을 비워야 그만큼 자리가 납니다.');
+    expect(question({ junk: some, bin: none, own: none })).toMatchObject({ title: '3MB를 바로 비웁니다', danger: false, body: '프로그램이 필요할 때 다시 만듭니다' });
+    const own = { count: 12, bytes: MB };
+    expect(question({ junk: some, bin: none, own })).toMatchObject({ danger: false, body: '내 파일 12개는 휴지통으로 옮깁니다' });
+    // 되돌릴 수 없는 것이 있으면 그것부터 알린다.
+    expect(question({ junk: some, bin: some, own })).toMatchObject({ danger: true, body: '휴지통에 있던 24개는 되돌릴 수 없습니다' });
   });
 
   it('끝나면 비운 크기와 옮긴 수, 두고 온 것을 알린다', () => {

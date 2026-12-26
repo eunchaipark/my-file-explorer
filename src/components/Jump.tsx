@@ -3,7 +3,6 @@
 import { Compass } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { askVisited, placesToGo, recentFirst, searchFor, thingsToDo, typedPaths, type Goal } from '../goals';
-import { quoted, withAnd } from '../lib/format';
 import { findNamed, isPath } from '../lib/jump';
 import { useLeave } from '../lib/motion';
 import { returnFocus } from '../state/shown';
@@ -109,7 +108,7 @@ function Box() {
           role="combobox" aria-label="갈 곳이나 할 일" aria-expanded aria-controls="jump-list" aria-activedescendant={rows[at] && `jump-${at}`}
         />
       </div>
-      <Fold open={nothing}><p className="jump-none" role="status">{quoted(typed, withAnd)} 맞는 곳이 없습니다</p></Fold>
+      <Fold open={nothing}><p className="jump-none" role="status">맞는 곳이 없습니다</p></Fold>
       <div className="jump-room" style={{ '--rows': Math.min(rows.length, SEEN) } as CSSProperties}>
         <div
           ref={list} id="jump-list" className="jump-list" role="listbox" aria-label="찾은 것"

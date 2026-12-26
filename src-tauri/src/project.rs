@@ -37,11 +37,11 @@ pub fn build<R: Runtime>(
 ) -> Result<u64> {
     let order = Order::new(&to_path(&path)?, goal)?;
     if order.needs.is_some() {
-        return Err(AppError::other("빌드에 필요한 것이 아직 없습니다. 다시 눌러 확인해 주세요"));
+        return Err(AppError::other("빌드에 필요한 것이 아직 없습니다"));
     }
     if !order.is_allowed(&app.store)? {
         if agreed.as_deref() != Some(order.command.as_str()) {
-            return Err(AppError::other("아직 허락하지 않은 빌드입니다. 다시 눌러 확인해 주세요"));
+            return Err(AppError::other("아직 허락하지 않은 빌드입니다"));
         }
         order.allow(&app.store)?;
     }

@@ -540,7 +540,7 @@ async function moreItems(pane: Pane, jump?: MenuItem): Promise<MenuEntry[]> {
     place.kind === 'home' && {
       label: '최근 기록 지우기', icon: History, run: async () => {
         const yes = await confirm({
-          title: '최근 파일 기록을 모두 지웁니다', body: '파일 자체는 지워지지 않습니다.', action: '기록 지우기',
+          title: '최근 파일 기록을 모두 지웁니다', body: '파일 자체는 지워지지 않습니다', action: '기록 지우기',
         });
         if (yes) await host.hideRecent(null).catch(report);
       },
@@ -682,7 +682,7 @@ export function openFavoriteMenu(favorite: Favorite, at: At) {
     {
       label: '표시 이름 변경', icon: Pencil,
       run: () => openDialog({
-        kind: 'label', name: favorite.name, body: '실제 폴더 이름은 그대로입니다.', hint: '비워 두면 폴더 이름을 씁니다',
+        kind: 'label', name: favorite.name, body: '실제 폴더 이름은 그대로입니다', hint: '비워 두면 폴더 이름을 씁니다',
         done: (label) => host.renameFavorite(favorite.id, label),
       }),
     },
@@ -707,7 +707,7 @@ export function openConnectionMenu(connection: Connection, at: At) {
     {
       label: '표시 이름 변경', icon: Pencil,
       run: () => openDialog({
-        kind: 'label', name: connection.name, body: '연결한 폴더의 이름은 그대로입니다.', hint: '비워 두면 공유 폴더의 이름을 씁니다',
+        kind: 'label', name: connection.name, body: '연결한 폴더의 이름은 그대로입니다', hint: '비워 두면 공유 폴더의 이름을 씁니다',
         done: (label) => host.renameConnection(connection.id, label),
       }),
     },

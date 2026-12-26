@@ -47,7 +47,7 @@ pub fn clean_forget<R: Runtime>(window: WebviewWindow<R>, app: Shared, id: u64) 
 #[tauri::command]
 pub fn clean<R: Runtime>(window: WebviewWindow<R>, app: Shared, id: u64, picks: Vec<u32>) -> Result<()> {
     let scan = app.engine.scans.get(window.label(), id);
-    let scan = scan.ok_or_else(|| AppError::other("찾아 둔 것이 없습니다. 다시 찾아 주세요"))?;
+    let scan = scan.ok_or_else(|| AppError::other("찾아 둔 것이 없어 다시 찾아야 합니다"))?;
     app.engine.clean(window.label(), scan, picks);
     Ok(())
 }

@@ -17,14 +17,14 @@ describe('압축을 풀고 만든 뒤의 말', () => {
   });
 
   it('빠진 링크가 있으면 몇 개인지 덧붙인다', () => {
-    expect(finished(job({ links: 3 }))).toBe('‘견적서.zip’의 압축을 풀었습니다. 다른 곳을 가리키는 링크 3개는 뺐습니다');
-    expect(finished(job({ kind: 'pack', links: 1, results: ['C:\\일\\여행.zip'] }))).toBe('‘여행.zip’으로 압축했습니다. 다른 곳을 가리키는 링크 1개는 뺐습니다');
+    expect(finished(job({ links: 3 }))).toBe('‘견적서.zip’의 압축을 풀었습니다 · 링크 3개는 뺐습니다');
+    expect(finished(job({ kind: 'pack', links: 1, results: ['C:\\일\\여행.zip'] }))).toBe('‘여행.zip’으로 압축했습니다 · 링크 1개는 뺐습니다');
   });
 
   it('하는 동안에는 무엇을 하고 있는지 적는다', () => {
     expect(doing(job({ phase: 'running' }))).toEqual(['견적서.zip', '압축 푸는 중']);
     expect(doing(job({ phase: 'running', kind: 'pack', count: 1204 }))).toEqual(['1,204개', '압축하는 중']);
     expect(doing(job({ phase: 'diskFull' }))).toEqual(['', '공간이 부족해 멈췄습니다']);
-    expect(doing(job({ phase: 'diskFull', kind: 'copy' }))).toEqual(['', '공간이 부족해 복사를 멈췄습니다']);
+    expect(doing(job({ phase: 'diskFull', kind: 'copy' }))).toEqual(['', '공간이 부족해 멈췄습니다']);
   });
 });

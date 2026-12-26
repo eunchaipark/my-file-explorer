@@ -45,10 +45,10 @@ export function Failures({ id }: { id: number }) {
   const unpacking = job.kind === 'unpack';
   // 디스크 정리에서 찾은 뒤에 바뀐 것은 다시 해도 지우지 않는다.
   const changed = job.kind === 'clean' && failures.every((failure) => failure.error.code === 'verifyFailed');
-  const body = packing ? (failures.some((failure) => isUnread(job, failure)) ? '읽을 수 없는 파일이 있어 zip을 만들지 않았습니다.' : undefined)
-    : has('noRecycleBin') ? '휴지통에 넣을 수 없는 위치입니다. 완전히 삭제하면 되돌릴 수 없습니다.'
-    : unpacking ? [done > 0 && `파일 ${count(done)}개는 풀었습니다.`, job.links > 0 && `${linksText(job.links)}.`].filter(Boolean).join(' ') || undefined
-    : done > 0 ? `${count(done)}개는 끝났습니다.` : undefined;
+  const body = packing ? (failures.some((failure) => isUnread(job, failure)) ? '읽을 수 없는 파일이 있어 zip을 만들지 않았습니다' : undefined)
+    : has('noRecycleBin') ? '휴지통이 없는 곳이라 완전히 삭제하면 되돌릴 수 없습니다'
+    : unpacking ? [done > 0 && `파일 ${count(done)}개는 풀었습니다`, job.links > 0 && linksText(job.links)].filter(Boolean).join(' · ') || undefined
+    : done > 0 ? `${count(done)}개는 끝났습니다` : undefined;
   const title = job.kind === 'bundle' ? '묶지 못했습니다' : packing ? '압축하지 못했습니다'
     : `${count(failures.length)}개를 ${unpacking ? '풀지 못했습니다' : changed ? '그대로 두었습니다' : '처리하지 못했습니다'}`;
   return (

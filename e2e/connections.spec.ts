@@ -176,7 +176,7 @@ test('보기 전용으로 연결한 곳은 허락해야 바뀐다', async ({ app
   // 다른 컴퓨터에는 휴지통이 없을 수 있어 되돌릴 수 없다고 알린다.
   await app.row('나.txt').click();
   await page.keyboard.press('Delete');
-  await expect(dialog).toContainText('‘나.txt’ 항목을 완전히 삭제합니다');
+  await expect(dialog).toContainText(/‘나\.txt’[을를] 완전히 삭제합니다/);
   await button(app, '삭제').click();
   await expect(app.row('나.txt')).toHaveCount(0);
   await expect.poll(() => readdirSync(app.path(SHARE)).sort()).toEqual(['다.txt', '올릴 것.txt']);
@@ -197,7 +197,7 @@ test('보던 중에 끊기면 목록은 두고 알리며, 다시 연결하면 �
   await expect(app.row('가.txt')).toBeVisible();
   await expect(app.side('집 NAS')).toContainText('끊김');
   await notice.getByRole('button').click();
-  await expect(app.toast()).toContainText('연결할 수 없습니다. 주소와 네트워크를 확인해 주세요');
+  await expect(app.toast()).toContainText('연결할 수 없습니다');
 
   renameSync(app.path('shares/꺼진 것'), app.path('shares/nas'));
   app.files({ [`${SHARE}/문서/나.txt`]: '나' });

@@ -214,7 +214,7 @@ test('경로를 적으면 안의 폴더가 이어서 나오고, 맞는 곳이 �
 
   await app.go(app.path('작업'));
   await find(page, '가계부');
-  await expect(box(page).getByRole('status')).toHaveText('‘가계부’와 맞는 곳이 없습니다');
+  await expect(box(page).getByRole('status')).toHaveText('맞는 곳이 없습니다');
   await expect(picked(page)).toHaveText('이 폴더에서 ‘가계부’ 찾기');
   await page.keyboard.press('Enter');
   await expect.poll(() => app.names()).toEqual(['가계부 2026.txt']);

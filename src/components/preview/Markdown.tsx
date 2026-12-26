@@ -105,7 +105,7 @@ function Rendered({ entry, on, onReady, onTrouble }: ViewerProps) {
     <>
       <Facts>
         {read && <EncodingFact value={read.encoding} onChange={(encoding) => setWanted((place.encoding = encoding))} />}
-        {read && !read.whole && <span className="cut">긴 문서라 앞부분만 보입니다. 전체는 원문에서 볼 수 있습니다</span>}
+        {read && !read.whole && <span className="cut">긴 문서라 앞부분만 보입니다</span>}
       </Facts>
       <div
         ref={box} className="doc" onScroll={onScroll}

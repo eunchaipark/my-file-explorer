@@ -77,7 +77,7 @@ test('지울 수 있는 것을 갈래마다 찾아 크기와 까닭을 보이고
   // 펼치면 무엇인지 나온다. 저장한 것은 어디에도 없다.
   for (const title of ['임시 파일', '브라우저 캐시', '똑같은 파일']) await kind(page, title).click();
   await expect(page.locator('.clean-line[aria-level="2"]')).toHaveCount(4);
-  await expect(page.getByRole('treeitem', { name: '바다.jpg' })).toContainText('다운로드 · 남겨 둘 것은 사진 › 여행에 있습니다');
+  await expect(page.getByRole('treeitem', { name: '바다.jpg' })).toContainText('다운로드 · 남길 것은 사진 › 여행');
   await expect(page.locator('.list')).not.toContainText(/Login Data|History|대화/);
 });
 
@@ -138,7 +138,7 @@ test('휴지통을 비울 때는 되돌릴 수 없다고 알린다', async ({ ap
   const { page } = app;
   await box(page, '휴지통').click();
   await main(page).click();
-  await expect(page.getByRole('dialog')).toContainText('휴지통에 있던 1개는 완전히 지워져 되돌릴 수 없습니다');
+  await expect(page.getByRole('dialog')).toContainText('휴지통에 있던 1개는 되돌릴 수 없습니다');
   await page.getByRole('dialog').getByRole('button', { name: '비우기' }).click();
   await expect(kind(page, '휴지통')).toHaveCount(0);
   await app.go(app.home);

@@ -1,7 +1,7 @@
 /** 잠긴 zip의 비밀번호를 묻는 창과, 고른 것을 zip으로 만드는 창 */
 
 import { useRef, useState } from 'react';
-import { count, object, quoted } from '../../lib/format';
+import { brief, count } from '../../lib/format';
 import { host, toAppError } from '../../lib/host';
 import { nameOf, splitName } from '../../lib/paths';
 import { core, placeName } from '../../state/core';
@@ -31,7 +31,7 @@ export function UnlockDialog({ zip, paths, dest, passwords }: Open & { kind: 'un
   };
   return (
     <Dialog
-      title="비밀번호가 필요합니다" body={`${quoted(nameOf(zip).normalize('NFC'), object)} 풀 비밀번호를 적어 주세요.`}
+      title="비밀번호가 필요합니다" body={brief(nameOf(zip), 32)}
       start={input} keep={password !== '' || busy} onSubmit={() => void submit()}
       footer={<><Cancel /><Button type="submit" kind="primary" disabled={busy}>압축 풀기</Button></>}
     >
@@ -77,7 +77,7 @@ export function PackDialog(dialog: Open & { kind: 'pack' }) {
       setBusy(false);
       const failed = toAppError(error);
       if (failed.code === 'invalidName' || failed.code === 'alreadyExists') refuse({ at: 'name', text: failed.message });
-      else if (isClosed(failed.code)) refuse({ at: 'dest', text: '이 폴더에는 쓸 수 없습니다. 다른 폴더를 골라 주세요' });
+      else if (isClosed(failed.code)) refuse({ at: 'dest', text: '이 폴더에는 쓸 수 없습니다' });
       else {
         closeDialog();
         report(failed);
@@ -99,11 +99,10 @@ export function PackDialog(dialog: Open & { kind: 'pack' }) {
     });
   };
 
-  const what = paths.length > 1 ? `${count(paths.length)}개` : `‘${nameOf(paths[0]!).normalize('NFC')}’`;
+  const what = paths.length > 1 ? `${count(paths.length)}개` : `‘${brief(nameOf(paths[0]!), 20)}’`;
   return (
     <Dialog
-      title={`${what} 압축하기`} body="zip 파일 하나로 만듭니다. 고른 것은 그대로 남습니다."
-      start={first} keep={typed !== null || password !== '' || busy} onSubmit={() => void submit()}
+      title={`${what} 압축하기`} start={first} keep={typed !== null || password !== '' || busy} onSubmit={() => void submit()}
       footer={<><Cancel /><Button type="submit" kind="primary" disabled={busy}>압축하기</Button></>}
     >
       <Field
@@ -119,17 +118,16 @@ export function PackDialog(dialog: Open & { kind: 'pack' }) {
         <Button onClick={move}>바꾸기</Button>
       </div>
       <Fold open={at('dest') !== null}><p className="problem" role="alert">{at('dest')}</p></Fold>
-      <CheckRow checked={locks} label="비밀번호 걸기" hint="비밀번호를 아는 사람만 풀 수 있습니다." onChange={edit(setLocks)} />
+      <CheckRow checked={locks} label="비밀번호 걸기" onChange={edit(setLocks)} />
       <Fold open={locks}>
         <div className="under">
           <Field
             ref={second} label="비밀번호" secret value={password} autoFocus={dialog.password === null}
-            problem={at('password') ?? (isPlain(password) ? null : '영문, 숫자, 기호로 적어 주세요. 한글 비밀번호는 다른 프로그램에서 열리지 않을 수 있습니다')}
+            problem={at('password') ?? (isPlain(password) ? null : '영문, 숫자, 기호로만 적어 주세요')}
             onChange={edit(setPassword)}
           />
-          <p className="note">잊으면 풀 방법이 없습니다.</p>
-          <p className="note">안에 든 파일의 이름은 비밀번호 없이도 보입니다.</p>
-          <p className="note">Windows에 들어 있는 압축 폴더로는 풀리지 않습니다. 이 앱이나 다른 압축 프로그램으로 풉니다.</p>
+          <p className="note">Windows의 압축 폴더로는 풀리지 않습니다</p>
+          <p className="note">안에 든 파일의 이름은 누구나 볼 수 있습니다</p>
         </div>
       </Fold>
     </Dialog>

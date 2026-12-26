@@ -2,12 +2,12 @@
 
 import type { AppError, Job } from '../bindings/core';
 import { doneText } from './clean';
-import { count, quoted, toward, withAnd } from './format';
+import { brief, count, quoted, toward, withAnd } from './format';
 import { computerOf, isLinux, nameOf, serverOf } from './paths';
 
 /** 파일을 옮기거나 고치다 생긴 문제 */
 export function explain(error: AppError): string {
-  const name = error.path ? `‘${nameOf(error.path).normalize('NFC')}’ 항목` : '항목';
+  const name = error.path ? `‘${brief(nameOf(error.path))}’ 항목` : '항목';
   switch (error.code) {
     case 'notFound':
       return `${name}을 찾을 수 없습니다`;
@@ -16,10 +16,10 @@ export function explain(error: AppError): string {
     case 'inUse':
       return `${error.program ? `${error.program}에서` : '다른 프로그램이'} 사용하고 있어 바꿀 수 없습니다`;
     case 'diskFull':
-      return '공간이 부족해 복사를 멈췄습니다';
+      return '공간이 부족해 멈췄습니다';
     case 'disconnected': {
       const computer = error.path && computerOf(error.path);
-      return computer ? `${withAnd(computer)} 연결이 끊겼습니다` : '연결이 끊긴 디스크입니다';
+      return computer ? `${withAnd(brief(computer))} 연결이 끊겼습니다` : '연결이 끊긴 디스크입니다';
     }
     case 'notConnected':
       return '아직 연결하지 않은 주소입니다';
@@ -62,7 +62,7 @@ export function explainPreview(error: AppError): string {
 
 /** 주소에 연결하거나 로그인하지 못한 까닭. `path`는 연결하려던 주소다. */
 export function explainConnect(error: AppError, path: string): string {
-  const computer = computerOf(path) || nameOf(path);
+  const computer = brief(computerOf(path) || nameOf(path));
   switch (error.code) {
     case 'wrongPassword':
       return '아이디나 비밀번호가 맞지 않습니다';
@@ -71,13 +71,13 @@ export function explainConnect(error: AppError, path: string): string {
     case 'accessDenied':
       return '이 아이디로는 볼 수 없는 폴더입니다';
     case 'loginConflict':
-      return `${computer}에 이미 다른 아이디로 접속해 있습니다. 그 연결을 끊은 다음 다시 시도해 주세요`;
+      return '다른 아이디로 맺은 연결을 먼저 끊어 주세요';
     case 'notFound':
       return `${computer}에서 공유 폴더를 찾을 수 없습니다`;
-    case 'disconnected':
-      return `${computer}에 연결할 수 없습니다. 주소와 네트워크를 확인해 주세요`;
     case 'notConnected':
       return '아직 연결하지 않았습니다';
+    case 'disconnected':
+      return `${computer}에 연결할 수 없습니다`;
     default:
       return error.message || `${computer}에 연결할 수 없습니다`;
   }
@@ -90,10 +90,10 @@ export function explainFolder(error: AppError, path: string): string {
     if (isLinux(computer) && error.code !== 'notFound') return 'Linux를 열 수 없습니다';
     if (computer === '') return '네트워크를 볼 수 없습니다';
     if (['accessDenied', 'loginNeeded', 'wrongPassword', 'loginRefused'].includes(error.code)) {
-      return `‘${computer}’에 로그인해야 볼 수 있습니다`;
+      return `‘${brief(computer)}’에 로그인해야 볼 수 있습니다`;
     }
     if (serverOf(path) !== null || error.code === 'disconnected') {
-      return `‘${computer}’에 연결할 수 없습니다. 주소와 네트워크를 확인해 주세요`;
+      return `‘${brief(computer)}’에 연결할 수 없습니다`;
     }
   }
   switch (error.code) {
@@ -142,7 +142,7 @@ export function doing(job: Job): [what: string, doing: string] {
     case 'disconnected':
       return ['', '연결이 끊겨 기다리는 중'];
     case 'diskFull':
-      return ['', job.kind === 'copy' || job.kind === 'move' ? '공간이 부족해 복사를 멈췄습니다' : '공간이 부족해 멈췄습니다'];
+      return ['', '공간이 부족해 멈췄습니다'];
     case 'done':
     case 'cancelled':
       return ['', `${count(job.failures.length)}개를 처리하지 못했습니다`];
@@ -152,7 +152,7 @@ export function doing(job: Job): [what: string, doing: string] {
 }
 
 /** 다른 곳을 가리키는 링크는 푼 자리 밖을 건드릴 수 있어 zip에 넣지도, 풀지도 않는다. */
-export const linksText = (links: number) => `다른 곳을 가리키는 링크 ${count(links)}개는 뺐습니다`;
+export const linksText = (links: number) => `링크 ${count(links)}개는 뺐습니다`;
 
 /** 끝난 뒤의 알림. ‘3개 항목을 휴지통으로 옮겼습니다’ */
 export function finished(job: Job): string {
@@ -160,10 +160,10 @@ export function finished(job: Job): string {
   if (job.cleaned && (job.phase !== 'cancelled' || job.cleaned.freed || job.cleaned.moved)) return doneText(job.cleaned);
   if (isPlain(job) && job.kind !== 'clean') return verb;
   if (job.phase === 'cancelled') return '작업을 그만두었습니다';
-  if (job.kind === 'tidy') return `‘${job.firstName.normalize('NFC')}’ 폴더를 ${verb}`;
-  const without = job.links ? `. ${linksText(job.links)}` : '';
-  if (job.kind === 'bundle' || job.kind === 'pack') return `${quoted(nameOf(job.results[0] ?? '').normalize('NFC'), toward)} ${verb}${without}`;
-  const what = job.count === 1 ? `‘${job.firstName.normalize('NFC')}’` : `${count(job.count)}개`;
+  if (job.kind === 'tidy') return `‘${brief(job.firstName)}’ 폴더를 ${verb}`;
+  const without = job.links ? ` · ${linksText(job.links)}` : '';
+  if (job.kind === 'bundle' || job.kind === 'pack') return `${quoted(brief(nameOf(job.results[0] ?? '')), toward)} ${verb}${without}`;
+  const what = job.count === 1 ? `‘${brief(job.firstName)}’` : `${count(job.count)}개`;
   if (job.kind === 'unpack') return `${what}의 ${verb}${without}`;
   return `${what} 항목을 ${verb}`;
 }

@@ -1,6 +1,7 @@
 import { Network } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { AppError, Connection } from '../../bindings/core';
+import { brief } from '../../lib/format';
 import { host, toAppError } from '../../lib/host';
 import { explainConnect } from '../../lib/messages';
 import { Button, CheckRow } from '../parts';
@@ -47,7 +48,7 @@ export function LoginDialog({ connection, error, answer }: Props) {
 
   return (
     <Dialog
-      title={`${name}에 로그인`} body={path} icon={Network} start={user && error.code !== 'accessDenied' ? second : first} keep={typed || busy} top
+      title={`${brief(name)}에 로그인`} body={path} icon={Network} start={user && error.code !== 'accessDenied' ? second : first} keep={typed || busy} top
       onClose={() => answer(false)} onSubmit={() => void enter(false)}
       footer={
         <>

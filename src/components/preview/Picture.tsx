@@ -170,7 +170,7 @@ export function Picture({ entry, on, onReady, onTrouble }: ViewerProps) {
 }
 
 /** 겉은 HEIF, 속은 HEVC로 되어 있어 둘 다 있어야 풀린다. */
-const NO_HEIC = { text: 'HEIC 사진을 보려면 Microsoft Store의 ‘HEIF 이미지 확장’과 ‘HEVC 비디오 확장’이 필요합니다', next: 'open' } as const;
+const NO_HEIC = { text: 'HEIF와 HEVC 확장을 설치해야 보입니다', next: 'open' } as const;
 
 function usePictureInfo(path: string): PictureInfo | null {
   const [info, setInfo] = useState<PictureInfo | null>(null);

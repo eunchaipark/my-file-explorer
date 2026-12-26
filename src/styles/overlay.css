@@ -350,4 +350,4 @@ body:has(.ghost) { background: none; }
 .failure > svg { margin-top: calc(1rem - 8px); color: var(--text-secondary); }
 .failure > div { min-width: 0; }
 .failure small { display: block; color: var(--danger); font-size: var(--f-12); overflow-wrap: anywhere; }
-.preview-names { margin-top: 8px; color: var(--text-secondary); font-size: var(--f-12); overflow-wrap: anywhere; }
+.preview-names { margin-top: 8px; color: var(--text-secondary); font-size: var(--f-12); }

@@ -148,7 +148,7 @@ test('내려받는 만큼 막대가 차고, 그만두면 처음으로 돌아온�
   await card(app).getByRole('button', { name: '업데이트' }).click();
   await expect(card(app)).toContainText('내려받는 중 50%');
   await server.close();
-  await expect(app.toast()).toHaveText('업데이트를 내려받지 못했습니다. 인터넷 연결을 확인해 주세요');
+  await expect(app.toast()).toHaveText('업데이트를 내려받지 못했습니다');
   await expect(card(app)).toContainText(`새 버전 ${NEW}`);
   expect(app.has('받은 설치 파일.exe')).toBe(false);
 });
@@ -163,7 +163,7 @@ for (const [name, release, key] of [
     await app.start(env(app, server.url, key()));
     await expect(card(app)).toBeVisible({ timeout: 8_000 });
     await card(app).getByRole('button', { name: '업데이트' }).click();
-    await expect(app.toast()).toHaveText('받은 파일이 이 앱의 업데이트가 맞는지 확인하지 못해 설치하지 않았습니다');
+    await expect(app.toast()).toHaveText('이 앱의 업데이트가 맞는지 확인하지 못했습니다');
     await expect(card(app)).toContainText('새 버전');
     expect(app.has('받은 설치 파일.exe')).toBe(false);
     await server.close();

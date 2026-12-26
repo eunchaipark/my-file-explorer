@@ -183,7 +183,7 @@ function BuildLine({ job, build: { goal, since, line, caution }, more }: LinePro
     : !over ? [`${object(what)} 만드는 중 · ${spent(elapsed)}`, line || '준비하는 중']
     : failed ? [`${object(what)} 만들지 못했습니다`, job.failures[0]!.error.message.split('\n')[0]!]
     : !dir ? ['만든 파일을 찾지 못했습니다', '기록에서 어디에 만들었는지 확인해 주세요']
-    : [`${others ? `‘${made}’${others}를` : quoted(made, object)} 만들었습니다`, caution ? warningFor(caution, goal)[0] : dir];
+    : [`${others ? `‘${made}’${others}를` : quoted(made, object)} 만들었습니다`, caution ? warningFor(caution, goal) : dir];
   const record = () => openDialog({ kind: 'record', job: job.id });
   return (
     <div className="job" data-build="">
