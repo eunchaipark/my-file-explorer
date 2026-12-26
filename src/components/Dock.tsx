@@ -1,4 +1,4 @@
-import { Copy, Download, FolderInput, FolderOpen, Inbox, Pause, Pencil, Play, RotateCcw, Scissors, Trash2, X } from 'lucide-react';
+import { Copy, Download, FolderInput, FolderOutput, Inbox, Pause, Pencil, Play, RotateCcw, Scissors, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties } from 'react';
 import * as act from '../actions';
 import type { BuildProgress, Job } from '../bindings/core';
@@ -231,7 +231,7 @@ function Tools({ pane }: { pane: Pane }) {
           {connection && tool('내려받기', Download, () => act.download(paths))}
           {!locked && tool('잘라내기', Scissors, () => act.copyFiles(paths, true), { plain: true })}
           {tool('복사', Copy, () => act.copyFiles(paths, false), { plain: true })}
-          {!locked && tool('다른 폴더로', FolderOpen, (event) => {
+          {!locked && tool('다른 폴더로', FolderOutput, (event) => {
             const { x, y, width, height } = event.currentTarget.getBoundingClientRect();
             void openMoveMenu(paths, { x, y, width, height });
           })}

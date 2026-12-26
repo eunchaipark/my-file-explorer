@@ -639,7 +639,7 @@ if (previous) {
     const before = inside();
     await app.go(app.path('받은 것'));
     await page.getByRole('button', { name: '더보기' }).first().click();
-    await app.menu('폴더 정리').click();
+    await app.pick('정리와 용량', '폴더 정리');
     await expect(page.locator('.tidy-foot button')).toBeEnabled();
     const names = () => page.locator('.tidy-names > [data-tip]').evaluateAll((all) => all.map((one) => one.getAttribute('data-tip')));
     await expect.poll(names).toContain('2026-10-18 142233.jpg');
@@ -680,7 +680,7 @@ if (previous) {
 
     await app.go(disk);
     await page.getByRole('button', { name: '더보기' }).first().click();
-    await app.menu('디스크 정리').click();
+    await app.pick('정리와 용량', '디스크 정리');
     await expect(over).toBeVisible();
     const [since, waits] = [Date.now(), [] as number[]];
     while (await over.getByRole('status').count()) {
@@ -756,7 +756,7 @@ if (previous) {
     const survey = async (dir: string) => {
       await app.go(dir);
       await page.getByRole('button', { name: '더보기' }).first().click();
-      await app.menu('용량 살펴보기').click();
+      await app.pick('정리와 용량', '용량 살펴보기');
       await expect(strip).toBeVisible();
     };
     await survey(app.path('자료'));

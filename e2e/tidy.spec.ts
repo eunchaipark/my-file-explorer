@@ -31,7 +31,7 @@ const inside = (app: App, dir = '다운로드') => (readdirSync(app.path(dir), {
 async function choose(app: App, dir: string) {
   await app.go(app.path(dir));
   await app.page.getByRole('button', { name: '더보기' }).click();
-  await app.page.getByRole('menuitem', { name: '폴더 정리', exact: true }).click();
+  await app.pick('정리와 용량', '폴더 정리');
 }
 
 /** 정리를 고르고, 파일을 다 읽을 때까지 기다린다. */

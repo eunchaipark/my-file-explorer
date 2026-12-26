@@ -5,6 +5,7 @@ import type { AppError, Boot, BuildProgress, Conflict, Job } from '../src/bindin
 import {
   APP, cleanOf, CONNECTIONS, entriesOf, HOME, KINDS, LONG, LONG_APP, LONGS, NEWER, NOW, PHOTOS, PICTURES, planOf, projectAt, SETTINGS, SITE, surveyOf, untidyOf,
 } from './sample';
+import { item, pick } from './menus';
 import { problem, row } from './windows';
 
 const visit = (path: string | null, kind = 'folder', open: string[] = []) =>
@@ -117,7 +118,7 @@ const tidy = (act?: (page: Page) => Promise<unknown>, more: Scene = {}): Scene =
   boot: open(`${HOME}\\Downloads`), ...more,
   act: async (page) => {
     await page.getByRole('button', { name: '더보기' }).first().click();
-    await page.getByRole('menuitem', { name: '폴더 정리', exact: true }).click();
+    await pick(page, '정리와 용량', '폴더 정리');
     await act?.(page);
   },
 });
@@ -128,7 +129,7 @@ const clean = (act?: (page: Page) => Promise<unknown>, more: Scene = {}): Scene 
   boot: open('C:\\'), ...more,
   act: async (page) => {
     await page.getByRole('button', { name: '더보기' }).first().click();
-    await page.getByRole('menuitem', { name: '디스크 정리', exact: true }).click();
+    await pick(page, '정리와 용량', '디스크 정리');
     await expect(page.getByRole('region', { name: '비울 자리' })).toBeVisible();
     await act?.(page);
   },
@@ -394,6 +395,24 @@ export const SCENES: Record<string, Scene> = {
   '파일 메뉴': { boot: open(`${HOME}\\Documents`), act: async (page) => {
     await page.locator('.row', { hasText: '고객' }).nth(1).click({ button: 'right' });
     await expect(page.locator('.menu')).toBeVisible();
+  } },
+  '폴더의 하위 메뉴': { boot: open(`${HOME}\\Documents`), act: async (page) => {
+    await page.locator('.row').first().click({ button: 'right' });
+    await item(page, '다른 폴더로').hover();
+    await item(page, '이동', 1).hover();
+    await expect(page.locator('.menu')).toHaveCount(3);
+  } },
+  '빈 곳 메뉴': { boot: open(`${HOME}\\Projects`), act: async (page) => {
+    const box = (await page.locator('.scroller').boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height - 12, { button: 'right' });
+    await expect(page.locator('.menu-cell')).toHaveCount(4);
+    await item(page, '정리와 용량').hover();
+    await expect(page.locator('.menu')).toHaveCount(2);
+  } },
+  '더보기': { boot: open(`${HOME}\\Documents`), act: async (page) => {
+    await page.getByRole('button', { name: '더보기' }).first().click();
+    await item(page, '고르기').hover();
+    await expect(page.locator('.menu')).toHaveCount(2);
   } },
   '연결한 폴더': { boot: { ...open(PHOTOS), connections: wordy }, act: (page) => page.locator('.row').nth(4).click() },
   '끊긴 연결': {

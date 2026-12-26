@@ -159,7 +159,9 @@ test('이름으로 명령을 부르고, 고른 파일에 하는 일은 그 파�
   await expect(page.locator('.list')).toHaveAttribute('data-mode', 'tree');
 
   await find(page, '새 폴더');
-  await expect(picked(page)).toHaveText('새로 만들기: 폴더');
+  await expect(picked(page)).toHaveText('새 폴더');
+  // ‘새로 만들기’ 안에도 있지만 같은 일이라 한 번만 나온다.
+  expect(await names(page)).not.toContain('새로 만들기: 폴더');
   await page.keyboard.press('Enter');
   // 새 폴더의 이름을 바로 적는다. 목록이 포커스를 도로 가져가지 않는다.
   await expect(page.locator('.rename')).toBeFocused();

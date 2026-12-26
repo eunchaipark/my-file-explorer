@@ -5,6 +5,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { item, pick } from './menus';
 import { connect, Raw, settled, type Core, type Reply } from './shim';
 
 /** 속도를 잴 때는 `E2E_BUILD=release`로 배포용 빌드를 쓴다. */
@@ -188,7 +189,9 @@ export class App {
   selected = (page = this.page) => page.locator('.row[aria-selected="true"]').evaluateAll((rows) => rows.map((row) => row.querySelector('[data-tip]')?.getAttribute('data-tip')));
   /** 사이드바에서 갈 수 있는 곳 */
   sides = (page = this.page) => page.locator('.side-item:not([data-jump]) .cut').allTextContents();
-  menu = (label: string, page = this.page) => page.locator('.menu-item').filter({ hasText: label }).first();
+  menu = (label: string, page = this.page) => item(page, label);
+  /** 메뉴에서 고른다. 하위 메뉴에 든 것이면 그 하위 메뉴의 이름부터 차례로 적는다. */
+  pick = (...labels: string[]) => pick(this.page, ...labels);
   side = (name: string, page = this.page) => page.locator('.side-item').filter({ hasText: name }).first();
   toast = (page = this.page) => page.locator('.toast');
 

@@ -3,8 +3,9 @@
 import { readdirSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type App } from './app';
+import { expectMenu, OPENS, SENDS, SHIFTS } from './menus';
 import { CONNECTIONS, HOME, NAS, PHOTOS, SITE } from './sample';
-import { at, calls, expectMenu, open, problem, row, side } from './windows';
+import { at, calls, open, problem, row, side } from './windows';
 
 /** 가짜 네트워크의 공유 폴더. `.login`에 적은 아이디와 비밀번호로만 들어간다. */
 const SHARE = 'shares/nas/자료';
@@ -138,6 +139,7 @@ test('보기 전용으로 연결한 곳은 허락해야 바뀐다', async ({ app
   const more = page.getByRole('button', { name: '더보기' }).first();
   await more.click();
   await expect(page.getByRole('menuitem', { name: '용량 살펴보기' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: '정리와 용량' })).toHaveCount(0);
   await expect(page.getByRole('menuitem', { name: '폴더 정리' })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await app.row('가.txt').click();
@@ -252,7 +254,7 @@ test('연결의 이름, 차례, 주소를 바꾸고 목록에서 뺀다', async 
   });
   await expect.poll(names).toEqual(['회사 자료', '집 NAS']);
   await app.side('회사 자료').click({ button: 'right' });
-  await app.menu('아래로 이동').click();
+  await app.pick('자리 옮기기', '아래로 이동');
   await expect.poll(names).toEqual(['집 NAS', '회사 자료']);
 
   await app.side('회사 자료').click({ button: 'right' });
@@ -316,14 +318,18 @@ test('연결한 곳에서는 할 수 있는 일만 메뉴에 나온다', async (
   const { core } = await open(page, at(PHOTOS));
   await side(page, '집 NAS').click({ button: 'right' });
   await expectMenu(page, [
-    '열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '다시 연결', '연결 끊기', '주소 복사', '표시 이름 변경', '주소 편집', '위로 이동', '아래로 이동', '목록에서 빼기',
+    '열기', '새 탭에서 열기', OPENS, '다시 연결', '연결 끊기', '주소 복사', '표시 이름 변경', '주소 편집',
+    SHIFTS, '목록에서 빼기',
   ]);
   await row(page, '할머니 생신.jpg').click({ button: 'right' });
   await expectMenu(page, ['열기', '미리보기', '다른 프로그램', '내려받기', '복사', '모아 두기', '주소 복사', '속성']);
   await row(page, '2024 여름').click({ button: 'right' });
-  await expectMenu(page, ['열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '즐겨찾기 등록', '크기 계산', '용량 살펴보기', '내려받기', '복사', '모아 두기', '주소 복사', '속성']);
+  await expectMenu(page, [
+    '열기', '새 탭에서 열기', OPENS, '내려받기', '복사', '모아 두기', ['정리와 용량', ['용량 살펴보기', '크기 계산']], '즐겨찾기 등록',
+    '주소 복사', '속성',
+  ]);
   await page.locator('.scroller').click({ button: 'right', position: { x: 300, y: 520 } });
-  await expectMenu(page, ['실행 취소', '보기', '정렬', '묶어 보기', '새로 고침', '용량 살펴보기', '속성']);
+  await expectMenu(page, ['실행 취소', '새로 고침', '보기', '정렬', '묶어 보기', '용량 살펴보기', '속성']);
 
   // 다른 컴퓨터에 있으니 끌어다 놓으면 복사한다.
   const [from, to] = [(await row(page, '할머니 생신.jpg').boundingBox())!, (await side(page, '바탕화면').boundingBox())!];
@@ -338,9 +344,7 @@ test('연결한 곳에서는 할 수 있는 일만 메뉴에 나온다', async (
   core.emit({ type: 'connections', data: CONNECTIONS.map((item) => ({ ...item, readOnly: false })) });
   await expect(page.locator('.status-lock')).toHaveCount(0);
   await row(page, '할머니 생신.jpg').click({ button: 'right' });
-  await expectMenu(page, [
-    '열기', '미리보기', '다른 프로그램', '내려받기', '잘라내기', '복사', '다른 폴더로', '모아 두기', '주소 복사', '이름 변경', '고른 것으로 새 폴더', '삭제', '속성', 'Windows 메뉴',
-  ]);
+  await expectMenu(page, ['열기', '미리보기', '다른 프로그램', '내려받기', SENDS, '주소 복사', '속성', 'Windows 메뉴'], ['잘라내기', '복사', '이름 변경', '삭제']);
 });
 
 test('연결하는 데 오래 걸리면 알리고, 그만둘 수 있다', async ({ page }) => {

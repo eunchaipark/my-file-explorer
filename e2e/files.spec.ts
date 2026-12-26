@@ -483,7 +483,7 @@ test('영역을 끌어 고르고, 선택을 반전하고, 글자로 찾아간다
   await page.mouse.up();
   await expect.poll(() => app.selected()).toEqual(['apple.txt', '감자.txt']);
   await page.getByRole('button', { name: '더보기' }).click();
-  await app.menu('선택 반전').click();
+  await app.pick('고르기', '선택 반전');
   await expect.poll(() => app.selected()).toEqual(['나무.txt', '다리.txt']);
 
   await page.locator('.scroller').click({ button: 'right', position: { x: 300, y: 500 } });

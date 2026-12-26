@@ -32,6 +32,23 @@
 .menu-item > small { flex: none; padding-left: var(--s-16); color: var(--text-secondary); font-size: var(--f-11); }
 .menu-item[data-highlighted], .menu-item[data-state="open"] { background: var(--bg-hover); }
 .menu-item[data-disabled] { opacity: 0.4; }
+/* 가장 자주 쓰는 일을 나란히 놓은 맨 윗줄. 그림이 커서 멀리서도 눈에 들어오고, 이름은 밑에 작게 적는다. */
+.menu-row { display: flex; gap: 2px; }
+.menu-cell {
+  display: flex;
+  flex: 1 0 max-content;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: calc(12px + 4rem);
+  padding: 7px 4px 5px;
+  border-radius: var(--radius-sm);
+  outline: none;
+  font-size: var(--f-11);
+  white-space: nowrap;
+}
+.menu-cell[data-highlighted] { background: var(--bg-hover); }
+.menu-cell[data-disabled] { opacity: 0.4; }
 .menu-line { height: 1px; margin: 4px 8px; background: var(--border); }
 .menu-title { padding: 5px 8px 3px; color: var(--text-secondary); font-size: var(--f-11); }
 .menu-anchor { position: fixed; pointer-events: none; }

@@ -125,8 +125,10 @@ export const recentFirst = (goals: Goal[]): Goal[] => goals.filter(({ source }) 
 /** 메뉴 안의 메뉴까지 펼친다. */
 function* everyItem(entries: MenuEntry[], over: MenuItem[] = []): Generator<{ item: MenuItem; over: MenuItem[] }> {
   for (const entry of entries) {
-    if (entry === '-' || 'title' in entry || entry.disabled) continue;
-    if (entry.items) yield* everyItem(entry.items, [...over, entry]);
+    if (entry === '-' || 'title' in entry) continue;
+    if ('row' in entry) yield* everyItem(entry.row, over);
+    else if (entry.disabled) continue;
+    else if (entry.items) yield* everyItem(entry.items, [...over, entry]);
     else if (entry.run) yield { item: entry, over };
   }
 }
@@ -134,18 +136,25 @@ function* everyItem(entries: MenuEntry[], over: MenuItem[] = []): Generator<{ it
 /** 지금 할 수 있는 일. ‘정렬’ 안의 ‘이름’은 ‘정렬: 이름’으로 적고, ‘탭’ 안의 ‘새 탭’은 그대로 적는다. */
 export async function thingsToDo(): Promise<Goal[]> {
   const goals = new Map<string, Goal>();
+  const byKeys = new Map<string, Goal>();
   for (const { on, entries } of await commands()) {
     for (const { item: { label, icon, keys, checked, run, also = [] }, over } of everyItem(entries)) {
       const parent = over.at(-1);
-      const name = parent && !label.includes(parent.label) ? `${parent.label}: ${label}` : label;
+      const name = parent && !parent.drawer && !label.includes(parent.label) ? `${parent.label}: ${label}` : label;
       const key = `command ${on} ${name}`;
-      // 메뉴 두 곳에 함께 있는 것
-      if (goals.has(key)) continue;
-      goals.set(key, {
+      // 메뉴 두 곳에 함께 있는 것은 한 번만 나온다. 단축키가 같으면 이름이 달라도 같은 일이다.
+      const same = goals.get(key) ?? byKeys.get(`${on} ${keys}`);
+      if (same) {
+        if (same.name !== name) same.also = [...same.also, name];
+        continue;
+      }
+      const goal: Goal = {
         key, name, verb: parent?.folders ? parent.label : undefined, also, over: over.map((item) => item.label),
         icon: checked ? Check : (icon ?? parent?.icon ?? over[0]?.icon ?? SquareChevronRight),
         note: on || (keys ?? ''), source: '명령', count: 0, last: 0, run: () => run!(),
-      });
+      };
+      goals.set(key, goal);
+      if (keys) byKeys.set(`${on} ${keys}`, goal);
     }
   }
   return [...goals.values()];

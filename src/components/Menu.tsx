@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
-import { Fragment, useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
 import type { MenuEntry, MenuItem } from '../lib/menu';
 import { useLeave } from '../lib/motion';
 import { returnFocus } from '../state/shown';
@@ -33,11 +33,26 @@ const watchInput = {
     clearTimeout(resting);
     trail = [...trail.filter((point, i) => i === trail.length - 1 || at - point.at < TRAIL), { x, y, at }];
   },
-  onKeyDownCapture: () => {
+  onKeyDownCapture: (event: KeyboardEvent<HTMLElement>) => {
     pointing = false;
     clearTimeout(resting);
+    acrossRow(event);
   },
 };
+
+/** 나란히 놓은 줄에서는 ←와 →로 오간다. 위아래로는 줄 하나로 쳐서, ↑로 들어설 때는 맨 앞의 것부터 고른다. */
+function acrossRow(event: KeyboardEvent<HTMLElement>) {
+  const all = (kind: string) => [...event.currentTarget.querySelectorAll<HTMLElement>(`${kind}:not([data-disabled])`)];
+  const cells = all('.menu-cell');
+  const at = cells.indexOf(document.activeElement as HTMLElement);
+  const [line] = all('.menu-item');
+  const next = at >= 0
+    ? { ArrowLeft: cells.at(at - 1), ArrowRight: cells[(at + 1) % cells.length], ArrowUp: cells[at], ArrowDown: line }[event.key]
+    : event.key === 'ArrowUp' && document.activeElement === line ? cells[0] : undefined;
+  if (!next) return;
+  event.preventDefault();
+  next.focus();
+}
 
 /** 가는 쪽을 볼 때 이만큼 전에 있던 자리부터 본다. 한 번에 1픽셀씩 움직이는 것으로는 쪽을 알 수 없다. */
 const TRAIL = 60;
@@ -134,11 +149,28 @@ function useSide() {
   };
 }
 
+function Row({ items }: { items: MenuItem[] }) {
+  return (
+    <div className="menu-row">
+      {items.map(({ icon: Icon, label, short, keys, disabled, run }) => (
+        <DropdownMenu.Item
+          key={label} className="menu-cell" aria-label={label} data-tip={keys ? `${label} (${keys})` : label} data-tip-always=""
+          disabled={disabled} onPointerMove={disabled ? undefined : follow} onSelect={run}
+        >
+          {Icon && <Icon size={18} strokeWidth={1.5} />}
+          <span>{short ?? label}</span>
+        </DropdownMenu.Item>
+      ))}
+    </div>
+  );
+}
+
 function Items({ items }: { items: MenuEntry[] }) {
   const { side, latest, turn, reach, pass, stay } = useSide();
-  const icons = items.some((item) => item !== '-' && !('title' in item) && (item.icon || item.checked !== undefined));
+  const icons = items.some((item) => item !== '-' && 'label' in item && (item.icon || item.checked !== undefined));
   return items.map((item, i) => {
     if (item === '-') return <DropdownMenu.Separator key={i} className="menu-line" />;
+    if ('row' in item) return <Row key={i} items={item.row} />;
     if ('title' in item) return <DropdownMenu.Label key={i} className="menu-title cut">{item.title}</DropdownMenu.Label>;
     if (item.items) {
       return (

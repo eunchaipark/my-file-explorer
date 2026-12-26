@@ -4,6 +4,7 @@ import { type Page } from '@playwright/test';
 import type { Entry } from '../src/bindings/core';
 import { expect, test } from './app';
 import { pdf, png, scenery } from './made';
+import { pick } from './menus';
 import { cleanOf, NOW, surveyOf } from './sample';
 import { settled } from './shim';
 import { at, open } from './windows';
@@ -166,7 +167,7 @@ test('폴더가 수천 개여도 용량을 세는 동안 화면이 끊기지 않
     },
   });
   await page.getByRole('button', { name: '더보기' }).first().click();
-  await page.locator('.menu-item', { hasText: '용량 살펴보기' }).click();
+  await pick(page, '정리와 용량', '용량 살펴보기');
   await expect(page.getByRole('group', { name: '용량 살펴보기' })).toContainText('세는 중');
   const [from, frames] = [round, await watchFrames(page, '', 2500)];
   console.log(`세는 동안: ${JSON.stringify(frames)}, 새 숫자 ${round - from}번`);
@@ -215,15 +216,16 @@ test('파일이 천 개인 폴더도 바로 정리해 보이고, 규칙을 바�
     menuItem: (name: string) => [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find((item) => item.textContent!.startsWith(name)),
   }));
   /** 메뉴를 펴서 고를 것이 나온 때부터 잰다. */
-  const choose = async (button: string, item: string, shown: string) => {
+  const choose = async (button: string, label: string, shown: string, inside?: string) => {
     await page.getByRole('button', { name: button }).first().click();
-    await expect(page.locator('[role^="menuitem"]', { hasText: item }).first()).toBeVisible();
+    if (inside) await app.menu(inside).hover();
+    await expect(page.locator('[role^="menuitem"]', { hasText: label }).first()).toBeVisible();
     await app.settled();
-    return timed(page, `menuItem(${JSON.stringify(item)}).click()`, shown);
+    return timed(page, `menuItem(${JSON.stringify(label)}).click()`, shown);
   };
   const times: Record<string, number> = {};
   // 바뀔 이름이 먼저 나오고, 그림은 ‘지금’을 잠깐 보인 다음 정리한 모습으로 움직여 간다.
-  times['바뀔 이름이 나오기까지'] = await choose('더보기', '폴더 정리', `document.querySelector('.tidy-row')`);
+  times['바뀔 이름이 나오기까지'] = await choose('더보기', '폴더 정리', `document.querySelector('.tidy-row')`, '정리와 용량');
   await expect.poll(() => page.locator('.tidy-card').count()).toBeGreaterThan(2);
   await app.settled();
   const card = (name: string) => `[...document.querySelectorAll('.tidy-card')].some((card) => card.textContent.includes(${JSON.stringify(name)}))`;
@@ -261,7 +263,7 @@ test('디스크에서 수만 개를 찾는 동안에도, 고르고 거를 때에
     },
   });
   await page.getByRole('button', { name: '더보기' }).first().click();
-  await page.locator('.menu-item', { hasText: '디스크 정리' }).click();
+  await pick(page, '정리와 용량', '디스크 정리');
   const kind = (title: string) => page.getByRole('treeitem', { name: title, exact: true });
   await kind('임시 파일').click();
   await expect(kind('임시 파일')).toHaveAttribute('aria-expanded', 'true');

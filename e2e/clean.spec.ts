@@ -2,6 +2,7 @@ import { closeSync, openSync, readdirSync, rmSync, truncateSync, utimesSync, wri
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, search, test, type App } from './app';
+import { pick } from './menus';
 import { at, calls, open } from './windows';
 
 // 갈래가 스크롤하지 않고도 다 보이게 한다.
@@ -50,7 +51,7 @@ const kinds = (page: Page) => page.locator('.clean-line[aria-level="1"]').evalua
 async function choose(app: App) {
   await app.go(app.home);
   await app.page.getByRole('button', { name: '더보기' }).click();
-  await app.page.getByRole('menuitem', { name: '디스크 정리', exact: true }).click();
+  await app.pick('정리와 용량', '디스크 정리');
   await expect(app.page.locator('.clean-over')).toBeVisible();
 }
 
@@ -286,6 +287,7 @@ test('디스크에서만 권하고, 이름으로 가기에서는 어디서나 �
   const { page } = app;
   await app.go(app.path('Documents'));
   await page.getByRole('button', { name: '더보기' }).click();
+  await app.menu('정리와 용량').hover();
   await expect(page.getByRole('menuitem', { name: '폴더 정리', exact: true })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: '디스크 정리', exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
@@ -310,7 +312,7 @@ test('디스크에서만 권하고, 이름으로 가기에서는 어디서나 �
 test('관리자 권한이 드는 일은 Windows의 화면을 연다', async ({ page }) => {
   const { errors } = await open(page, at('C:\\'), { open_storage_settings: () => null, open_drive_optimizer: () => null });
   await page.getByRole('button', { name: '더보기' }).first().click();
-  await page.getByRole('menuitem', { name: '디스크 정리', exact: true }).click();
+  await pick(page, '정리와 용량', '디스크 정리');
   await page.locator('.list[data-mode="clean"] > .scroller').evaluate((view) => view.scrollTo(0, 1e6));
   await page.getByRole('button', { name: /Windows 업데이트가 남긴 것/ }).click();
   await page.getByRole('button', { name: /드라이브 최적화/ }).click();

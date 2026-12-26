@@ -4,34 +4,42 @@ import { expect, test, type Page } from '@playwright/test';
 import type { BuildGoal } from '../src/bindings/core';
 import { APP, bundleOf, HOME, LONG, LONGS, planOf, sample, SITE } from './sample';
 import { buildJob, job } from './scenes';
+import { expectMenu, OPENS, SENDS, SHIFTS } from './menus';
 import { connect, settled } from './shim';
-import { at, calls, expectMenu, open, problem, row, side } from './windows';
+import { at, calls, open, problem, row, side } from './windows';
 
 const DOCS = `${HOME}\\Documents`;
 
 test('누른 곳에 맞는 우클릭 메뉴가 나온다', async ({ page }) => {
   await open(page, at(SITE));
   await row(page, '일정.xlsx').click({ button: 'right' });
-  await expectMenu(page, [
-    '엑셀로 열기', '미리보기', '다른 프로그램', '잘라내기', '복사', '다른 폴더로', '모아 두기', '경로 복사', '이름 변경', '고른 것으로 새 폴더', '휴지통으로 이동', '속성', 'Windows 메뉴',
-  ]);
+  const often = ['잘라내기', '복사', '이름 변경', '휴지통으로 이동'];
+  await expectMenu(page, ['엑셀로 열기', '미리보기', '다른 프로그램', SENDS, '경로 복사', '속성', 'Windows 메뉴'], often);
   await row(page, '코드').click({ button: 'right' });
   await expectMenu(page, [
-    '열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '즐겨찾기 등록', '터미널에서 열기', '크기 계산', '용량 살펴보기', '폴더 정리', '잘라내기', '복사', '붙여넣기',
-    '다른 폴더로', '모아 두기', '경로 복사', '이름 변경', '고른 것으로 새 폴더', '휴지통으로 이동', '속성', 'Windows 메뉴',
-  ]);
+    '열기', '새 탭에서 열기', ['다른 방법으로 열기', ['새 창에서 열기', '나란히 열기', '터미널에서 열기']],
+    SENDS, ['정리와 용량', ['폴더 정리', '용량 살펴보기', '크기 계산']], '즐겨찾기 등록',
+    '경로 복사', '속성', 'Windows 메뉴',
+  ], often);
   await row(page, '기획안.docx').click();
   await row(page, '일정.xlsx').click({ modifiers: ['Control'] });
   await row(page, '일정.xlsx').click({ button: 'right' });
   await expectMenu(page, [
-    '모두 열기', '잘라내기', '복사', '다른 폴더로', '모아 두기', '고른 것으로 새 폴더', '경로 복사', '이름 한꺼번에 변경', '휴지통으로 이동', '속성', 'Windows 메뉴',
-  ]);
+    '모두 열기', '고른 것으로 새 폴더', ['다른 폴더로', ['이동', '복사', '모아 두기']], '경로 복사', '속성', 'Windows 메뉴',
+  ], ['잘라내기', '복사', '이름 한꺼번에 변경', '휴지통으로 이동']);
   await page.locator('.scroller').click({ button: 'right', position: { x: 300, y: 520 } });
-  await expectMenu(page, ['새로 만들기', '붙여넣기', '실행 취소', '보기', '정렬', '묶어 보기', '새로 고침', '용량 살펴보기', '폴더 정리', '터미널에서 열기', '속성', 'Windows 메뉴']);
+  const here = ['새 폴더', '붙여넣기', '실행 취소', '새로 고침'];
+  const tidy: [string, string[]] = ['정리와 용량', ['폴더 정리', '용량 살펴보기']];
+  await expectMenu(page, ['새로 만들기', '보기', '정렬', '묶어 보기', tidy, '터미널에서 열기', '속성', 'Windows 메뉴'], here);
+  await page.getByRole('button', { name: '더보기' }).click();
+  await expectMenu(page, [
+    '새로 만들기', ['고르기', ['모두 선택', '선택 반전']], tidy, ['다른 방법으로 열기', ['터미널에서 열기', '기본 탐색기로 열기']],
+    '이름으로 가기', '나란히 보기', ['창', ['새 창', '모든 창 닫기']], '설정',
+  ], here);
   await side(page, '작업 SSD').click({ button: 'right' });
-  await expectMenu(page, ['열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '용량 살펴보기', '디스크 정리', '즐겨찾기 등록', '속성', 'Windows 메뉴']);
+  await expectMenu(page, ['열기', '새 탭에서 열기', OPENS, '용량 살펴보기', '디스크 정리', '즐겨찾기 등록', '속성', 'Windows 메뉴']);
   await side(page, '다운로드').click({ button: 'right' });
-  await expectMenu(page, ['열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '표시 이름 변경', '위로 이동', '아래로 이동', '즐겨찾기 해제']);
+  await expectMenu(page, ['열기', '새 탭에서 열기', OPENS, '표시 이름 변경', SHIFTS, '즐겨찾기 해제']);
   await page.locator('.tab').first().click({ button: 'right' });
   await expectMenu(page, ['새 탭', '복제', '고정', '나란히 보기', '새 창으로 떼기', '닫기', '다른 탭 모두 닫기', '방금 닫은 탭 열기']);
   await side(page, '휴지통').click();
@@ -378,7 +386,17 @@ test('키보드만으로 영역을 오가고 메뉴를 연다', async ({ page })
   expect(seen).toEqual(['panel', 'sidebar', 'toolbar', 'pane-body']);
   await page.keyboard.press('Shift+F10');
   await expect(page.locator('.menu')).toBeFocused();
+  // 맨 윗줄은 옆으로 오가고, 위아래로는 줄 하나로 친다.
+  const cells = page.locator('.menu-cell');
+  for (const [key, at] of [['ArrowDown', 0], ['ArrowRight', 1], ['ArrowLeft', 0], ['ArrowLeft', 3], ['ArrowUp', 3], ['ArrowRight', 0], ['ArrowRight', 1]] as const) {
+    await page.keyboard.press(key);
+    await expect(cells.nth(at)).toBeFocused();
+  }
   await expect(page.locator('.menu-item').first()).toHaveText(/엑셀로 열기/);
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.menu-item').first()).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(cells.first()).toBeFocused();
   for (let i = 0; i < 3; i++) {
     await page.keyboard.press('ArrowDown');
     await expect(page.locator('.menu-item').nth(i)).toBeFocused();
@@ -476,7 +494,7 @@ test('네트워크에서 컴퓨터와 공유 폴더를 거쳐 들어간다', asy
   await row(page, 'NAS').click();
   for (const key of ['Control+c', 'Control+x', 'Control+v', 'F2', 'Delete', 'Shift+Delete', 'Alt+Enter', 'Control+Shift+n']) await page.keyboard.press(key);
   await row(page, 'NAS').click({ button: 'right' });
-  await expectMenu(page, ['열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '주소 연결', '주소 복사', '기본 탐색기로 열기']);
+  await expectMenu(page, ['열기', '새 탭에서 열기', OPENS, '주소 연결', '주소 복사', '기본 탐색기로 열기']);
   await page.keyboard.press('Control+a');
   await expect(page.locator('.status')).toContainText('2개 선택');
   await expect(page.locator('[data-tools]')).toHaveCount(0);
@@ -485,7 +503,7 @@ test('네트워크에서 컴퓨터와 공유 폴더를 거쳐 들어간다', asy
 
   await expect(crumbs).toHaveText(['네트워크', 'NAS']);
   await row(page, '가족 사진').click({ button: 'right' });
-  await expectMenu(page, ['열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '주소 연결', '즐겨찾기 등록', '주소 복사', '기본 탐색기로 열기']);
+  await expectMenu(page, ['열기', '새 탭에서 열기', OPENS, '주소 연결', '즐겨찾기 등록', '주소 복사', '기본 탐색기로 열기']);
   await row(page, '가족 사진').dblclick();
   await expect(row(page, '제주 바다.jpg')).toBeVisible();
   await expect(crumbs).toHaveText(['네트워크', 'NAS', '가족 사진']);
@@ -572,7 +590,7 @@ test('사이드바에서 네트워크와 Linux를 펼친다', async ({ page }) =
   await expect(page.locator('.side-item[aria-current]')).toHaveText(['가족 사진']);
   await expect(side(page, 'LIVINGROOM-PC')).toBeVisible();
   await side(page, 'LIVINGROOM-PC').click({ button: 'right' });
-  await expectMenu(page, ['열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '주소 연결', '주소 복사', '기본 탐색기로 열기']);
+  await expectMenu(page, ['열기', '새 탭에서 열기', OPENS, '주소 연결', '주소 복사', '기본 탐색기로 열기']);
   await side(page, 'Linux').focus();
   await page.keyboard.press('ArrowRight');
   await side(page, 'Ubuntu').click();

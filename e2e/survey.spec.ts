@@ -2,8 +2,9 @@ import { readdirSync, renameSync, symlinkSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import type { SurveyView } from '../src/bindings/core';
 import { expect, test, type App } from './app';
+import { expectMenu, OPENS, pick } from './menus';
 import { HOME, surveyOf } from './sample';
-import { at, calls, expectMenu, open, row, side } from './windows';
+import { at, calls, open, row, side } from './windows';
 
 const [KB, MB] = [1024, 1024 * 1024];
 const FILES = {
@@ -25,7 +26,7 @@ async function survey(app: App, dir: string) {
   await app.go(app.path(dir));
   await app.settled();
   await app.page.locator('.scroller').click({ button: 'right', position: { x: 300, y: 380 } });
-  await app.menu('용량 살펴보기').click();
+  await app.pick('정리와 용량', '용량 살펴보기');
 }
 
 test('폴더에 든 것을 모두 세어 큰 것부터 보여 주고, 안으로 들어가도 이어진다', async ({ app }) => {
@@ -189,7 +190,7 @@ test('세기를 멈추고, 이어서 세고, 처음부터 다시 셀 수 있다'
   const { errors } = await open(page, at(C), pretend(state));
   const strip = page.getByRole('group', { name: '용량 살펴보기' });
   await page.getByRole('button', { name: '더보기' }).first().click();
-  await page.locator('.menu-item', { hasText: '용량 살펴보기' }).click();
+  await pick(page, '정리와 용량', '용량 살펴보기');
   await expect(strip).toContainText(/세는 중 \d\d%/);
   await strip.getByRole('button', { name: '멈추기' }).click();
   await expect(strip).toContainText(/멈춤 \d\d%/);
@@ -218,7 +219,7 @@ test('디스크의 휴지통 폴더는 앱의 휴지통으로 이어지고, 지�
   await page.getByRole('button', { name: '오른쪽 패널', exact: true }).click();
   await page.locator('.disk-card', { hasText: 'C:' }).getByRole('button', { name: '용량 살펴보기' }).click();
   await row(page, '휴지통').click({ button: 'right' });
-  await expectMenu(page, ['열기', '새 탭에서 열기', '새 창에서 열기', '나란히 열기', '휴지통 비우기']);
+  await expectMenu(page, ['열기', '새 탭에서 열기', OPENS, '휴지통 비우기']);
   await page.keyboard.press('Delete');
   await expect(page.getByRole('dialog')).toContainText('휴지통에 있는 3개 항목을 모두 삭제합니다');
   await page.keyboard.press('Escape');
