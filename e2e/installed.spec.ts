@@ -864,11 +864,14 @@ if (previous) {
       await expect.poll(() => app.selected()).toEqual(['제주 여행 (4)']);
       await same('받은 것/제주 여행 (4)');
 
-      // 원래 탐색기는 그 Windows의 글자로 적을 수 없는 이름을 거절한다. GitHub의 Windows는 영어라서 영어 이름으로 만든다.
+      // 원래 탐색기는 그 Windows의 글자로 적을 수 없는 이름을 거절하므로 영어 이름으로 만든다.
       app.files({ '받은 것/Jeju/plan.txt': '첫째 날 – 동백꽃', '받은 것/Jeju/photos/sea.png': png(320, 200, scenery(0.4)), '받은 것/memo.txt': '우유, 달걀' });
       aged(at('Jeju'), 40);
-      if (WINDOWS) zipByExplorer([at('Jeju'), at('memo.txt')], at('탐색기.zip'));
-      else tool('zip', '-qr', '탐색기.zip', 'Jeju', 'memo.txt');
+      if (!WINDOWS) tool('zip', '-qr', '탐색기.zip', 'Jeju', 'memo.txt');
+      else if (!zipByExplorer([at('Jeju'), at('memo.txt')], at('탐색기.zip'))) {
+        console.log('이 Windows의 탐색기가 압축하지 못해 7-Zip으로 대신 만들었습니다');
+        tool(SEVEN, 'a', '-tzip', '탐색기.zip', 'Jeju', 'memo.txt');
+      }
       // zip을 여는 프로그램을 따로 정하지 않았으면, 두 번 눌러 앱 안에서 안을 본다.
       await app.row('탐색기.zip').dblclick(spot);
       await expect(page.locator('.preview .crumbs h1')).toHaveText('탐색기.zip');
@@ -911,9 +914,15 @@ if (previous) {
       else tool('unzip', '-q', '받은 것.zip', '-d', others);
       await same('푼 곳/다른 것/제주 여행');
       if (!WINDOWS) return;
-      unzipByExplorer(at('받은 것.zip'), app.path('푼 곳/탐색기'), '메모.txt');
-      await same('푼 곳/탐색기/제주 여행');
-      expect(app.read('푼 곳/탐색기/메모.txt')).toBe('우유, 달걀');
+      if (unzipByExplorer(at('받은 것.zip'), app.path('푼 곳/탐색기'), 2)) {
+        await same('푼 곳/탐색기/제주 여행');
+        expect(app.read('푼 곳/탐색기/메모.txt')).toBe('우유, 달걀');
+        return;
+      }
+      // 여기서 만든 zip이 잘못되어 못 푼 것이면 7-Zip으로 만든 것은 풀린다.
+      tool(SEVEN, 'a', '-tzip', '-mcu=on', '견줄 것.zip', '제주 여행', '메모.txt');
+      expect(unzipByExplorer(at('견줄 것.zip'), app.path('푼 곳/견줄 것'), 2)).toBe(false);
+      console.log('이 Windows의 탐색기는 7-Zip으로 만든 것도 풀지 못했습니다');
     });
   });
 

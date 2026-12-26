@@ -1,14 +1,16 @@
 /** 진짜 Windows에서 사람 대신 키와 마우스를 누르고, 화면에 무엇이 떠 있는지 본다. 설치해서 켜 보는 시험만 쓴다. */
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { basename, join } from 'node:path';
 
 export const SHOTS = join(import.meta.dirname, '../node_modules/.installed');
 /** Win+E를 누르면 불리는 것 */
 const WIN_E = 'CLSID\\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}';
 
 const encode = (script: string) => Buffer.from(script, 'utf16le').toString('base64');
+/** 시험을 PowerShell 7에서 돌리면 거기 딸린 모듈의 자리까지 물려받는다. Windows의 PowerShell은 그 모듈을 쓰지 못한다. */
+const ENV = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'psmodulepath'));
 
 /** 안 되면 까닭을 알리고 멈춘다. 찾은 것이 없는 것은 안 된 것이 아니므로, 끝까지 왔으면 `exit 0`으로 알린다. */
 export function powershell(script: string): string {
@@ -16,40 +18,63 @@ export function powershell(script: string): string {
     [Console]::OutputEncoding = [Text.Encoding]::UTF8
     try { ${script}
     exit 0 } catch { [Console]::Error.WriteLine(($_ | Out-String)); exit 1 }`;
-  const { status, stdout, stderr } = spawnSync('powershell', ['-NoProfile', '-Sta', '-EncodedCommand', encode(all)], { encoding: 'utf8' });
+  const { status, stdout, stderr } = spawnSync('powershell', ['-NoProfile', '-Sta', '-EncodedCommand', encode(all)], { encoding: 'utf8', env: ENV });
   if (status !== 0) throw new Error(stderr || stdout || 'PowerShell이 대답하지 않았습니다');
   return stdout.trim();
 }
 const lines = (text: string) => text.split(/\r?\n/).filter(Boolean);
 
-/**
- * 원래 탐색기의 ‘압축(ZIP) 폴더’로 만든다. 탐색기는 시키면 바로 대답하고 뒤에서 하므로, 하나씩 다 들어갈 때까지 기다린다.
- * 못 하는 것이 있어도 알리지 않으므로 들어간 수를 센다.
- */
-export function zipByExplorer(from: string[], zip: string) {
-  powershell(`
-    [IO.File]::WriteAllBytes('${zip}', [byte[]](0x50, 0x4B, 5, 6 + ,0 * 18))
-    $folder = (New-Object -ComObject Shell.Application).NameSpace('${zip}')
-    $count = 0
-    foreach ($one in @(${from.map((path) => `'${path}'`).join(', ')})) {
-      $folder.CopyHere($one, 0x614)
-      $count++
-      for ($i = 0; $i -lt 300; $i++) {
-        Start-Sleep -Milliseconds 100
-        try { if ($folder.Items().Count -ge $count) { [IO.File]::Open('${zip}', 'Open', 'ReadWrite', 'None').Close(); break } } catch {}
-      }
-      if ($folder.Items().Count -lt $count) { throw "탐색기가 압축하지 못했습니다: $one" }
-    }`);
+/** 원래 탐색기는 그 Windows의 글자로 적을 수 없는 이름을 압축하지 않는다. GitHub의 Windows는 영어라서, 경로까지 모두 영어인 폴더를 빌려 쓴다. */
+function inPlainFolder(work: (dir: string) => void) {
+  const dir = mkdtempSync('C:\\zip-');
+  try {
+    work(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
-/** 원래 탐색기로 푼다. `last`가 나올 때까지 기다린다. */
-export function unzipByExplorer(zip: string, to: string, last: string) {
-  powershell(`
-    New-Item -ItemType Directory -Force '${to}' | Out-Null
-    $shell = New-Object -ComObject Shell.Application
-    $shell.NameSpace('${to}').CopyHere($shell.NameSpace('${zip}').Items(), 0x614)
-    for ($i = 0; $i -lt 300 -and -not (Test-Path -LiteralPath '${join(to, last)}'); $i++) { Start-Sleep -Milliseconds 100 }
-    if (-not (Test-Path -LiteralPath '${join(to, last)}')) { throw '탐색기가 풀지 못했습니다' }`);
+/**
+ * 원래 탐색기의 ‘압축(ZIP) 폴더’로 만든다. 탐색기는 시키면 바로 대답하고 뒤에서 하므로, 하나씩 다 들어갈 때까지 기다린다.
+ * 못 하는 것이 있어도 알리지 않으므로 들어간 수를 센다. 못 했으면 `false`
+ */
+export function zipByExplorer(from: string[], zip: string): boolean {
+  let done = false;
+  inPlainFolder((dir) => {
+    for (const path of from) cpSync(path, join(dir, basename(path)), { recursive: true, preserveTimestamps: true });
+    const made = join(dir, 'made.zip');
+    done = powershell(`
+      [IO.File]::WriteAllBytes('${made}', [byte[]](0x50, 0x4B, 5, 6 + ,0 * 18))
+      $folder = (New-Object -ComObject Shell.Application).NameSpace('${made}')
+      $count = 0
+      foreach ($one in @(${from.map((path) => `'${join(dir, basename(path))}'`).join(', ')})) {
+        $folder.CopyHere($one, 0x614)
+        $count++
+        for ($i = 0; $i -lt 200; $i++) {
+          Start-Sleep -Milliseconds 100
+          try { if ($folder.Items().Count -ge $count) { [IO.File]::Open('${made}', 'Open', 'ReadWrite', 'None').Close(); break } } catch {}
+        }
+      }
+      $folder.Items().Count`) === String(from.length);
+    if (done) copyFileSync(made, zip);
+  });
+  return done;
+}
+
+/** 원래 탐색기로 푼다. `count`개가 나올 때까지 기다리고, 나오지 않으면 `false` */
+export function unzipByExplorer(zip: string, to: string, count: number): boolean {
+  inPlainFolder((dir) => {
+    const [box, out] = [join(dir, 'box.zip'), join(dir, 'out')];
+    copyFileSync(zip, box);
+    mkdirSync(out);
+    powershell(`
+      $shell = New-Object -ComObject Shell.Application
+      $shell.NameSpace('${out}').CopyHere($shell.NameSpace('${box}').Items(), 0x614)
+      for ($i = 0; $i -lt 200 -and @(Get-ChildItem -LiteralPath '${out}').Count -lt ${count}; $i++) { Start-Sleep -Milliseconds 100 }
+      Start-Sleep -Milliseconds 500`);
+    cpSync(out, to, { recursive: true, preserveTimestamps: true });
+  });
+  return existsSync(to) && readdirSync(to).length === count;
 }
 
 /** 바탕화면째로 찍는다. 화면이 없는 컴퓨터에서는 찍지 못한다. */
