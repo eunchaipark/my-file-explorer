@@ -2,13 +2,13 @@
 
 use crate::{
     app::{emit, no_window},
-    clean, preview, project, tidy, update,
+    archive, clean, preview, project, tidy, update,
     windows::{self, owner, Dropped},
     App,
 };
 use explorer_core::{
     connections::{read_address as read_text, Peek},
-    error::{guarded, AppError, ErrorCode, Result},
+    error::{guarded, AppError, At, ErrorCode, Result},
     listing::{self, to_path, to_place},
     model::{
         Address, AddressKind, Boot, Connection, ConnectionDraft, CoreEvent, Decision, Entry, FolderView,
@@ -43,7 +43,7 @@ pub fn reach(app: &App, path: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn reach_all(app: &App, list: &[String]) -> Result<Vec<PathBuf>> {
+pub fn reach_all(app: &App, list: &[String]) -> Result<Vec<PathBuf>> {
     list.iter().map(|path| reach(app, path)).collect()
 }
 
@@ -55,6 +55,13 @@ pub fn change(app: &App, path: &str) -> Result<PathBuf> {
 
 fn change_all(app: &App, list: &[String]) -> Result<Vec<PathBuf>> {
     list.iter().map(|path| change(app, path)).collect()
+}
+
+/// 새로 만들 것을 둘 폴더. 쓸 권한이 없는 곳이면 오래 걸리는 일을 시작하기 전에 거절한다.
+pub fn change_in(app: &App, dir: &str) -> Result<PathBuf> {
+    let dir = change(app, dir)?;
+    platform::can_add(&dir).at(&dir)?;
+    Ok(dir)
 }
 
 /// 이미 한 일을 되돌리거나 다시 할 때도 보기 전용은 지킨다.
@@ -899,7 +906,7 @@ fn apart<R: Runtime>(
     /// 나중에 부른 것이 이겨야 하는 일. 모두 금방 끝나므로 한 스레드에서 부른 차례대로 한다.
     const IN_TURN: [&str; 5] = ["save_tabs", "watch", "set_settings", "set_view", "set_every_view"];
     /// 되돌릴 수 있는 일. 부르는 대로 적어 두어서, 바로 이어서 되돌리면 이것이 끝나기를 기다린다.
-    const UNDOABLE: [&str; 15] = [
+    const UNDOABLE: [&str; 17] = [
         "transfer",
         "send_shelf",
         "paste",
@@ -912,6 +919,8 @@ fn apart<R: Runtime>(
         "new_folder_with",
         "new_file",
         "bundle",
+        "unpack",
+        "pack",
         "tidy",
         "clean",
         "remove_favorite",
@@ -1067,6 +1076,9 @@ fn all<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
         project::forget_builds,
         project::plan_bundle,
         project::bundle,
+        archive::unpack,
+        archive::plan_pack,
+        archive::pack,
         tidy::tidy_look,
         tidy::tidy_details,
         tidy::tidy_same,

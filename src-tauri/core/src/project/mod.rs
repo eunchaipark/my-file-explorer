@@ -6,7 +6,7 @@ mod run;
 mod tools;
 
 pub use build::{Log, Order};
-pub use bundle::{gather, usual_dest, Contents};
+pub use bundle::{gather, Contents};
 
 #[cfg(test)]
 pub use build::tests::Computer;

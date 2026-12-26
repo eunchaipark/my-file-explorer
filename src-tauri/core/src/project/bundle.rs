@@ -3,20 +3,18 @@
 
 use super::{recognize, text, Folder, GRADLE_BUILD, GRADLE_SETTINGS};
 use crate::{
-    error::{AppError, At, ErrorCode, Result},
+    archive::pack::{self, Item, Progress},
+    error::{AppError, Result},
     model::{Amount, BundleExtras, BundlePlan, LeftOut, Project},
     ops::is_partial_name,
-    paths, platform,
+    paths,
 };
 use std::{
     cmp::Reverse,
     collections::BTreeMap,
-    fs::{self, File},
-    io::{self, BufWriter, Read, Write},
+    fs,
     path::{Path, PathBuf},
-    time::SystemTime,
 };
-use zip::{result::ZipError, write::SimpleFileOptions, CompressionMethod, DateTime, System, ZipWriter};
 
 /// (옆에 있어야 하는 파일, 그러면 빼도 되는 것). 빌드하거나 내려받으면 그대로 다시 생긴다.
 const REBUILT: [(&[&str], &[&str]); 7] = [
@@ -74,13 +72,6 @@ const ANYWHERE: [&str; 8] = [
     ".ds_store",
     "thumbs.db",
 ];
-/// 더 줄지 않는 파일. 누르느라 시간을 쓰지 않고 그대로 넣는다.
-const SQUEEZED: [&str; 34] = [
-    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".heic", ".mp4", ".mov", ".mkv", ".webm", ".avi", ".mp3",
-    ".m4a", ".aac", ".ogg", ".flac", ".zip", ".7z", ".rar", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".jar", ".aar",
-    ".apk", ".aab", ".woff", ".woff2", ".docx", ".xlsx", ".pptx",
-];
-
 #[derive(Clone, Copy, PartialEq)]
 enum Part {
     Plain,
@@ -88,22 +79,13 @@ enum Part {
     Secret,
 }
 
-struct Item {
-    path: PathBuf,
-    /// zip 안에서의 경로. 프로젝트 폴더의 이름부터 `/`로 나눠 적는다
-    name: String,
-    part: Part,
-    is_dir: bool,
-    size: u64,
-    modified: Option<SystemTime>,
-}
-
 /// 묶을 수 있는 것 전부
 pub struct Contents {
     pub project: Project,
     /// zip의 이름이자 그 안에 든 맨 위 폴더의 이름
     name: String,
-    items: Vec<Item>,
+    /// 프로젝트 폴더의 이름부터 적은 것들
+    items: Vec<(Part, Item)>,
     left_out: BTreeMap<String, u32>,
     links: u32,
     /// 열 수 없는 폴더
@@ -120,20 +102,14 @@ pub fn gather(dir: &Path, cancelled: &dyn Fn() -> bool) -> Result<Contents> {
     let mut contents =
         Contents { project, items: Vec::new(), left_out: BTreeMap::new(), links: 0, closed: Vec::new(), name };
     let ignored = text(&root.join(".gitignore"));
-    let top = Item {
-        name: contents.name.clone(),
-        part: Part::Plain,
-        is_dir: true,
-        size: 0,
-        modified: root.metadata().and_then(|meta| meta.modified()).ok(),
-        path: root,
-    };
-    contents.walk(top, &ignored, cancelled)?;
+    let modified = root.metadata().and_then(|meta| meta.modified()).ok();
+    let top = Item { name: contents.name.clone(), is_dir: true, size: 0, modified, path: root };
+    contents.walk(Part::Plain, top, &ignored, cancelled)?;
     Ok(contents)
 }
 
 impl Contents {
-    fn walk(&mut self, dir: Item, ignored: &str, cancelled: &dyn Fn() -> bool) -> Result<()> {
+    fn walk(&mut self, part: Part, dir: Item, ignored: &str, cancelled: &dyn Fn() -> bool) -> Result<()> {
         if cancelled() {
             return Err(AppError::cancelled());
         }
@@ -149,8 +125,8 @@ impl Contents {
         let names = inside.iter().map(|(name, _)| name.to_lowercase()).collect();
         let folder = Folder { dir: dir.path.clone(), names };
         let here = if is_top { String::new() } else { folder.text(".gitignore") };
-        let (prefix, part) = (format!("{}/", dir.name), dir.part);
-        self.items.push(dir);
+        let prefix = format!("{}/", dir.name);
+        self.items.push((part, dir));
         for (name, item) in inside {
             let Ok(meta) = item.metadata() else { continue };
             let (path, lower) = (item.path(), name.to_lowercase());
@@ -175,21 +151,19 @@ impl Contents {
             } else {
                 Part::Plain
             };
-            let size = if meta.is_dir() { 0 } else { meta.len() };
-            let name = format!("{prefix}{name}");
-            let item = Item { path, name, part, is_dir: meta.is_dir(), size, modified: meta.modified().ok() };
+            let item = Item::new(path, format!("{prefix}{name}"), &meta);
             if item.is_dir {
-                self.walk(item, ignored, cancelled)?;
+                self.walk(part, item, ignored, cancelled)?;
             } else {
-                self.items.push(item);
+                self.items.push((part, item));
             }
         }
         Ok(())
     }
 
     fn amount(&self, part: Part) -> Amount {
-        let files = self.items.iter().filter(|item| item.part == part && !item.is_dir);
-        files.fold(Amount::default(), |sum, item| Amount { files: sum.files + 1, size: sum.size + item.size })
+        let files = self.items.iter().filter(|(of, item)| *of == part && !item.is_dir);
+        files.fold(Amount::default(), |sum, (_, item)| Amount { files: sum.files + 1, size: sum.size + item.size })
     }
 
     pub fn plan(&self, dest: &Path) -> BundlePlan {
@@ -205,7 +179,7 @@ impl Contents {
             left_out,
             links: self.links,
             git: self.amount(Part::Git),
-            secrets: self.items.iter().filter(|item| item.part == Part::Secret).map(inside).collect(),
+            secrets: self.items.iter().filter(|(of, _)| *of == Part::Secret).map(|(_, item)| inside(item)).collect(),
             secret: self.amount(Part::Secret),
         }
     }
@@ -215,11 +189,12 @@ impl Contents {
     }
 
     fn chosen(&self, extras: BundleExtras) -> impl Iterator<Item = &Item> {
-        self.items.iter().filter(move |item| match item.part {
+        let is_chosen = move |part: Part| match part {
             Part::Plain => true,
             Part::Git => extras.git,
             Part::Secret => extras.secrets,
-        })
+        };
+        self.items.iter().filter(move |(part, _)| is_chosen(*part)).map(|(_, item)| item)
     }
 
     /// 넣을 항목마다의 크기. 진행률을 셀 때 쓴다.
@@ -228,121 +203,9 @@ impl Contents {
     }
 
     /// 새 파일 `to`에 묶는다. 읽지 못한 것이 하나라도 있으면 묶기를 그만두고 읽지 못한 것을 모두 돌려준다.
-    /// `progress`에는 다 넣은 항목 수와 지금 넣는 파일에서 읽은 크기를 알린다. `false`를 받으면 멈춘다.
-    pub fn write(
-        &self,
-        to: &Path,
-        extras: BundleExtras,
-        progress: &mut dyn FnMut(usize, u64) -> bool,
-    ) -> Result<Vec<(PathBuf, AppError)>> {
-        let mut failed: Vec<(PathBuf, AppError)> = self.closed.clone();
-        let mut zip = ZipWriter::new(BufWriter::with_capacity(1 << 20, File::create_new(to).at(to)?));
-        let mut buffer = vec![0; 256 << 10];
-        for (index, item) in self.chosen(extras).enumerate() {
-            if !progress(index, 0) {
-                return Err(AppError::cancelled());
-            }
-            if !failed.is_empty() {
-                // 어차피 버릴 zip이다. 무엇을 더 읽지 못하는지만 마저 본다.
-                if !item.is_dir {
-                    failed.extend(
-                        File::open(&item.path).err().map(|e| (item.path.clone(), AppError::from(e).at(&item.path))),
-                    );
-                }
-                continue;
-            }
-            match add(&mut zip, item, &mut buffer, &mut |read| progress(index, read)) {
-                Ok(()) => {}
-                // 디스크가 빠졌으면 돌아온 다음에 처음부터 다시 한다.
-                Err(Trouble::Source(error)) if error.code != ErrorCode::Disconnected => {
-                    failed.push((item.path.clone(), error.at(&item.path)));
-                }
-                Err(Trouble::Source(error)) => return Err(error.at(&item.path)),
-                Err(Trouble::Zip(error)) => return Err(error.at(to)),
-            }
-        }
-        if failed.is_empty() {
-            let mut file = zip.finish().map_err(broken).at(to)?;
-            file.flush().at(to)?;
-        }
-        Ok(failed)
+    pub fn write(&self, to: &Path, extras: BundleExtras, progress: Progress) -> Result<Vec<(PathBuf, AppError)>> {
+        pack::write(to, self.chosen(extras), self.closed.clone(), None, progress)
     }
-}
-
-/// 넣다가 생긴 문제가 원본을 읽다가 난 것인지, zip에 적다가 난 것인지
-enum Trouble {
-    Source(AppError),
-    Zip(AppError),
-}
-
-impl From<ZipError> for Trouble {
-    fn from(error: ZipError) -> Self {
-        Self::Zip(broken(error))
-    }
-}
-
-fn broken(error: ZipError) -> AppError {
-    match error {
-        ZipError::Io(error) => error.into(),
-        error => AppError::other(error.to_string()),
-    }
-}
-
-fn add(
-    zip: &mut ZipWriter<BufWriter<File>>,
-    item: &Item,
-    buffer: &mut [u8],
-    progress: &mut dyn FnMut(u64) -> bool,
-) -> Result<(), Trouble> {
-    // zip에는 만든 곳의 시각을 그대로 적는다.
-    let time = item.modified.and_then(platform::local_time);
-    let time = time.and_then(|t| {
-        let [month, day, hour, minute, second] = [t[1], t[2], t[3], t[4], t[5]].map(|n| n as u8);
-        DateTime::from_date_and_time(t[0], month, day, hour, minute, second).ok()
-    });
-    let options = SimpleFileOptions::default().last_modified_time(time.unwrap_or_default());
-    if item.is_dir {
-        return Ok(zip.add_directory(item.name.as_str(), options)?);
-    }
-    let mut read = {
-        let mut file = File::open(&item.path).map_err(|error| Trouble::Source(error.into()))?;
-        move |buffer: &mut [u8]| fill(&mut file, buffer).map_err(|error| Trouble::Source(error.into()))
-    };
-    let mut length = read(buffer)?;
-    let name = item.name.to_lowercase();
-    let is_squeezed = SQUEEZED.contains(&paths::split_name(&name, false).1);
-    // Windows에서 묶어도 맥과 Linux에서 바로 실행할 수 있게 스크립트에 실행 표시를 한다.
-    let is_script = buffer[..length].starts_with(b"#!");
-    let options = options
-        .compression_method(if is_squeezed { CompressionMethod::Stored } else { CompressionMethod::Deflated })
-        .unix_permissions(if is_script { 0o755 } else { 0o644 })
-        .system(System::Unix)
-        .large_file(item.size >= u64::from(u32::MAX) / 2);
-    zip.start_file(item.name.as_str(), options)?;
-    let mut done = 0;
-    while length > 0 {
-        zip.write_all(&buffer[..length]).map_err(|error| Trouble::Zip(error.into()))?;
-        done += length as u64;
-        if !progress(done) {
-            return Err(Trouble::Zip(AppError::cancelled()));
-        }
-        length = read(buffer)?;
-    }
-    Ok(())
-}
-
-/// 버퍼를 채울 때까지 읽는다. 덜 찼으면 끝까지 읽은 것이다.
-fn fill(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
-    let mut length = 0;
-    while length < buffer.len() {
-        match file.read(&mut buffer[length..]) {
-            Ok(0) => break,
-            Ok(read) => length += read,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(length)
 }
 
 pub(super) fn is_rebuilt(folder: &Folder, name: &str, is_dir: bool, path: &Path) -> bool {
@@ -416,21 +279,11 @@ fn is_secret(name: &str, path: &Path, size: u64) -> bool {
         }
 }
 
-/// 따로 고르지 않으면 zip을 둘 폴더. 프로젝트 폴더의 옆이 찾기 쉽다.
-/// 디스크의 맨 위에는 관리자만 파일을 만들 수 있기도 해서, 그때는 다운로드 폴더에 둔다.
-pub fn usual_dest(project: &Path, is_writable: &dyn Fn(&Path) -> bool) -> PathBuf {
-    if let Some(beside) = project.parent().filter(|dir| !paths::is_root(dir) && is_writable(dir)) {
-        return beside.to_path_buf();
-    }
-    let downloads = platform::known_folders().into_iter().find(|folder| folder.name == "다운로드");
-    downloads.map_or_else(|| project.to_path_buf(), |folder| PathBuf::from(folder.path))
-}
-
 #[cfg(test)]
 mod tests {
     use super::{super::tests::plant, *};
-    use crate::preview;
-    use std::io::Read;
+    use crate::{error::ErrorCode, platform, preview};
+    use std::{fs::File, io::Read, time::SystemTime};
 
     fn names(contents: &Contents) -> Vec<String> {
         let list = contents.chosen(BundleExtras::default()).filter(|item| !item.is_dir);
@@ -616,15 +469,5 @@ mod tests {
         assert_eq!(failed[0].1.code, ErrorCode::NotFound);
         let stopped = contents.write(&dir.path().join("b.zip"), Default::default(), &mut |index, _| index < 2);
         assert_eq!(stopped.unwrap_err().code, ErrorCode::Cancelled);
-    }
-
-    #[test]
-    fn the_zip_goes_beside_the_project_unless_that_is_not_allowed() {
-        let project = Path::new(if cfg!(windows) { r"D:\일\앱" } else { "/일/앱" });
-        let beside = usual_dest(project, &|_| true);
-        assert_eq!(beside, project.parent().unwrap());
-        assert_ne!(usual_dest(project, &|_| false), beside);
-        let top = project.parent().unwrap();
-        assert_ne!(usual_dest(top, &|_| true), top.parent().unwrap());
     }
 }

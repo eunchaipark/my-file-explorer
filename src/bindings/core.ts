@@ -49,7 +49,11 @@ files: number,
 /**
  * 풀었을 때의 크기
  */
-size: number, };
+size: number, 
+/**
+ * 비밀번호를 알아야 풀 수 있는 파일이 있는지
+ */
+locked: boolean, };
 
 export type ArchiveEntry = { 
 /**
@@ -59,7 +63,7 @@ path: string, isDir: boolean, size: number,
 /**
  * 압축한 곳의 시각. `2024-05-03T14:13:20`
  */
-modified: string | null, };
+modified: string | null, locked: boolean, };
 
 /**
  * 창이 처음 뜰 때 받는 것
@@ -414,6 +418,10 @@ verifying: boolean, conflicts: Array<Conflict>, failures: Array<Failure>,
  */
 results: Array<string>, 
 /**
+ * 압축하거나 풀 때, 다른 곳으로 이어져서 뺀 링크의 수
+ */
+links: number, 
+/**
  * 빌드일 때만 있다
  */
 build: BuildProgress | null, 
@@ -422,7 +430,7 @@ build: BuildProgress | null,
  */
 cleaned: Cleaned | null, };
 
-export type JobKind = "copy" | "move" | "trash" | "delete" | "restore" | "undo" | "redo" | "build" | "bundle" | "tidy" | "clean";
+export type JobKind = "copy" | "move" | "trash" | "delete" | "restore" | "undo" | "redo" | "build" | "bundle" | "unpack" | "pack" | "tidy" | "clean";
 
 export type JobPhase = "preparing" | "needsDecision" | "waiting" | "running" | "paused" | "disconnected" | "diskFull" | "done" | "cancelled";
 
@@ -491,6 +499,19 @@ notes: string, };
  * 정렬과 묶기
  */
 export type Order = { sort: SortKey, descending: boolean, group: SortKey | null, };
+
+/**
+ * 압축하기 창에 미리 적어 둘 것
+ */
+export type PackPlan = { 
+/**
+ * 만들 zip의 이름. 그 폴더에 아직 없는 이름이다
+ */
+name: string, 
+/**
+ * zip을 둘 폴더
+ */
+dest: string, };
 
 /**
  * 사진을 찍을 때 남은 기록

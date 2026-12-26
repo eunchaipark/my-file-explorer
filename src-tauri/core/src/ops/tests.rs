@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::{
+    archive::tests::{raw, zip_of, Raw},
     clean::{tests::age, Scan},
     error::ErrorCode,
     model::{
@@ -14,6 +15,7 @@ use crate::{
     paths,
     platform::{self, DataPlaces, OffLimits},
     project::{Computer, Order},
+    secret::Secret,
     store::Store,
     tidy::Steps,
     watch::DirWatcher,
@@ -564,6 +566,10 @@ fn many_files_are_handled_in_time() {
     time("휴지통으로", &|| drop(lab.done(lab.engine.trash("main", files.clone()))));
     time("휴지통에서 되돌리기", &|| lab.undo());
     time("휴지통 읽기", &|| drop(platform::trash_entries().unwrap()));
+    time("압축하기", &|| drop(lab.done(pack(&lab, &["C/가"], "가.zip"))));
+    time("압축 풀기", &|| drop(lab.done(unpack(&lab, &["D/가.zip"], "E"))));
+    assert_eq!(lab.tree("E").len(), MANY + 1);
+    time("푼 것 되돌리기", &|| lab.undo());
 }
 
 #[test]
@@ -1296,6 +1302,240 @@ fn a_stopped_zip_leaves_nothing() {
     fs::remove_file(lab.path("C/shop/package.json")).unwrap();
     let job = lab.engine.wait(bundle());
     assert_eq!(job.failures[0].error.code, ErrorCode::Unsupported);
+}
+
+// ── 압축 ──────────────────────────────────────────────────────
+
+fn unpack(lab: &Lab, zips: &[&str], to: &str) -> u64 {
+    let of = |zip: &&str| Unpack::new(lab.path(zip), lab.path(to), &[]).unwrap();
+    lab.engine.unpack("main", zips.iter().map(of).collect())
+}
+
+fn pack(lab: &Lab, items: &[&str], name: &str) -> u64 {
+    let items = items.iter().map(|item| lab.path(item)).collect();
+    lab.engine.pack("main", Pack { items, dest: lab.path("D"), name: name.into(), password: None })
+}
+
+fn put_zip(lab: &Lab, path: &str, items: &[Raw]) {
+    lab.write(path, "");
+    fs::write(lab.path(path), zip_of(items)).unwrap();
+}
+
+#[test]
+fn a_zip_is_unpacked_without_scattering_or_covering() {
+    let lab = Lab::new();
+    lab.write("C/자료/전에 있던 것.txt", "그대로");
+    lab.write("C/하나.txt", "그대로");
+    put_zip(&lab, "C/폴더째.zip", &[raw("자료/", ""), raw("자료/안/깊은 글.txt", "글"), raw("자료/표.csv", "1,2")]);
+    put_zip(&lab, "C/자료.zip", &[raw("a.txt", "a"), raw("b.txt", "b")]);
+    put_zip(&lab, "C/한 개.zip", &[raw("하나.txt", "새것")]);
+    let job = lab.done(unpack(&lab, &["C/폴더째.zip", "C/자료.zip", "C/한 개.zip"], "C"));
+    let made = ["C/자료 (2)", "C/자료 (3)", "C/하나 (2).txt"].map(|path| paths::display(&lab.path(path)));
+    assert_eq!(job.results, made);
+    assert_eq!((job.kind, job.files_done, job.files_total), (JobKind::Unpack, 5, 5));
+    assert_eq!(lab.tree("C/자료 (2)"), ["안/", "안/깊은 글.txt", "표.csv"]);
+    assert_eq!(lab.tree("C/자료 (3)"), ["a.txt", "b.txt"]);
+    assert_eq!(lab.read("C/하나 (2).txt").unwrap(), "새것");
+    assert_eq!(lab.read("C/하나.txt").unwrap(), "그대로");
+    assert_eq!(lab.tree("C/자료"), ["전에 있던 것.txt"]);
+    // 압축한 날의 날짜가 그대로 남는다.
+    let modified = lab.path("C/자료 (2)/표.csv").metadata().unwrap().modified().unwrap();
+    assert_eq!(platform::local_time(modified), Some([2024, 5, 3, 14, 13, 20]));
+    if platform::on_wine() {
+        return;
+    }
+    lab.undo();
+    assert_eq!(lab.tree("C"), ["자료.zip", "자료/", "자료/전에 있던 것.txt", "폴더째.zip", "하나.txt", "한 개.zip"]);
+}
+
+#[test]
+fn what_cannot_be_unpacked_is_told_and_tried_again() {
+    let lab = Lab::new();
+    let good = [raw("일/하나.txt", "처음 것"), raw("일/안/둘.txt", "다음 것"), raw("../밖.txt", "x")];
+    put_zip(&lab, "C/일.zip", &good);
+    let whole = fs::read(lab.path("C/일.zip")).unwrap();
+    let mut broken = whole.clone();
+    let at = broken.windows(9).position(|part| part == "다음 것".as_bytes().split_at(9).0).unwrap();
+    broken[at] ^= 0x55;
+    fs::write(lab.path("C/일.zip"), broken).unwrap();
+    lab.write("C/아닌 것.zip", "zip이 아니다");
+    let id = unpack(&lab, &["C/아닌 것.zip", "C/일.zip"], "D");
+    let job = lab.engine.wait(id);
+    let failed: Vec<_> = job.failures.iter().map(|failure| failure.name.as_str()).collect();
+    assert_eq!(failed, ["아닌 것.zip", "../밖.txt", "둘.txt"]);
+    assert_eq!(job.failures[2].path, paths::display(&lab.path("D/일/안/둘.txt")));
+    assert_eq!(lab.tree("D"), ["일/", "일/안/", "일/하나.txt"]);
+    // 다시 받은 다음 다시 시도하면 풀던 자리에 마저 푼다.
+    fs::write(lab.path("C/일.zip"), &whole).unwrap();
+    put_zip(&lab, "C/아닌 것.zip", &[raw("맞는 것.txt", "맞다")]);
+    let again = lab.engine.retry(id).unwrap();
+    let job = lab.done(again);
+    assert_eq!(job.results, [paths::display(&lab.path("D/맞는 것.txt"))]);
+    assert_eq!(lab.tree("D"), ["맞는 것.txt", "일/", "일/안/", "일/안/둘.txt", "일/하나.txt"]);
+    assert_eq!(lab.read("D/일/안/둘.txt").unwrap(), "다음 것");
+}
+
+#[test]
+fn nothing_useful_in_a_zip_leaves_nothing() {
+    let lab = Lab::new();
+    put_zip(&lab, "C/빈 것.zip", &[]);
+    put_zip(&lab, "C/밖.zip", &[raw("../a.txt", "x")]);
+    put_zip(&lab, "C/못 읽는 것.zip", &[Raw { method: 97, ..raw("일/a.wav", "x") }]);
+    let job = lab.engine.wait(unpack(&lab, &["C/빈 것.zip", "C/밖.zip", "C/못 읽는 것.zip"], "D"));
+    assert_eq!(job.failures.len(), 3);
+    assert_eq!(job.failures[0].error.message, "비어 있는 압축 파일입니다");
+    assert!(job.results.is_empty() && lab.tree("D").is_empty());
+    let link = Raw { made_by: 3, mode: 0o120_777, ..raw("일/바로 가는 곳", "/etc") };
+    put_zip(&lab, "C/링크.zip", &[raw("일/a.txt", "x"), link]);
+    let job = lab.done(unpack(&lab, &["C/링크.zip"], "D"));
+    assert_eq!((job.links, lab.tree("D")), (1, vec!["일/".to_string(), "일/a.txt".to_string()]));
+}
+
+#[test]
+fn names_that_collide_inside_a_zip_are_kept_apart() {
+    let lab = Lab::new();
+    let items =
+        [raw("일/a", "파일"), raw("일/a/b.txt", "폴더 안"), raw("일/what?.txt", "하나"), raw("일/what*.txt", "둘")];
+    put_zip(&lab, "C/일.zip", &items);
+    lab.done(unpack(&lab, &["C/일.zip"], "D"));
+    assert_eq!(lab.tree("D/일"), ["a", "a (2)/", "a (2)/b.txt", "what_ (2).txt", "what_.txt"]);
+    // Windows에서는 대문자와 소문자만 다른 이름이 같은 파일이다.
+    if cfg!(windows) {
+        put_zip(
+            &lab,
+            "C/둘.zip",
+            &[raw("둘/Aa.txt", "1"), raw("둘/aA.txt", "2"), raw("둘/폴더X/1", ""), raw("둘/폴더x/2", "")],
+        );
+        lab.done(unpack(&lab, &["C/둘.zip"], "D"));
+        assert_eq!(lab.tree("D/둘"), ["Aa.txt", "aA (2).txt", "폴더X/", "폴더X/1", "폴더X/2"]);
+    }
+}
+
+#[test]
+fn a_locked_zip_opens_only_with_its_password() {
+    let lab = Lab::new();
+    lab.write("C/견적/견적서.txt", "3,000원");
+    let password = Secret::new("비밀 1!");
+    let order = Pack {
+        items: vec![lab.path("C/견적")],
+        dest: lab.path("D"),
+        name: "견적.zip".into(),
+        password: Some(password.clone()),
+    };
+    lab.done(lab.engine.pack("main", order));
+    let open = |secrets: &[Secret]| Unpack::new(lab.path("D/견적.zip"), lab.path("E"), secrets);
+    let error = open(&[]).err().unwrap();
+    assert_eq!((error.code, &error.path), (ErrorCode::Locked, &Some(paths::display(&lab.path("D/견적.zip")))));
+    let wrong = open(&[Secret::new("비밀")]).err().unwrap();
+    assert_eq!((wrong.code, wrong.path), (ErrorCode::Locked, Some(paths::display(&lab.path("D/견적.zip")))));
+    assert_ne!(wrong.message, error.message);
+    lab.done(lab.engine.unpack("main", vec![open(&[Secret::new("비밀"), password]).unwrap()]));
+    assert_eq!(lab.read("E/견적/견적서.txt").unwrap(), "3,000원");
+}
+
+#[test]
+fn a_stopped_unpacking_leaves_nothing() {
+    let lab = Lab::new();
+    big(&lab, "C/일/강의.mp4");
+    lab.write("C/일/a.txt", "작은 것");
+    lab.done(pack(&lab, &["C/일"], "일.zip"));
+    put_zip(&lab, "D/먼저.zip", &[raw("먼저/안/a.txt", "x"), raw("먼저/b.txt", "x")]);
+    let before = lab.tree("D");
+    let id = unpack(&lab, &["D/먼저.zip", "D/일.zip"], "D");
+    lab.until(id, "풀기", |j| j.phase == JobPhase::Running && j.progress > 0.01);
+    lab.engine.pause(id, true);
+    lab.until(id, "멈춤", |j| j.phase == JobPhase::Paused);
+    assert!(lab.path("D/먼저/안/a.txt").exists() && !lab.path("D/일/강의.mp4").exists());
+    lab.engine.cancel(id);
+    assert_eq!(lab.engine.wait(id).phase, JobPhase::Cancelled);
+    assert_eq!(lab.tree("D"), before);
+    // 이어서 다시 풀면 온전하다.
+    lab.done(unpack(&lab, &["D/일.zip"], "E"));
+    assert!(fs::read(lab.path("E/일/강의.mp4")).unwrap() == fs::read(lab.path("C/일/강의.mp4")).unwrap());
+}
+
+#[test]
+fn unpacking_waits_for_a_disk_that_was_pulled_out() {
+    let lab = Lab::new();
+    big(&lab, "C/일/강의.mp4");
+    lab.done(pack(&lab, &["C/일"], "일.zip"));
+    let id = unpack(&lab, &["D/일.zip"], "E");
+    lab.until(id, "풀기", |j| j.phase == JobPhase::Running && j.progress > 0.01);
+    lab.engine.pause(id, true);
+    lab.until(id, "멈춤", |j| j.phase == JobPhase::Paused);
+    // Windows는 열어 둔 파일이 있는 폴더의 이름을 바꾸지 못하게 한다.
+    if fs::rename(lab.path("E"), lab.path("치워 둔 것")).is_err() {
+        lab.engine.cancel(id);
+        return;
+    }
+    lab.engine.pause(id, false);
+    lab.until(id, "끊김", |j| j.phase == JobPhase::Disconnected);
+    fs::rename(lab.path("치워 둔 것"), lab.path("E")).unwrap();
+    lab.done(id);
+    assert_eq!(lab.tree("E"), ["일/", "일/강의.mp4"]);
+    assert!(fs::read(lab.path("E/일/강의.mp4")).unwrap() == fs::read(lab.path("C/일/강의.mp4")).unwrap());
+}
+
+#[test]
+fn a_zip_too_big_for_the_disk_does_not_start() {
+    let lab = Lab::new();
+    let items: Vec<_> =
+        (0..2000).map(|n| Raw { claims: Some(u32::MAX - 1), ..raw(format!("일/{n}.bin"), "x") }).collect();
+    put_zip(&lab, "C/일.zip", &items);
+    let id = unpack(&lab, &["C/일.zip"], "D");
+    lab.until(id, "자리 기다림", |j| j.phase == JobPhase::DiskFull);
+    assert!(lab.tree("D").is_empty());
+    lab.engine.cancel(id);
+    assert_eq!(lab.engine.wait(id).phase, JobPhase::Cancelled);
+    assert!(lab.tree("D").is_empty());
+}
+
+#[test]
+fn chosen_things_become_one_zip() {
+    let lab = Lab::new();
+    lab.write("C/일/글.txt", "글");
+    lab.write("C/일/.숨긴 것", "x");
+    lab.write("C/메모.txt", "메모");
+    lab.write("D/일.zip", "먼저 있던 파일");
+    let job = lab.done(pack(&lab, &["C/일", "C/메모.txt"], "일.zip"));
+    assert_eq!((job.kind, job.results), (JobKind::Pack, vec![paths::display(&lab.path("D/일 (2).zip"))]));
+    lab.done(unpack(&lab, &["D/일 (2).zip"], "E"));
+    assert_eq!(lab.tree("E/일 (2)"), ["메모.txt", "일/", "일/.숨긴 것", "일/글.txt"]);
+    // 읽을 수 없는 것이 있으면 빠진 채로 만들지 않는다.
+    fs::rename(lab.path("C/메모.txt"), lab.path("C/잠깐.txt")).unwrap();
+    let id = pack(&lab, &["C/일", "C/메모.txt"], "둘.zip");
+    let job = lab.engine.wait(id);
+    assert_eq!(job.failures.iter().map(|failure| failure.name.as_str()).collect::<Vec<_>>(), ["메모.txt"]);
+    assert!(!lab.path("D/둘.zip").exists());
+    fs::rename(lab.path("C/잠깐.txt"), lab.path("C/메모.txt")).unwrap();
+    lab.done(lab.engine.retry(id).unwrap());
+    assert!(lab.path("D/둘.zip").exists());
+    if platform::on_wine() {
+        return;
+    }
+    lab.undo();
+    assert_eq!(lab.tree("D"), ["일 (2).zip", "일.zip"]);
+    assert_eq!(lab.read("D/일.zip").unwrap(), "먼저 있던 파일");
+}
+
+/// 인터넷에서 받은 zip에서 푼 파일도 받은 파일로 여겨야, Windows와 오피스가 열기 전에 조심한다.
+#[cfg(windows)]
+#[test]
+fn unpacked_files_keep_the_mark_of_the_internet() {
+    let lab = Lab::new();
+    put_zip(&lab, "C/받은 것.zip", &[raw("일/a.exe", "x"), raw("일/b.docx", "x")]);
+    if platform::set_origin(&lab.path("C/받은 것.zip"), 3).is_err() || platform::on_wine() {
+        return;
+    }
+    lab.done(unpack(&lab, &["C/받은 것.zip"], "D"));
+    for name in ["D/일/a.exe", "D/일/b.docx"] {
+        assert!(platform::is_downloaded(&lab.path(name)));
+        let modified = lab.path(name).metadata().unwrap().modified().unwrap();
+        assert_eq!(platform::local_time(modified), Some([2024, 5, 3, 14, 13, 20]));
+    }
+    put_zip(&lab, "C/내 것.zip", &[raw("내 것.txt", "x")]);
+    lab.done(unpack(&lab, &["C/내 것.zip"], "D"));
+    assert!(!platform::is_downloaded(&lab.path("D/내 것.txt")));
 }
 
 #[test]

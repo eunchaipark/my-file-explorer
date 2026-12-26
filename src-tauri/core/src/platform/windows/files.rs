@@ -300,6 +300,13 @@ fn set_times(path: &Path, times: FileTimes) -> io::Result<()> {
     open.open(exact(path).to_os_string())?.set_times(times)
 }
 
+/// 이 폴더에 파일을 만들 수 있는지. 만들어 보지 않고 권한만 묻는다.
+pub fn can_add(dir: &Path) -> io::Result<()> {
+    let mut open = OpenOptions::new();
+    open.access_mode(FILE_ADD_FILE.0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0);
+    open.open(exact(dir).to_os_string()).map(drop)
+}
+
 /// 파일을 열어 두고 있는 프로그램의 이름
 pub fn programs_using(files: &[&Path]) -> Vec<String> {
     let names: Vec<HSTRING> = files.iter().map(|p| super::shell_path(p)).collect();

@@ -1,11 +1,13 @@
 //! 프로젝트 폴더에서 쓰는 명령. 화면은 폴더와 만들 것만 고르고, 무엇을 실행할지는 핵심이 정한다.
 
-use crate::commands::{change, reach, Shared};
+use crate::commands::{change, change_in, reach, Shared};
 use explorer_core::{
+    archive::pack::usual_dest,
     connections::Peek,
     error::{AppError, Result},
     listing::to_path,
     model::{BuildGoal, BuildLog, BuildPlan, BundleExtras, BundlePlan, Project},
+    paths,
     project::{self, Order},
 };
 use std::path::Path;
@@ -69,9 +71,8 @@ pub fn forget_builds(app: Shared) -> Result<()> {
 pub fn plan_bundle<R: Runtime>(window: WebviewWindow<R>, app: Shared, id: u64, path: String) -> Result<BundlePlan> {
     let (dir, task) = (reach(&app, &path)?, app.task(window.label(), id));
     let contents = project::gather(&dir, &|| task.cancelled())?;
-    let dest =
-        project::usual_dest(Path::new(&contents.project.path), &|dir| app.connections.check_writable(dir).is_ok());
-    Ok(contents.plan(&dest))
+    let is_open = |dir: &Path| change_in(&app, &paths::display(dir)).is_ok();
+    Ok(contents.plan(&usual_dest(Path::new(&contents.project.path), &is_open)))
 }
 
 #[tauri::command]

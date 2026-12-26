@@ -21,7 +21,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command},
     sync::atomic::{AtomicBool, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 pub const NAME: &str = "other";
@@ -363,6 +363,15 @@ pub fn set_modified(path: &Path, at: SystemTime) -> io::Result<()> {
     File::open(path)?.set_modified(at)
 }
 
+/// 이 폴더에 파일을 만들 수 있는지. 만들어 보지 않고 묻기만 한다.
+pub fn can_add(dir: &Path) -> io::Result<()> {
+    let dir = CString::new(dir.as_os_str().as_bytes())?;
+    match unsafe { libc::access(dir.as_ptr(), libc::W_OK | libc::X_OK) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
 pub fn trash_code(_code: i32) -> ErrorCode {
     ErrorCode::Other
 }
@@ -662,6 +671,25 @@ pub fn vars_now() -> HashMap<String, String> {
 /// 인터넷에서 받았다는 표시는 Windows에만 있다.
 pub fn is_downloaded(_file: &Path) -> bool {
     false
+}
+
+/// 인터넷에서 받은 파일이라는 표시
+pub fn origin(_file: &Path) -> Option<u8> {
+    None
+}
+
+pub fn set_origin(_file: &Path, _origin: u8) -> io::Result<()> {
+    Ok(())
+}
+
+/// 이 컴퓨터의 시각으로 적힌 때
+pub fn from_local(parts: [u16; 6]) -> Option<SystemTime> {
+    let [year, month, day, hour, minute, second] = parts.map(i32::from);
+    let mut local = unsafe { std::mem::zeroed::<libc::tm>() };
+    (local.tm_year, local.tm_mon, local.tm_mday) = (year - 1900, month - 1, day);
+    (local.tm_hour, local.tm_min, local.tm_sec, local.tm_isdst) = (hour, minute, second, -1);
+    let seconds = u64::try_from(unsafe { libc::mktime(&mut local) }).ok()?;
+    UNIX_EPOCH.checked_add(Duration::from_secs(seconds))
 }
 
 /// 이 컴퓨터의 시각. 연, 월, 일, 시, 분, 초

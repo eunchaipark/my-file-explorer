@@ -124,6 +124,45 @@ pub fn split_name(name: &str, is_dir: bool) -> (&str, &str) {
     }
 }
 
+/// Windows가 이름에 쓰지 못하게 하는 글자인지
+fn is_forbidden(c: char) -> bool {
+    matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control()
+}
+
+/// `CON.txt`처럼 Windows가 장치를 부를 때 쓰는 이름인지
+fn is_device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end().to_ascii_uppercase();
+    let numbered = |prefix: &str| {
+        let mut rest = stem.strip_prefix(prefix).unwrap_or_default().chars();
+        matches!((rest.next(), rest.next()), (Some('1'..='9' | '¹' | '²' | '³'), None))
+    };
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered("COM") || numbered("LPT")
+}
+
+/// 다른 컴퓨터에서 온 이름을 Windows에서 쓸 수 있게 고친다. 이미 쓸 수 있는 이름은 그대로 둔다.
+pub fn usable_name(name: &str) -> String {
+    /// 뒤에 번호가 붙을 자리를 남겨 둔다.
+    const LONGEST: usize = 240;
+    let length = |text: &str| text.encode_utf16().count();
+    let clean: String = name.chars().map(|c| if is_forbidden(c) { '_' } else { c }).collect();
+    let mut clean = clean.trim_end_matches(['.', ' ']).to_string();
+    if length(&clean) > LONGEST {
+        let (stem, ext) = split_name(&clean, false);
+        let ext = if length(ext) <= 20 { ext } else { "" };
+        let mut room = LONGEST - length(ext);
+        let fits = |c: &char| room.checked_sub(c.len_utf16()).map(|left| room = left).is_some();
+        let short: String = stem.chars().take_while(fits).collect();
+        clean = format!("{}{ext}", short.trim_end_matches(['.', ' ']));
+    }
+    if clean.trim().is_empty() {
+        return "_".to_string();
+    }
+    if is_device(&clean) {
+        clean.insert(0, '_');
+    }
+    clean
+}
+
 /// Windows에서 쓸 수 있는 이름인지. 다른 운영체제에서도 같은 규칙을 쓴다.
 pub fn validate_name(name: &str) -> Result<()> {
     let bad = |message: &str| Err(AppError::new(ErrorCode::InvalidName, message));
@@ -133,7 +172,7 @@ pub fn validate_name(name: &str) -> Result<()> {
     if name == "." || name == ".." {
         return bad("쓸 수 없는 이름입니다");
     }
-    if name.chars().any(|c| matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control()) {
+    if name.chars().any(is_forbidden) {
         return bad("이름에 \\ / : * ? \" < > | 문자는 쓸 수 없습니다");
     }
     if name.ends_with(['.', ' ']) {
@@ -142,11 +181,7 @@ pub fn validate_name(name: &str) -> Result<()> {
     if name.encode_utf16().count() > 255 {
         return bad("이름이 너무 깁니다");
     }
-    let stem = name.split('.').next().unwrap_or(name).trim_end().to_ascii_uppercase();
-    let numbered = |prefix: &str| {
-        stem.strip_prefix(prefix).is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit() && n != "0")
-    };
-    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered("COM") || numbered("LPT") {
+    if is_device(name) {
         return bad("Windows가 쓰는 이름이라 사용할 수 없습니다");
     }
     Ok(())
@@ -183,6 +218,33 @@ mod tests {
         assert_eq!(split_name("a.tar.gz", false), ("a.tar", ".gz"));
         assert_eq!(split_name(".gitignore", false), (".gitignore", ""));
         assert_eq!(split_name("v1.2", true), ("v1.2", ""));
+    }
+
+    #[test]
+    fn any_name_can_be_made_usable() {
+        let long = |ext: &str| format!("{}{ext}", "가".repeat(300));
+        for (from, to) in [
+            ("기획안.docx", "기획안.docx".to_string()),
+            (".gitignore", ".gitignore".to_string()),
+            (" 앞의 빈칸.txt", " 앞의 빈칸.txt".to_string()),
+            ("회의: 1차?.txt", "회의_ 1차_.txt".to_string()),
+            ("a/b\\c", "a_b_c".to_string()),
+            ("탭\t줄\n.txt", "탭_줄_.txt".to_string()),
+            ("끝... ", "끝".to_string()),
+            ("CON.txt", "_CON.txt".to_string()),
+            ("com1", "_com1".to_string()),
+            ("", "_".to_string()),
+            ("...", "_".to_string()),
+            ("   ", "_".to_string()),
+            (&long(".docx"), format!("{}.docx", "가".repeat(235))),
+            (&long(&format!(".{}", "x".repeat(40))), "가".repeat(240)),
+            (&format!("{}.txt", "😀".repeat(200)), format!("{}.txt", "😀".repeat(118))),
+        ] {
+            let usable = usable_name(from);
+            assert_eq!(usable, to, "{from:?}");
+            assert!(validate_name(&usable).is_ok(), "{from:?}");
+            assert_eq!(usable_name(&usable), usable, "{from:?}");
+        }
     }
 
     #[test]

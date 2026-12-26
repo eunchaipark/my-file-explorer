@@ -1,6 +1,7 @@
 //! 화면(창)과 핵심을 잇는다. 파일을 다루는 코드는 모두 `explorer-core`에 있다.
 
 mod app;
+mod archive;
 mod clean;
 mod commands;
 mod preview;

@@ -3,6 +3,7 @@
 //! 작업 하나가 스레드 하나다. 창을 닫아도 계속되고, 어느 창에서나 같은 상태를 본다.
 
 use super::{
+    archive::{Pack, Unpack},
     history::{Action, History, Step},
     plan::{Item, Mode, Node, NodeKind, Pair, Plan, Planner, Target},
     shelf::{Held, Shelf},
@@ -19,7 +20,7 @@ use crate::{
     },
     paths,
     platform::{self, Elevated},
-    project::{self, Log, Order},
+    project::{Log, Order},
     store::{now_ms, Store},
     survey::{self, Surveys},
     tidy::Steps,
@@ -82,6 +83,8 @@ pub(super) enum Spec {
         dest: PathBuf,
         extras: BundleExtras,
     },
+    Unpack(Vec<Unpack>),
+    Pack(Pack),
     Tidy(Arc<Steps>),
     Clean(Arc<Scan>, Vec<u32>),
 }
@@ -97,6 +100,8 @@ impl Spec {
             Spec::Apply(..) => JobKind::Undo,
             Spec::Build(_) => JobKind::Build,
             Spec::Bundle { .. } => JobKind::Bundle,
+            Spec::Unpack(_) => JobKind::Unpack,
+            Spec::Pack(_) => JobKind::Pack,
             Spec::Tidy(_) => JobKind::Tidy,
             Spec::Clean(..) => JobKind::Clean,
         }
@@ -107,6 +112,8 @@ impl Spec {
         match self {
             Spec::Transfer(_, pairs) => routes(pairs),
             Spec::Bundle { project, dest, .. } => vec![project.clone(), dest.clone()],
+            Spec::Unpack(list) => list.iter().flat_map(|one| [one.zip.clone(), one.dest.clone()]).collect(),
+            Spec::Pack(order) => order.items.iter().chain([&order.dest]).cloned().collect(),
             _ => self.changed(),
         }
     }
@@ -121,6 +128,8 @@ impl Spec {
             Spec::Apply(step, pairs) => step_paths(step).into_iter().chain(routes(pairs)).collect(),
             Spec::Build(order) => vec![order.folder.clone()],
             Spec::Bundle { dest, .. } => vec![dest.clone()],
+            Spec::Unpack(list) => list.iter().map(|one| one.dest.clone()).collect(),
+            Spec::Pack(order) => vec![order.dest.clone()],
             Spec::Tidy(steps) => vec![steps.root.clone()],
             Spec::Clean(scan, _) => vec![scan.root().to_path_buf()],
         }
@@ -182,8 +191,8 @@ pub(super) struct Job {
     retry: Mutex<Vec<Pair>>,
     /// 되돌리는 일에서 아직 되돌리지 못한 것
     undone: Mutex<Vec<Action>>,
-    /// 폴더 정리에서 다시 시도할 것
-    pub again: Mutex<Option<Arc<Steps>>>,
+    /// 폴더 정리와 압축 풀기에서 다시 시도할 것
+    pub again: Mutex<Option<Spec>>,
     /// 모아 둔 것에서 꺼내 온 것. 다 가져가지 못하면 돌려준다
     shelved: Vec<Held>,
     /// 그만두었을 때 아직 가져오지 않은 것
@@ -390,9 +399,9 @@ impl Engine {
             Spec::Transfer(mode, _) => Some(Spec::Transfer(*mode, pairs)),
             Spec::Trash(_) => Some(Spec::Trash(failed)),
             Spec::Delete(_) => Some(Spec::Delete(failed)),
-            Spec::Tidy(_) => job.again.lock().take().map(Spec::Tidy),
+            Spec::Tidy(_) | Spec::Unpack(_) => job.again.lock().take(),
             // 이미 지운 것과 휴지통에서 이미 꺼낸 것은 번호가 있어도 듣지 않는다.
-            Spec::Bundle { .. } | Spec::Clean(..) | Spec::Restore(_) => Some(job.spec.clone()),
+            Spec::Bundle { .. } | Spec::Pack(_) | Spec::Clean(..) | Spec::Restore(_) => Some(job.spec.clone()),
             Spec::Apply(step, _) => {
                 let actions = std::mem::take(&mut *job.undone.lock());
                 Some(Spec::Apply(Step { actions, ..step.clone() }, pairs))
@@ -439,6 +448,8 @@ impl Engine {
             | Spec::Apply(..)
             | Spec::Build(_)
             | Spec::Bundle { .. }
+            | Spec::Unpack(_)
+            | Spec::Pack(_)
             | Spec::Tidy(_)
             | Spec::Clean(..) => return Err(AppError::unsupported("다시 시도할 수 없는 일입니다")),
         }
@@ -507,6 +518,16 @@ impl Engine {
         self.launch(window, kind, spec, Vec::new())
     }
 
+    fn volumes_of<'a>(&self, paths: impl Iterator<Item = &'a PathBuf>) -> Vec<Volume> {
+        let mut volumes = Vec::new();
+        for volume in paths.map(|path| self.volumes.of(path)) {
+            if !volumes.contains(&volume) {
+                volumes.push(volume);
+            }
+        }
+        volumes
+    }
+
     fn launch(self: &Arc<Self>, window: &str, kind: JobKind, spec: Spec, shelved: Vec<Held>) -> u64 {
         let id = self.number();
         let mut volumes: Vec<Volume> = Vec::new();
@@ -539,6 +560,16 @@ impl Engine {
                 dest = Some(paths::display(to));
                 volumes = vec![self.volumes.of(project), self.volumes.of(to)];
                 (1, Some(paths::file_name(project)))
+            }
+            Spec::Unpack(list) => {
+                dest = list.first().map(|one| paths::display(&one.dest));
+                volumes = self.volumes_of(list.iter().flat_map(|one| [&one.zip, &one.dest]));
+                (list.len(), list.first().map(|one| paths::file_name(&one.zip)))
+            }
+            Spec::Pack(order) => {
+                dest = Some(paths::display(&order.dest));
+                volumes = self.volumes_of(order.items.iter().chain([&order.dest]));
+                (order.items.len(), order.items.first().map(|item| paths::file_name(item)))
             }
             Spec::Tidy(steps) => {
                 volumes.push(self.volumes.of(&steps.root));
@@ -576,6 +607,7 @@ impl Engine {
             conflicts: Vec::new(),
             failures: Vec::new(),
             results: Vec::new(),
+            links: 0,
             build,
             cleaned: None,
         };
@@ -915,6 +947,8 @@ impl Engine {
             Spec::Apply(step, pairs) => self.run_apply(job, step, pairs, actions),
             Spec::Build(order) => self.run_build(job, order),
             Spec::Bundle { project, dest, extras } => self.run_bundle(job, project, dest, *extras, actions),
+            Spec::Unpack(list) => self.run_unpack(job, list, actions),
+            Spec::Pack(order) => self.run_pack(job, order, actions),
             Spec::Tidy(steps) => self.run_tidy(job, steps, actions),
             Spec::Clean(scan, ids) => self.run_clean(job, scan, ids, actions),
         }
@@ -1037,8 +1071,12 @@ impl Engine {
     }
 
     pub(super) fn fail(&self, job: &Job, path: &Path, error: AppError) {
-        let error = who_uses(path, error);
-        job.view.lock().failures.push(Failure { path: paths::display(path), name: paths::file_name(path), error });
+        self.fail_as(job, path, paths::file_name(path), who_uses(path, error));
+    }
+
+    /// 파일의 이름과 다른 이름으로 알린다.
+    pub(super) fn fail_as(&self, job: &Job, path: &Path, name: String, error: AppError) {
+        job.view.lock().failures.push(Failure { path: paths::display(path), name, error });
         self.publish_soon();
     }
 
@@ -1065,7 +1103,7 @@ impl Engine {
         }
     }
 
-    fn cancelled(&self, job: &Job) -> bool {
+    pub(super) fn cancelled(&self, job: &Job) -> bool {
         job.control.lock().cancelled
     }
 
@@ -1123,7 +1161,7 @@ impl Engine {
     }
 
     /// 같은 디스크를 쓰는 앞선 작업이 끝나기를 기다린다. 멈춰 둔 작업은 길을 막지 않는다.
-    fn wait_turn(&self, job: &Arc<Job>) -> Result<(), Flow> {
+    pub(super) fn wait_turn(&self, job: &Arc<Job>) -> Result<(), Flow> {
         let ticket = self.tickets.fetch_add(1, Ordering::Relaxed);
         job.ticket.store(ticket, Ordering::Release);
         loop {
@@ -1671,53 +1709,6 @@ impl Engine {
         Ok(())
     }
 
-    fn run_bundle(
-        &self,
-        job: &Arc<Job>,
-        project: &Path,
-        dest: &Path,
-        extras: BundleExtras,
-        actions: &mut Vec<Action>,
-    ) -> Result<(), Flow> {
-        let contents = match project::gather(project, &|| self.cancelled(job)) {
-            Ok(contents) => contents,
-            Err(error) if error.code == ErrorCode::Cancelled => return Err(Flow::Cancelled),
-            Err(error) => {
-                self.fail(job, project, error);
-                return Ok(());
-            }
-        };
-        // 항목마다, 그것을 넣기 시작할 때까지 끝난 몫
-        let (mut starts, mut total) = (Vec::new(), 0);
-        for size in contents.sizes(extras) {
-            starts.push(total);
-            total += PER_FILE + size;
-        }
-        self.expect(job, starts.len() as u64, total);
-        self.wait_turn(job)?;
-        let made = self.persist(job, || {
-            let mut failed = Vec::new();
-            let made = transfer::create_file(dest, &contents.file_name(), |to| {
-                failed = contents.write(to, extras, &mut |index, read| {
-                    job.view.lock().files_done = index as u64;
-                    self.progress(job, starts[index] + read);
-                    self.checkpoint(job).is_ok()
-                })?;
-                Ok(failed.is_empty())
-            })?;
-            Ok((made, failed))
-        });
-        match made {
-            Ok((made, failed)) => {
-                failed.into_iter().for_each(|(path, error)| self.fail(job, &path, error));
-                actions.extend(made.map(Action::Created));
-            }
-            Err(Flow::Failed(error)) => self.fail(job, dest, error),
-            Err(flow) => return Err(flow),
-        }
-        Ok(())
-    }
-
     fn begin(&self, job: &Job, total: u64) {
         self.expect(job, total, total);
         self.phase(job, JobPhase::Running);
@@ -1759,6 +1750,8 @@ fn label(kind: JobKind) -> &'static str {
         JobKind::Redo => "다시 실행",
         JobKind::Build => "앱 만들기",
         JobKind::Bundle => "묶기",
+        JobKind::Unpack => "압축 풀기",
+        JobKind::Pack => "압축하기",
         JobKind::Tidy => "폴더 정리",
         JobKind::Clean => "디스크 정리",
     }

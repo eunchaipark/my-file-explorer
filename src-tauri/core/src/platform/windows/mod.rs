@@ -21,12 +21,12 @@ pub use clipboard::{
 };
 pub use disks::{disk_signature, disks, is_connected, is_ejectable, is_far, responds, volume_alive, volume_of};
 pub use files::{
-    arrived, copy_file, copy_link, copy_times, create_dir_like, flush, is_online, last_used, programs_using,
+    arrived, can_add, copy_file, copy_link, copy_times, create_dir_like, flush, is_online, last_used, programs_using,
     remove_dir, remove_file, rename, set_modified, size_on_disk, UncachedReader,
 };
 pub use locations::{locations, network};
 pub use pictures::{decode_picture, small_picture};
-pub use run::{is_downloaded, local_time, usual_places, vars_now, Group};
+pub use run::{from_local, is_downloaded, local_time, origin, set_origin, usual_places, vars_now, Group};
 pub use share::{connect, disconnect, forget_password, save_password, saved_password, share_of, space};
 pub use shell::{
     change_program, choose_program, create_shortcut, elevated, empty_trash, forget_trashed, icon, open,

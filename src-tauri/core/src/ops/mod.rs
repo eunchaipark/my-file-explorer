@@ -1,5 +1,6 @@
 //! 파일을 바꾸는 모든 일. 화면은 여기를 거치지 않고 파일을 바꾸지 못한다.
 
+mod archive;
 mod clean;
 mod engine;
 mod history;
@@ -12,6 +13,7 @@ mod transfer;
 #[cfg(test)]
 mod tests;
 
+pub use archive::{Pack, Unpack};
 pub use engine::{Engine, SystemVolumes, Volume, Volumes};
 pub use plan::Mode;
 pub use transfer::sweep;

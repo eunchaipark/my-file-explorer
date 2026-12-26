@@ -223,4 +223,20 @@ mod tests {
         assert_eq!(program_name(r"C:\apps\Code.exe", "Visual Studio Code"), "Visual Studio Code");
         assert_eq!(program_name(r"C:\apps\viewer.exe", ""), "viewer");
     }
+
+    #[test]
+    fn a_folder_tells_whether_files_can_be_added() {
+        let tmp = tempfile::tempdir().unwrap();
+        let denied = |dir: &Path| can_add(dir).err().map(|error| error.kind());
+        assert_eq!(denied(tmp.path()), None);
+        assert_eq!(denied(&tmp.path().join("없음")), Some(std::io::ErrorKind::NotFound));
+        #[cfg(windows)]
+        if !on_wine() {
+            // 모두에게서 파일을 만드는 권한만 뺀다.
+            let deny = ["/deny", "*S-1-1-0:(WD)"];
+            assert!(std::process::Command::new("icacls").arg(tmp.path()).args(deny).output().unwrap().status.success());
+            assert_eq!(denied(tmp.path()), Some(std::io::ErrorKind::PermissionDenied));
+            assert!(std::fs::write(tmp.path().join("a.txt"), "").is_err());
+        }
+    }
 }

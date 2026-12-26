@@ -120,7 +120,7 @@ impl Engine {
         }
         again.folders = steps.folders.iter().map(|dir| now(dir)).collect();
         again.emptied = steps.emptied.iter().map(|dir| now(dir)).filter(|dir| dir.is_dir()).collect();
-        *job.again.lock() = Some(Arc::new(again));
+        *job.again.lock() = Some(Spec::Tidy(Arc::new(again)));
         Ok(())
     }
 

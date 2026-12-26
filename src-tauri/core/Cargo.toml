@@ -21,7 +21,15 @@ thiserror = "2"
 trash = "5.4"
 ts-rs = "12"
 unicode-normalization = "0.1"
-zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# 만들 때는 deflate만 쓰고, 나머지는 다른 프로그램이 만든 것을 풀 때 쓴다. deflate64는 Windows가 2GB가 넘는 파일에 쓴다.
+zip = { version = "9", default-features = false, features = [
+  "aes-crypto",
+  "bzip2",
+  "deflate-flate2-zlib-rs",
+  "deflate64",
+  "lzma",
+  "ppmd",
+] }
 
 [target.'cfg(windows)'.dependencies]
 # tauri가 쓰는 버전과 맞춘다. 창 핸들 타입을 그대로 주고받는다.
@@ -69,4 +77,5 @@ libc = "0.2"
 sysinfo = { version = "0.40", default-features = false, features = ["disk"] }
 
 [dev-dependencies]
+crc32fast = "1"
 tempfile = "3"

@@ -568,6 +568,8 @@ pub struct Archive {
     pub files: u32,
     /// 풀었을 때의 크기
     pub size: u64,
+    /// 비밀번호를 알아야 풀 수 있는 파일이 있는지
+    pub locked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -580,6 +582,7 @@ pub struct ArchiveEntry {
     pub size: u64,
     /// 압축한 곳의 시각. `2024-05-03T14:13:20`
     pub modified: Option<String>,
+    pub locked: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -597,6 +600,10 @@ pub enum JobKind {
     Build,
     /// 프로젝트를 zip으로 묶기
     Bundle,
+    /// 압축 풀기
+    Unpack,
+    /// 압축하기
+    Pack,
     /// 폴더 정리
     Tidy,
     /// 디스크 정리
@@ -694,6 +701,8 @@ pub struct Job {
     pub failures: Vec<Failure>,
     /// 끝난 뒤에 생긴 항목의 경로. 화면이 새로 온 것을 골라 준다
     pub results: Vec<String>,
+    /// 압축하거나 풀 때, 다른 곳으로 이어져서 뺀 링크의 수
+    pub links: u32,
     /// 빌드일 때만 있다
     pub build: Option<BuildProgress>,
     /// 디스크 정리가 끝났을 때만 있다
@@ -896,6 +905,17 @@ pub struct BundlePlan {
     /// 비밀번호나 열쇠가 들어 있어 보이는 파일의 경로. 프로젝트 폴더에서부터 적는다
     pub secrets: Vec<String>,
     pub secret: Amount,
+}
+
+/// 압축하기 창에 미리 적어 둘 것
+#[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "core.ts")]
+pub struct PackPlan {
+    /// 만들 zip의 이름. 그 폴더에 아직 없는 이름이다
+    pub name: String,
+    /// zip을 둘 폴더
+    pub dest: String,
 }
 
 /// 묶을 때 더 넣을 것

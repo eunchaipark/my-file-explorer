@@ -2,8 +2,9 @@
 
 use super::text::bytes;
 use crate::{
+    archive::names::Charset,
     error::{AppError, At, ErrorCode, Result},
-    model::{Archive, ArchiveEntry, Encoding},
+    model::{Archive, ArchiveEntry},
 };
 use std::path::Path;
 
@@ -54,61 +55,87 @@ pub fn list(path: &Path) -> Result<Archive> {
         data = bytes(path, stop - length, stop).at(path)?;
     }
 
-    let mut archive = Archive { entries: Vec::new(), files: 0, size: 0 };
-    let mut at = 0;
-    while data[at.min(data.len())..].starts_with(ENTRY) {
-        let Some((entry, next)) = entry(&data, at) else { break };
-        if !entry.is_dir {
+    let mut charset = Charset::default();
+    for record in records(&data).filter(|record| !record.says_utf8) {
+        charset.see(record.name, record.by_unix);
+    }
+    let mut archive = Archive { entries: Vec::new(), files: 0, size: 0, locked: false };
+    for record in records(&data) {
+        let name = charset.read(record.name, record.says_utf8);
+        let is_dir = record.is_folder || name.ends_with('/');
+        if !is_dir {
             archive.files += 1;
-            archive.size = archive.size.saturating_add(entry.size);
+            archive.size = archive.size.saturating_add(record.size);
+            archive.locked |= record.locked;
         }
         if archive.entries.len() < MOST {
-            archive.entries.push(entry);
+            archive.entries.push(ArchiveEntry {
+                path: name.trim_end_matches('/').to_string(),
+                is_dir,
+                size: record.size,
+                modified: record.modified,
+                locked: record.locked && !is_dir,
+            });
         }
-        at = next;
     }
-    if at == 0 && length > 0 {
+    if length > 0 && records(&data).next().is_none() {
         return Err(damaged());
     }
     Ok(archive)
 }
 
-/// `at`에 적힌 항목과 다음 항목의 자리
-fn entry(data: &[u8], at: usize) -> Option<(ArchiveEntry, usize)> {
-    let field = |offset, bytes| int(data, at + offset, bytes);
-    let (name_len, extra_len, comment_len) = (field(28, 2)? as usize, field(30, 2)? as usize, field(32, 2)? as usize);
-    let raw = data.get(at + 46..at + 46 + name_len)?;
-    let extra = data.get(at + 46 + name_len..at + 46 + name_len + extra_len)?;
-    let mut size = field(24, 4)?;
-    let mut name = None;
-    let mut rest = extra;
-    while let (Some(id), Some(length)) = (int(rest, 0, 2), int(rest, 2, 2)) {
-        let Some(value) = rest.get(4..4 + length as usize) else { break };
-        match id {
-            // 4GB가 넘는 크기
-            0x0001 if size == 0xFFFF_FFFF => size = int(value, 0, 8)?,
-            // UTF-8로 한 번 더 적어 둔 이름
-            0x7075 => name = value.get(5..).and_then(|name| std::str::from_utf8(name).ok()).map(str::to_string),
-            _ => {}
+/// 목록에 적힌 차례대로 읽는다. 망가진 곳이 나오면 거기서 끝난다.
+fn records(data: &[u8]) -> impl Iterator<Item = Record<'_>> {
+    let mut at = 0;
+    std::iter::from_fn(move || Record::read(data, at).inspect(|record| at = record.next))
+}
+
+/// 목록에 적힌 항목 하나
+struct Record<'a> {
+    name: &'a [u8],
+    says_utf8: bool,
+    by_unix: bool,
+    /// 이름 끝에 `/`를 적지 않고 폴더라는 표시만 해 둔 것
+    is_folder: bool,
+    size: u64,
+    locked: bool,
+    modified: Option<String>,
+    /// 다음 항목의 자리
+    next: usize,
+}
+
+impl<'a> Record<'a> {
+    fn read(data: &'a [u8], at: usize) -> Option<Self> {
+        let rest = data.get(at..).filter(|rest| rest.starts_with(ENTRY))?;
+        let field = |offset, bytes| int(rest, offset, bytes);
+        let (name_len, extra_len, comment_len) =
+            (field(28, 2)? as usize, field(30, 2)? as usize, field(32, 2)? as usize);
+        let mut name = rest.get(46..46 + name_len)?;
+        let mut extra = rest.get(46 + name_len..46 + name_len + extra_len)?;
+        let flags = field(8, 2)?;
+        let mut says_utf8 = flags & 0x800 != 0;
+        let mut size = field(24, 4)?;
+        while let (Some(id), Some(length)) = (int(extra, 0, 2), int(extra, 2, 2)) {
+            let Some(value) = extra.get(4..4 + length as usize) else { break };
+            match id {
+                // 4GB가 넘는 크기
+                0x0001 if size == 0xFFFF_FFFF => size = int(value, 0, 8)?,
+                // UTF-8로 한 번 더 적어 둔 이름
+                0x7075 if value.get(5..).is_some_and(|name| std::str::from_utf8(name).is_ok()) => {
+                    (name, says_utf8) = (&value[5..], true);
+                }
+                _ => {}
+            }
+            extra = &extra[4 + length as usize..];
         }
-        rest = &rest[4 + length as usize..];
+        // Unix(3), 옛 맥(7), 맥(19)
+        let by_unix = matches!(rest[5], 3 | 7 | 19);
+        let marks = field(38, 4)?;
+        let is_folder = size == 0 && (rest[5] == 3 && marks >> 28 == 4 || rest[5] == 0 && marks & 0x10 != 0);
+        let next = at + 46 + name_len + extra_len + comment_len;
+        let modified = moment(field(14, 2)?, field(12, 2)?);
+        Some(Self { name, says_utf8, by_unix, is_folder, size, locked: flags & 1 != 0, modified, next })
     }
-    let is_utf8 = field(8, 2)? & 0x800 != 0;
-    let name = name.unwrap_or_else(|| match std::str::from_utf8(raw) {
-        Ok(name) => name.to_string(),
-        Err(_) if is_utf8 => String::from_utf8_lossy(raw).into_owned(),
-        // 한글 Windows에서 만든 옛 압축 파일
-        Err(_) => Encoding::Cp949.decode(raw).into_owned(),
-    });
-    // 구분자를 `\`로 적는 프로그램도 있다.
-    let name = name.replace('\\', "/");
-    let entry = ArchiveEntry {
-        is_dir: name.ends_with('/'),
-        path: name.trim_end_matches('/').to_string(),
-        size,
-        modified: moment(field(14, 2)?, field(12, 2)?),
-    };
-    Some((entry, at + 46 + name_len + extra_len + comment_len))
 }
 
 /// 압축 파일에 적는 날짜와 시각. 1980년부터 센다
@@ -131,6 +158,8 @@ mod tests {
         size: u32,
         flags: u16,
         extra: Vec<u8>,
+        /// Windows에서 만든 것이면 `0x10`이 폴더라는 표시다
+        marks: u32,
     }
 
     /// 내용 없이 목록만 있는 zip
@@ -148,7 +177,9 @@ mod tests {
             list.extend_from_slice(&item.size.to_le_bytes());
             list.extend_from_slice(&(item.name.len() as u16).to_le_bytes());
             list.extend_from_slice(&(item.extra.len() as u16).to_le_bytes());
-            list.extend_from_slice(&[0; 14]);
+            list.extend_from_slice(&[0; 6]);
+            list.extend_from_slice(&item.marks.to_le_bytes());
+            list.extend_from_slice(&[0; 4]);
             list.extend_from_slice(item.name);
             list.extend_from_slice(&item.extra);
         }
@@ -187,13 +218,17 @@ mod tests {
             Item { name: "문서\\보고서.hwp".as_bytes(), size: 34, flags: 0x800, ..Item::default() },
             Item { name: b"??", size: 1, extra, ..Item::default() },
             Item { name: b"big.mov", size: u32::MAX, extra: big, ..Item::default() },
+            Item { name: b"empty", marks: 0x10, ..Item::default() },
         ];
         for comment in [&b""[..], "PK\x05\x06가 든 설명".as_bytes()] {
             let archive = open(&zip(&items, comment)).unwrap();
             let names: Vec<_> = archive.entries.iter().map(|entry| entry.path.as_str()).collect();
-            assert_eq!(names, ["사진", "사진/바다.jpg", "문서/보고서.hwp", "하늘", "big.mov"]);
+            assert_eq!(names, ["사진", "사진/바다.jpg", "문서/보고서.hwp", "하늘", "big.mov", "empty"]);
             assert_eq!((archive.files, archive.size), (4, 1235 + (5 << 30)));
-            assert!(archive.entries[0].is_dir && !archive.entries[1].is_dir);
+            assert_eq!(
+                archive.entries.iter().map(|entry| entry.is_dir).collect::<Vec<_>>(),
+                [true, false, false, false, false, true]
+            );
             assert_eq!(archive.entries[1].modified.as_deref(), Some("2024-05-03T14:13:20"));
         }
     }

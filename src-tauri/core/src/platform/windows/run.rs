@@ -7,13 +7,13 @@ use crate::{
 };
 use std::{
     collections::HashMap,
-    ffi::c_void,
-    fs,
+    ffi::{c_void, OsString},
+    fs, io,
     mem::size_of,
     os::windows::{io::AsRawHandle, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 use windows::{
     core::{Owned, PCWSTR},
@@ -34,7 +34,10 @@ use windows::{
                 GetCurrentProcess, OpenProcessToken, OpenThread, ResumeThread, CREATE_NO_WINDOW, CREATE_SUSPENDED,
                 THREAD_SUSPEND_RESUME,
             },
-            Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime},
+            Time::{
+                FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime,
+                TzSpecificLocalTimeToSystemTime,
+            },
         },
         UI::Shell::{FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86},
     },
@@ -150,18 +153,52 @@ pub fn vars_now() -> HashMap<String, String> {
     vars
 }
 
-/// 인터넷에서 받은 파일에는 Windows가 어디에서 왔는지 적어 둔다. 3과 4가 인터넷이다.
-pub fn is_downloaded(file: &Path) -> bool {
+/// 인터넷에서 받은 파일에는 Windows가 어디에서 왔는지 적어 둔다.
+fn mark_of(file: &Path) -> OsString {
     let mut mark = file.as_os_str().to_owned();
     mark.push(":Zone.Identifier");
-    let zone = fs::read_to_string(mark).unwrap_or_default();
-    zone.lines().any(|line| matches!(line.trim(), "ZoneId=3" | "ZoneId=4"))
+    mark
+}
+
+pub fn is_downloaded(file: &Path) -> bool {
+    origin(file).is_some()
+}
+
+/// 인터넷에서 받은 파일이라는 표시. 3과 4가 인터넷이다.
+pub fn origin(file: &Path) -> Option<u8> {
+    let mark = fs::read_to_string(mark_of(file)).ok()?;
+    let zone = mark.lines().find_map(|line| line.trim().strip_prefix("ZoneId="))?;
+    zone.parse().ok().filter(|zone| matches!(zone, 3 | 4))
+}
+
+/// 받은 압축 파일에서 푼 것에 같은 표시를 남긴다. 받은 주소는 적지 않는다.
+pub fn set_origin(file: &Path, origin: u8) -> io::Result<()> {
+    fs::write(mark_of(file), format!("[ZoneTransfer]\r\nZoneId={origin}\r\n"))
+}
+
+/// 1601년부터 1970년까지를 100나노초로 센 것
+const TO_1970: u64 = 116_444_736_000_000_000;
+
+/// 이 컴퓨터의 시각으로 적힌 때
+pub fn from_local([year, month, day, hour, minute, second]: [u16; 6]) -> Option<SystemTime> {
+    let local = SYSTEMTIME {
+        wYear: year,
+        wMonth: month,
+        wDay: day,
+        wHour: hour,
+        wMinute: minute,
+        wSecond: second,
+        ..Default::default()
+    };
+    let (mut world, mut time) = (SYSTEMTIME::default(), FILETIME::default());
+    unsafe { TzSpecificLocalTimeToSystemTime(None, &local, &mut world).ok()? };
+    unsafe { SystemTimeToFileTime(&world, &mut time).ok()? };
+    let ticks = u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
+    SystemTime::UNIX_EPOCH.checked_add(Duration::from_nanos(ticks.checked_sub(TO_1970)? * 100))
 }
 
 /// 이 컴퓨터의 시각. 연, 월, 일, 시, 분, 초
 pub fn local_time(time: SystemTime) -> Option<[u16; 6]> {
-    /// 1601년부터 1970년까지를 100나노초로 센 것
-    const TO_1970: u64 = 116_444_736_000_000_000;
     let ticks = time.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_nanos() as u64 / 100 + TO_1970;
     let time = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
     let (mut world, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
