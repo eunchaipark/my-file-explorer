@@ -374,8 +374,21 @@ fn what_is_taken_out_leaves_nothing_in_the_bin() {
         assert!(take_out(&item), "{name}");
         assert_eq!(fs::read_to_string(&file).unwrap(), name);
         assert_eq!((rights(&path), rights(&file)), before);
-        assert!(!paths::exists(&kept) && !paths::exists(&note), "{kept:?}");
+        assert!(!paths::exists(&kept));
+        // 쪽지는 파일이 나간 다음에만 치운다.
+        forget_trashed(&kept);
+        assert!(!paths::exists(&note), "{note:?}");
         assert!(crate::platform::trash_items().unwrap().iter().all(|other| *other.id != *id));
+
+        // 아주 지워도 쪽지가 남지 않는다.
+        let id = trash(&path, false).unwrap().unwrap();
+        let item = trash::TrashItem { id: id.into(), ..item };
+        let kept = trash_place(&item);
+        let note = kept.with_file_name(kept.file_name().unwrap().to_string_lossy().replacen("$R", "$I", 1));
+        forget_trashed(&kept);
+        assert!(paths::exists(&kept) && paths::exists(&note), "{kept:?}");
+        crate::platform::purge(vec![item]).unwrap();
+        assert!(!paths::exists(&kept) && !paths::exists(&note), "{kept:?}");
     }
 }
 

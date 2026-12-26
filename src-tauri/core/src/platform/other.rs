@@ -519,6 +519,9 @@ pub fn trash(path: &Path, exactly: bool) -> Result<Option<String>> {
     Ok(ids().difference(&before).next().map(|id| id.to_string_lossy().into_owned()))
 }
 
+/// 휴지통의 쪽지는 휴지통을 다루는 라이브러리가 함께 치운다.
+pub fn forget_trashed(_kept: &Path) {}
+
 pub fn take_out(_item: &trash::TrashItem) -> bool {
     false
 }

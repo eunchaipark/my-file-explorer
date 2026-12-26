@@ -500,6 +500,19 @@ pub fn take_out(trashed: &trash::TrashItem) -> bool {
     !paths::exists(&trash_place(trashed)) && paths::exists(&trashed.original_path())
 }
 
+/// 휴지통에는 파일(`$R…`)마다 원래 이름과 자리를 적은 쪽지(`$I…`)가 짝으로 있다. 파일이 나간 자리에 쪽지만 남으면
+/// 치우고, 휴지통의 그림과 개수가 맞게 바뀌도록 Windows에 알린다.
+pub fn forget_trashed(kept: &Path) {
+    let Some(rest) = kept.file_name().and_then(|name| name.to_str()).and_then(|name| name.strip_prefix("$R")) else {
+        return;
+    };
+    let note = kept.with_file_name(format!("$I{rest}"));
+    if !paths::exists(kept) && fs::remove_file(&note).is_ok() {
+        let gone = HSTRING::from(note.as_os_str());
+        unsafe { SHChangeNotify(SHCNE_DELETE, SHCNF_PATHW, Some(gone.as_ptr().cast()), None) };
+    }
+}
+
 pub fn empty_trash() -> Result<()> {
     let flags = SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND;
     Ok(com(|| unsafe { SHEmptyRecycleBinW(None, PCWSTR::null(), flags) })?)

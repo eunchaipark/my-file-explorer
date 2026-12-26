@@ -117,14 +117,19 @@ pub fn trash_items() -> Result<Vec<trash::TrashItem>> {
 
 /// 휴지통에서 꺼내 원래 자리에 놓는다. 그 자리는 비어 있어야 한다.
 pub fn restore(item: trash::TrashItem) -> Result<()> {
-    if take_out(&item) {
-        return Ok(());
+    let kept = trash_place(&item);
+    if !take_out(&item) {
+        trash::os_limited::restore_all([item]).map_err(trash_error)?;
     }
-    trash::os_limited::restore_all([item]).map_err(trash_error)
+    forget_trashed(&kept);
+    Ok(())
 }
 
 pub fn purge(items: Vec<trash::TrashItem>) -> Result<()> {
-    trash::os_limited::purge_all(items).map_err(trash_error)
+    let kept: Vec<_> = items.iter().map(trash_place).collect();
+    let done = trash::os_limited::purge_all(items).map_err(trash_error);
+    kept.iter().for_each(|place| forget_trashed(place));
+    done
 }
 
 /// 휴지통에 있는 것. 최근에 버린 것부터.
