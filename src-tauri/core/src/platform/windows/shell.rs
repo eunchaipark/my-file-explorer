@@ -484,6 +484,22 @@ pub fn trash(path: &Path, _exactly: bool) -> Result<Option<String>> {
     })
 }
 
+/// 넣을 때와 같은 길로 휴지통에서 꺼내 원래 자리에 놓는다. 놓지 못했으면 거짓이고, 그때는 아무것도 바뀌지 않았다.
+/// `IFileOperation`은 파일마다 한 벌씩 차려야 해서 하나에 40ms쯤 걸린다. 수천 개를 되돌리면 몇 분이 된다.
+pub fn take_out(trashed: &trash::TrashItem) -> bool {
+    let moved = || -> Result<()> {
+        let inside = item(&trash_place(trashed))?;
+        let folder = item(&trashed.original_parent)?;
+        unsafe {
+            let source: ITransferSource = inside.GetParent()?.BindToHandler(None, &BHID_Transfer)?;
+            source.MoveItem(&inside, &folder, &HSTRING::from(trashed.name.as_os_str()), TSF_FAIL_EXIST.0 as u32)?;
+        }
+        Ok(())
+    };
+    let _ = com(moved);
+    !paths::exists(&trash_place(trashed)) && paths::exists(&trashed.original_path())
+}
+
 pub fn empty_trash() -> Result<()> {
     let flags = SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND;
     Ok(com(|| unsafe { SHEmptyRecycleBinW(None, PCWSTR::null(), flags) })?)

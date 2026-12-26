@@ -31,7 +31,7 @@ pub use share::{connect, disconnect, forget_password, save_password, saved_passw
 pub use shell::{
     change_program, choose_program, create_shortcut, elevated, empty_trash, icon, open, open_drive_optimizer,
     open_in_explorer, open_storage_settings, open_terminal, open_website, open_with, programs, recent_files,
-    run_as_admin, shortcut_target, show_menu, show_properties, thumbnail, trash, trash_info, trash_place,
+    run_as_admin, shortcut_target, show_menu, show_properties, take_out, thumbnail, trash, trash_info, trash_place,
 };
 pub use takeover::{is_default_explorer, set_default_explorer};
 pub use templates::{create_from_template, new_shortcut, new_templates};

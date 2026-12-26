@@ -335,6 +335,49 @@ fn the_shell_thread_answers() {
     assert_eq!(sta::shell_thread().run(|_| Ok(1)).unwrap(), 1);
 }
 
+/// 휴지통에는 버린 것(`$R…`)과, 그것이 어디서 왔는지 적은 것(`$I…`)이 나란히 있다. 꺼내면 둘 다 없어져야 한다.
+#[test]
+fn what_is_taken_out_leaves_nothing_in_the_bin() {
+    if crate::platform::on_wine() {
+        return;
+    }
+    let rights = |path: &Path| {
+        let told = std::process::Command::new("icacls").arg(path).output().unwrap();
+        assert!(told.status.success());
+        String::from_utf8_lossy(&told.stdout).into_owned()
+    };
+    let (_tmp, root) = lab();
+    for (name, inside) in [("꺼낼 글.txt", ""), ("꺼낼 폴더", "속.txt")] {
+        let path = root.join(name);
+        let file = if inside.is_empty() { path.clone() } else { path.join(inside) };
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, name).unwrap();
+        let before = (rights(&path), rights(&file));
+        let id = trash(&path, false).unwrap().unwrap();
+        let item = trash::TrashItem {
+            id: id.clone().into(),
+            name: name.into(),
+            original_parent: root.clone(),
+            time_deleted: 0,
+        };
+        let kept = trash_place(&item);
+        let note = kept.with_file_name(kept.file_name().unwrap().to_string_lossy().replacen("$R", "$I", 1));
+        assert!(paths::exists(&kept) && paths::exists(&note), "{kept:?}");
+
+        // 그사이에 같은 이름이 생겼으면 건드리지 않는다.
+        fs::write(&path, "새것").unwrap();
+        assert!(!take_out(&item) && paths::exists(&kept));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "새것");
+        fs::remove_file(&path).unwrap();
+
+        assert!(take_out(&item), "{name}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), name);
+        assert_eq!((rights(&path), rights(&file)), before);
+        assert!(!paths::exists(&kept) && !paths::exists(&note), "{kept:?}");
+        assert!(crate::platform::trash_items().unwrap().iter().all(|other| *other.id != *id));
+    }
+}
+
 #[test]
 fn error_numbers_are_sorted() {
     use windows::Win32::{Foundation::E_ACCESSDENIED, UI::Shell::COPYENGINE_E_RECYCLE_SIZE_TOO_BIG};

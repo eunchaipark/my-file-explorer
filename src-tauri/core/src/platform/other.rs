@@ -519,6 +519,10 @@ pub fn trash(path: &Path, exactly: bool) -> Result<Option<String>> {
     Ok(ids().difference(&before).next().map(|id| id.to_string_lossy().into_owned()))
 }
 
+pub fn take_out(_item: &trash::TrashItem) -> bool {
+    false
+}
+
 pub fn empty_trash() -> Result<()> {
     super::purge(super::trash_items()?)
 }

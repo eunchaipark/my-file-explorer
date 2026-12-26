@@ -115,7 +115,11 @@ pub fn trash_items() -> Result<Vec<trash::TrashItem>> {
     trash::os_limited::list().map_err(trash_error)
 }
 
+/// 휴지통에서 꺼내 원래 자리에 놓는다. 그 자리는 비어 있어야 한다.
 pub fn restore(item: trash::TrashItem) -> Result<()> {
+    if take_out(&item) {
+        return Ok(());
+    }
     trash::os_limited::restore_all([item]).map_err(trash_error)
 }
 
