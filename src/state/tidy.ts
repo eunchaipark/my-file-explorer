@@ -31,18 +31,14 @@ export interface Tidying {
   /** 앞서 바랐던 것과, 되돌리기 전에 바랐던 것 */
   past: Wish[];
   future: Wish[];
-  /** 그림에서 보는 쪽. 처음에는 잠깐 ‘지금’을 보여 주고 ‘정리한 뒤’로 넘어간다. */
-  shown: 'first' | 'now' | 'after';
-  /** 자리가 좁아 하나만 보일 때 보는 쪽 */
-  side: 'map' | 'names';
-  /** ‘그대로 두는 것’을 펼쳤는지 */
-  open: boolean;
-  /** 이름을 고치고 있는 줄이나 폴더. 폴더는 그림과 목록 가운데 고치기 시작한 곳에서 고친다. */
-  editing: { path: string } | { key: string; at: Tidying['side'] } | null;
+  /** 접었거나 펼친 묶음의 열쇠. ‘그대로 두는 것’만 처음에 접혀 있다. */
+  turned: readonly string[];
+  /** 이름을 고치고 있는 줄이나 폴더 */
+  editing: { path: string } | { key: string } | null;
 }
 
 /** 보는 모습. 고른 것과 달리 되돌리기에 들어가지 않는다. */
-type Sight = Pick<Tidying, 'shown' | 'side' | 'open' | 'editing'>;
+type Sight = Pick<Tidying, 'turned' | 'editing'>;
 
 export const useTidy = create<Record<string, Tidying>>()(() => ({}));
 
@@ -279,7 +275,7 @@ export function followTidying(root: string): () => void {
     sessions.set(key, session);
     const wish = useTidy.getState()[key]?.wish ?? FIRST_WISH;
     useTidy.setState({
-      [key]: { root, facts: null, refused: null, error: null, read: 0, wish, past: [], future: [], shown: 'first', side: 'map', open: false, editing: null },
+      [key]: { root, facts: null, refused: null, error: null, read: 0, wish, past: [], future: [], turned: [], editing: null },
     });
   }
   session.seen += 1;

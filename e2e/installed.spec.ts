@@ -641,9 +641,8 @@ if (previous) {
     await page.getByRole('button', { name: '더보기' }).first().click();
     await app.pick('정리와 용량', '폴더 정리');
     await expect(page.locator('.tidy-foot button')).toBeEnabled();
-    const names = () => page.locator('.tidy-names > [data-tip]').evaluateAll((all) => all.map((one) => one.getAttribute('data-tip')));
+    const names = () => page.locator('.tidy-to > .name').evaluateAll((all) => all.map((one) => one.getAttribute('data-tip')));
     await expect.poll(names).toContain('2026-10-18 142233.jpg');
-    await expect(page.getByRole('group', { name: '정리한 뒤의 폴더' })).toBeVisible();
     await shoot('폴더를 정리한 뒤의 모습');
     expect(inside()).toEqual(before);
     await page.getByRole('button', { name: '이대로 정리하기' }).click();

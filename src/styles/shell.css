@@ -189,7 +189,7 @@
   .shell[data-moving] > .slab::after { bottom: 8px; background: radial-gradient(circle at 0 0, var(--round)); }
 
   /* 목록 오른쪽의 여백도 패널과 함께 움직이며, 고른 줄의 바탕이 패널에 닿기 전에 끝나 보이게 한다. */
-  .shell[data-moving] :is(.pane-body, .tidy-side[data-edge])::after {
+  .shell[data-moving] :is(.pane-body, .tidy-body)::after {
     content: "";
     position: absolute;
     z-index: 4;
@@ -199,7 +199,7 @@
     pointer-events: none;
   }
   /* 스크롤 막대의 손잡이. 길이와 자리는 lib/passage.ts가 잰다. */
-  .shell[data-moving] :is(.pane-body, .tidy-side[data-edge])::before {
+  .shell[data-moving] :is(.pane-body, .tidy-body)::before {
     content: "";
     position: absolute;
     z-index: 6;

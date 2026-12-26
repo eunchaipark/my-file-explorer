@@ -264,7 +264,7 @@ export function without(text: string, spans: Span[], gap: string): string {
   return (out + text.slice(at))
     .replace(/[([{（【]\s*(?:\0[\s\0.,_-]*)+[)\]}）】]/g, '\0')
     .replace(/[\s_.,~+-]*(?:\0[\s_.,~+-]*)+/g, '\0')
-    .replace(/^\0|\0$/g, '').replaceAll('\0', gap);
+    .replace(/^\0|\0$|(?<=[([{（【])\0|\0(?=[)\]}）】])/g, '').replaceAll('\0', gap);
 }
 
 /** 낱말 사이를 고른 것으로 맞춘다. 낱말 안의 붙임표(`e-ticket`)는 그대로 둔다. */

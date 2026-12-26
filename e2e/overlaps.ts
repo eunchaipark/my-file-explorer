@@ -13,7 +13,7 @@ export function findProblems(): string[] {
   });
   const real = (box: Box) => box.right - box.left > 0.5 && box.bottom - box.top > 0.5;
   /** 위에 떠서 뒤를 가리는 것이 정상인 부분 */
-  const LAYERS = '.menu, .dialog, .jump, .dock, .tip, .drag-label, .suggest, .toolbar, .survey, .columns, .slab, .split-zone, .rename-note, .scrim, .preview, .sheet-head, .sheet-number, .seek, .tidy-heard, .tidy-title, .tidy-field > small';
+  const LAYERS = '.menu, .dialog, .jump, .dock, .tip, .drag-label, .suggest, .toolbar, .survey, .columns, .slab, .split-zone, .rename-note, .scrim, .preview, .sheet-head, .sheet-number, .seek, .tidy-heard, .tidy-title, .tidy-acts, .tidy-field > small';
   const layerOf = (element: Element) => element.closest(LAYERS);
   /** 옆으로도 스크롤하는 것이 정상인 곳 */
   const SIDEWAYS = '.tabs, .steps, [data-mode="list"] .scroller, .preview :is(.sheet, .cm-scroller, .picture, .paper-room, .doc-table, pre, .book-tabs, .cells *)';
@@ -48,7 +48,9 @@ export function findProblems(): string[] {
       const inner = { left: outer.left + at.clientLeft, top: outer.top + at.clientTop, right: outer.left + at.clientLeft + at.clientWidth, bottom: outer.top + at.clientTop + at.clientHeight };
       const scrolls = style.overflowX === 'auto' || style.overflowX === 'scroll';
       const dots = style.textOverflow === 'ellipsis' || style.webkitLineClamp !== 'none';
-      if (report && !scrolls && !dots && box.right - 1.5 > inner.right && shown.right > inner.right && at.clientWidth > 0) {
+      // 다 들어가지 않아 아랫줄로 내려가 가려진 설명은 잘린 것이 아니다.
+      const below = box.top > inner.bottom - 1.5;
+      if (report && !scrolls && !dots && !below && box.right - 1.5 > inner.right && shown.right > inner.right && at.clientWidth > 0) {
         problems.push(`말없이 잘림: ${nameOf(element)} · ${Math.round(box.right - inner.right)}px`);
         report = false;
       }
@@ -149,4 +151,49 @@ export function findProblems(): string[] {
   // 창 버튼과 탭 줄처럼 옆으로 나란한 버튼끼리도 겹치지 않는지 본다.
   if (document.documentElement.scrollWidth > innerWidth) problems.push('창에 가로 스크롤이 생김');
   return [...new Set(problems)];
+}
+
+/**
+ * 한 줄에 다 나오지 않는 설명을 찾는다. 두 줄이 되거나 끝이 잘릴 설명은 줄이거나 빼는 것이 이 앱의 규칙이다.
+ * 사용자가 지은 이름과 경로, 문서 안의 글, 빌드 기록은 앱이 줄일 수 없으므로 보지 않는다. 페이지 안에서 돈다.
+ */
+export function findLongTexts(): string[] {
+  const THEIRS = '.label, .name, .card h3, dd, pre, code, .log, .preview h3, .notes > p, .doc, .source, .table-room, .cells, .paper, .small-take';
+  /** 이름이 섞이지 않은, 앱이 지은 말. 말줄임표로 끝나서도 안 된다. */
+  const OURS = '.tidy-note, .tidy-to > .cut:only-child, .job-text > .cut:only-child, .whole > span';
+  const shown = (element: Element) => element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+  const nameOf = (element: Element) => `<${element.tagName.toLowerCase()}.${element.className}> “${element.textContent!.trim().slice(0, 60)}”`;
+  const problems: string[] = [];
+  const seen = new Set<Element>();
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    let block = node.parentElement!;
+    while (getComputedStyle(block).display.startsWith('inline') && block.parentElement) block = block.parentElement;
+    if (seen.has(block) || !/[가-힣]{2}/.test(node.textContent!) || block.closest(THEIRS) || !shown(block)) continue;
+    seen.add(block);
+    const lines: number[] = [];
+    for (const child of block.childNodes) {
+      if (child.nodeType === Node.ELEMENT_NODE && !getComputedStyle(child as Element).display.startsWith('inline')) continue;
+      const range = document.createRange();
+      range.selectNodeContents(child);
+      for (const { top, width, height } of range.getClientRects()) {
+        if (width > 1 && !lines.some((line) => Math.abs(line - top - height / 2) < 8)) lines.push(top + height / 2);
+      }
+    }
+    if (lines.length > 1) problems.push(`${lines.length}줄: ${nameOf(block)}`);
+  }
+  for (const element of document.querySelectorAll(OURS)) {
+    const [inner, outer] = [element.getBoundingClientRect(), element.parentElement!.getBoundingClientRect()];
+    // 자리가 모자라 아랫줄로 내려간 것은 보이지 않는다.
+    if (inner.top > outer.top + outer.height / 2 || !shown(element)) continue;
+    if (element.scrollWidth > element.clientWidth + 1 || inner.right > outer.right + 1) problems.push(`잘림: ${nameOf(element)}`);
+  }
+  const pen = document.createElement('canvas').getContext('2d')!;
+  for (const input of document.querySelectorAll<HTMLInputElement>('input[placeholder]:placeholder-shown')) {
+    const style = getComputedStyle(input);
+    pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const room = input.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
+    if (shown(input) && pen.measureText(input.placeholder).width > room + 1) problems.push(`잘림: 빈칸의 “${input.placeholder}”`);
+  }
+  return problems;
 }

@@ -1,4 +1,4 @@
-/* 폴더 정리. 왼쪽에는 정리한 뒤의 폴더 그림, 오른쪽에는 바뀌는 이름을 놓고, 좁으면 번갈아 보여 준다. */
+/* 폴더 정리. 파일마다 지금 이름과, 정리한 뒤에 들어갈 폴더와 이름을 한 줄에 나란히 놓는다. */
 
 .tidy {
   display: flex;
@@ -75,23 +75,11 @@
   svg { color: var(--text-secondary); }
 }
 
-/* ── 두 칸 ───────────────────────────────────────────────── */
+/* ── 고르는 줄 ───────────────────────────────────────────── */
 
-.tidy-body { --lid: 0px; position: relative; flex: 1; min-height: 0; overflow: clip; border-top: 1px solid var(--border); }
-.tidy-side {
-  position: absolute;
-  inset-block: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-surface);
-  animation: appear var(--t-move) var(--ease-out);
-}
-/* 미끄러져 나가는 것도, 덮이는 것도 다 움직인 다음에 없어진다. 나타날 때는 바로 보여야 키보드를 받는다. */
-.tidy-side[inert] { visibility: hidden; transition: visibility var(--t-panel); }
-/* 이름은 그림 위에 놓인다. 선은 왼쪽 끝에 붙어 있을 때 보이지 않게 바깥에 그린다. */
-.tidy-side + .tidy-side { z-index: 1; box-shadow: -1px 0 var(--border); }
-.tidy-tools { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px; padding: 8px 16px 8px 8px; }
-.tidy-tools > .segmented { margin-left: auto; }
+.tidy-body { --lid: 0px; position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: clip; border-top: 1px solid var(--border); }
+.tidy-body > .tidy-tools { flex: none; flex-wrap: wrap; align-items: center; margin: 0; padding: 8px 12px 4px 8px; }
+.tidy-tools > .tidy-drop + .icon-button { margin-left: auto; }
 .tidy-drop {
   display: inline-flex;
   flex: none;
@@ -108,100 +96,153 @@
 .tidy-drop:is(:hover, [aria-expanded="true"], [data-state="open"]) { background: var(--bg-hover); }
 .tidy-drop > svg { color: var(--text-secondary); transition: rotate var(--t-move) var(--ease); }
 .tidy-drop:is([aria-expanded="true"], [data-state="open"]) > svg { rotate: 180deg; }
-.tidy-sample { flex: 0 1 auto; color: var(--text-secondary); font-size: var(--f-12); }
-.tidy-sheet > .tidy-sample { flex: none; padding: var(--s-8) var(--s-12); border-radius: var(--radius-sm); background: var(--bg-subtle); color: var(--text-primary); font-size: var(--f-14); }
+.tidy-sample { flex: none; padding: var(--s-8) var(--s-12); border-radius: var(--radius-sm); background: var(--bg-subtle); }
 .tidy-pair { display: flex; flex-wrap: wrap; gap: var(--s-8); }
 /* 규칙이 많아도 한눈에 들어오게 이름과 개수를 한 줄에 놓는다. */
 .tidy-rules > .setting { width: 100%; min-height: var(--h-compact); padding: 2px 0; }
 .tidy-rules > .setting > .check { margin-top: calc(1rem - 8px); }
 .tidy-rules > .setting > div { display: flex; justify-content: space-between; gap: var(--s-12); }
-.tidy-new { flex: none; padding: 0 6px; border-radius: var(--radius-full); background: var(--accent-soft); font-size: var(--f-11); line-height: calc(2px + 1.6rem); white-space: nowrap; }
 .tidy-field {
   position: relative;
   flex: 1;
   min-width: 0;
 
   > .field { height: calc(4px + 2rem); padding: 0 6px; border-radius: var(--radius-xs); }
-  > small { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; padding: 4px 8px; border-radius: var(--radius-xs); background: var(--bg-surface); box-shadow: var(--shadow-md); color: var(--danger); font-size: var(--f-12); }
+  > small { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; width: max-content; max-width: 100%; padding: 4px 8px; border-radius: var(--radius-xs); background: var(--bg-surface); box-shadow: var(--shadow-md); color: var(--danger); font-size: var(--f-12); }
 }
 
-/* ── 폴더 그림 ───────────────────────────────────────────── */
+/* ── 바뀌는 것 ───────────────────────────────────────────── */
 
-/* 좁아지는 동안에는 좁아지기 전의 너비까지 이름 밑으로 뻗어 있다. lib/tidy/stage.ts */
-.tidy-map { flex: 1; height: auto; min-height: 0; margin-right: calc(-1 * var(--spill, 0px)); padding: 4px 16px 24px; }
-.tidy-board { position: relative; overflow: clip; overflow-clip-margin: 4px; }
-.tidy-board > canvas { position: absolute; inset: 0 auto auto 0; pointer-events: none; }
-.tidy-card { position: absolute; inset: 0 auto auto 0; border-radius: var(--radius-md); }
-.tidy-head {
+/* 한 줄이 파일 하나다. 왼쪽은 지금 이름, `--half`부터 오른쪽은 정리한 뒤의 폴더 상자다. */
+.tidy-pane { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.tidy-heads {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: var(--s-8);
-  padding: 0 5px 0 12px;
+  height: var(--h-compact);
+  color: var(--text-secondary);
+  font-weight: 500;
+  font-size: var(--f-12);
 
-  > button.cut { flex: 0 1 auto; font-weight: 500; }
-  > span.cut { flex: 0 1 auto; color: var(--text-secondary); }
-  > svg { color: var(--text-secondary); }
-  > small { flex: none; color: var(--text-secondary); font-size: var(--f-12); }
-  > .tidy-new { color: var(--text-primary); font-size: var(--f-11); }
-  > .icon-button { opacity: 0; margin-left: auto; }
-  > .tidy-why { flex: 1 1 0; }
-  > .tidy-why + .icon-button { margin-left: 0; }
+  > :first-child { flex: none; width: var(--half); padding-left: 16px; }
+  > :last-child { padding-left: 12px; }
 }
-.tidy-card:hover > .tidy-head > .icon-button, .tidy-head > .icon-button:focus-visible { opacity: 1; }
-.tidy-more { position: absolute; inset: 0 auto auto 0; color: var(--text-secondary); font-size: var(--f-11); line-height: 16px; animation: appear var(--t-panel); }
-.tidy-tip { position: absolute; inset: 0 auto auto 0; width: 16px; height: 16px; }
-
-/* ── 바뀌는 이름 ─────────────────────────────────────────── */
-
-.tidy-pane { position: relative; flex: 1; min-height: 0; }
+.tidy-list { flex: 1; height: auto; min-height: 0; }
 .tidy-list:focus-visible { outline: none; }
 .tidy-rows { position: relative; }
 .tidy-rows > section { position: absolute; inset-inline: 0; }
+.tidy-ghosts { position: absolute; z-index: 1; inset: 0; pointer-events: none; }
+
+.tidy-card { position: absolute; inset: 0 12px 0 var(--half); border-radius: var(--radius-md); background: var(--bg-subtle); }
 .tidy-title {
   position: sticky;
   z-index: 2;
   top: 0;
-  display: flex;
+  display: grid;
+  grid-template-columns: calc(var(--half) - 32px) 32px minmax(0, 1fr);
   align-items: center;
-  gap: var(--s-8);
-  padding: 0 12px 0 16px;
   background: var(--bg-surface);
 
-  h4 { flex: 0 1 auto; font-weight: 600; font-size: var(--f-13); }
-  > button { display: flex; align-items: center; gap: 4px; min-width: 0; margin-left: -4px; }
-  > button > svg { color: var(--text-secondary); transition: rotate var(--t-move) var(--ease); }
-  > button[aria-expanded="true"] > svg { rotate: 90deg; }
+  > .tidy-from { padding-left: 16px; }
+}
+/* 상자의 윗부분. 위에 붙어 있을 때 지나가는 줄을 가린다. */
+.tidy-cap { position: absolute; z-index: -1; inset: 0 12px 0 var(--half); border-radius: var(--radius-md) var(--radius-md) 0 0; background: var(--bg-subtle); }
+.tidy-title[data-shut] > .tidy-cap { border-radius: var(--radius-md); }
+.tidy-from { display: flex; grid-column: 1; align-items: center; gap: var(--s-8); min-width: 0; }
+.tidy-from > small { flex: 0 1 auto; color: var(--text-secondary); font-size: var(--f-12); }
+.tidy-row > .tidy-from > small { max-width: 45%; margin-right: -4px; }
+.tidy-arrow { grid-column: 2; justify-self: center; color: var(--text-secondary); }
+.tidy-place {
+  display: flex;
+  grid-column: 3;
+  align-items: center;
+  gap: var(--s-8);
+  min-width: 0;
+  height: 100%;
+  margin-right: 12px;
+  padding: 0 4px 0 12px;
+
+  > button:not(.icon-button) { display: flex; align-items: center; gap: var(--s-8); min-width: 0; height: 100%; }
+  > button > svg:first-child:not(:only-child) { margin-inline: -4px; color: var(--text-secondary); transition: rotate var(--t-move) var(--ease); }
+  > button[aria-expanded="true"] > svg:first-child { rotate: 90deg; }
+  h4 { font-weight: 600; font-size: var(--f-13); }
   > small { flex: none; color: var(--text-secondary); font-size: var(--f-12); }
-  > .tidy-new { color: var(--text-primary); font-size: var(--f-11); }
-  > .tidy-why { flex: 1 1 0; }
+  > .tidy-new { padding: 0 6px; border-radius: var(--radius-full); background: var(--accent-soft); color: var(--text-primary); font-size: var(--f-11); line-height: calc(2px + 1.6rem); }
   > .icon-button { margin-left: auto; opacity: 0; }
 }
-.tidy-title:hover > .icon-button, .tidy-title > .icon-button:focus-visible { opacity: 1; }
+.tidy-title:hover .icon-button, .tidy-title .icon-button:is(:focus-visible, [data-state="open"]) { opacity: 1; }
+
 .tidy-row {
   position: absolute;
-  inset: 0 8px auto;
-  display: flex;
+  inset: 0 16px auto 8px;
+  display: grid;
+  grid-template-columns: calc(var(--half) - 40px) 32px minmax(0, 1fr);
   align-items: center;
-  gap: 10px;
-  padding: 0 4px 0 8px;
   border-radius: var(--radius-sm);
   transition: background var(--t-hover);
+
+  > .tidy-from { padding-left: 8px; }
 }
 .tidy-row:hover { background: var(--bg-hover); }
+/* 이름을 고치는 줄의 안내는 아랫줄 위로 나온다. */
+.tidy-row:has(.tidy-field) { z-index: 1; }
 .tidy-row[aria-selected="true"] { background: var(--accent-soft); }
 .tidy-list:focus-visible .tidy-row[data-cursor] { box-shadow: inset 0 0 0 2px var(--accent); }
-.tidy-names {
-  flex: 1;
+.tidy-to {
+  display: flex;
+  grid-column: 3;
+  align-items: center;
+  gap: var(--s-8);
   min-width: 0;
+  padding: 0 8px 0 12px;
 
-  > small { display: flex; gap: 4px; min-width: 0; color: var(--text-secondary); font-size: var(--f-12); }
-  > small > .name { flex: 0 1 auto; }
-  > small > .name + .cut { flex: 0 1 auto; max-width: 60%; }
-  > small > .name + .cut::before { content: "· "; }
+  > .name, > .cut { font-weight: 500; }
+  > .cut:only-child { color: var(--text-secondary); font-weight: 400; font-size: var(--f-12); }
+  > .tidy-note { flex: none; margin-left: auto; color: var(--text-secondary); font-weight: 400; font-size: var(--f-12); line-height: 2rem; transition: opacity var(--t-hover); }
 }
-.tidy-names[data-new] > :is(.name, .cut) { font-weight: 500; }
-.tidy-acts { display: flex; flex: none; opacity: 0; transition: opacity var(--t-hover); }
-.tidy-row:is(:hover, [data-cursor]) > .tidy-acts { opacity: 1; }
+/* 까닭은 끝까지 다 보일 때만 적는다. 자리가 모자라면 아랫줄로 내려가 보이지 않으므로, 잘린 글이 남거나 이름이 짧아지지 않는다. */
+.tidy-to:has(> .tidy-note) { flex-wrap: wrap; row-gap: 1rem; max-height: 2rem; overflow: hidden; }
+.tidy-to:has(> .tidy-note) > .name { max-width: calc(100% - 16px - var(--s-8)); }
+/* 자리만 바뀌고 이름은 그대로인 것 */
+.tidy-to[data-same] > :is(.name, .cut) { color: var(--text-secondary); font-weight: 400; }
+.tidy-list:not([data-noted]) .tidy-note { display: none; }
+/* 줄 끝의 버튼은 가리킬 때만 까닭 대신 나온다. 이름은 늘 끝까지 넓게 쓴다. */
+.tidy-acts {
+  position: absolute;
+  inset: 2px 2px 2px auto;
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-xs);
+  background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg-subtle);
+  opacity: 0;
+  transition: opacity var(--t-hover);
+}
+.tidy-row[aria-selected="true"] > .tidy-acts { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg-subtle); }
+.tidy-row:hover > .tidy-acts, .tidy-acts:focus-within { opacity: 1; }
+.tidy-row:hover .tidy-note { opacity: 0; }
+
+/* 끌어다 놓을 폴더는 상자만 밝힌다. */
+.tidy-rows > section[data-over] {
+  background: none !important;
+
+  > .tidy-card, .tidy-cap { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg-subtle); }
+}
+
+/* 좁으면 한 파일을 두 줄로 놓는다. 윗줄이 지금 이름, 아랫줄이 새 이름이다. */
+.tidy-list[data-stacked] {
+  .tidy-card, .tidy-cap { left: 8px; right: 8px; }
+  .tidy-title { grid-template-columns: fit-content(40%) auto minmax(0, 1fr); padding-inline: 8px; }
+  .tidy-title > .tidy-from { padding-left: 12px; }
+  .tidy-title > .tidy-arrow { margin-left: 8px; }
+  .tidy-title:not([data-was]) > :is(.tidy-from, .tidy-arrow) { display: none; }
+  .tidy-place { margin-right: 0; }
+  .tidy-row { inset-inline: 12px; grid-template: 1fr 1fr / 32px minmax(0, 1fr); padding: 4px 0; }
+  .tidy-row > .tidy-from { grid-area: 1 / 1 / auto / 3; padding-right: 8px; color: var(--text-secondary); font-size: var(--f-12); }
+  .tidy-row > .tidy-arrow { grid-area: 2 / 1; }
+  .tidy-to { grid-area: 2 / 2; padding-left: 0; }
+  .tidy-to > :is(svg, img) { display: none; }
+  .tidy-to:has(> .tidy-note) > .name { max-width: 100%; }
+}
 
 /* ── 맨 아래 ─────────────────────────────────────────────── */
 
@@ -210,14 +251,14 @@
   flex: none;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
-  gap: 8px var(--s-16);
+  gap: var(--s-8) var(--s-16);
   padding: 10px 16px;
   border-top: 1px solid var(--border);
 
-  > p { flex: 1 1 24rem; min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
+  > p { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; column-gap: var(--s-8); min-width: min-content; }
+  > button { margin-left: auto; }
   strong { font-weight: 600; }
-  small { display: block; color: var(--text-secondary); font-size: var(--f-12); }
+  small { flex: none; color: var(--text-secondary); font-size: var(--f-12); }
 }
 
 /* 오른쪽 패널이 나오는 동안. 안에 든 것은 벌써 좁게 놓였고, 바탕과 선은 아직 넓게 남아 패널이 그 위를 덮어 간다. shell.css */
@@ -226,13 +267,13 @@
 
   .tidy-ask { padding-right: calc(8px + var(--w-tuck)); }
   .tidy-asks, .tidy-foot { padding-right: calc(16px + var(--w-tuck)); }
-  .tidy-body { padding-right: var(--w-tuck); }
-  .tidy-side + .tidy-side { box-sizing: content-box; padding-right: var(--w-tuck); }
-  .tidy-side + .tidy-side::before { right: calc(3px + var(--w-tuck)); }
-  .tidy-side + .tidy-side::after { right: var(--w-tuck); }
-  .tidy-pane { margin-right: calc(-1 * var(--w-tuck)); }
+  .tidy-body::before { right: calc(3px + var(--w-tuck)); }
+  .tidy-body::after { right: var(--w-tuck); }
+  .tidy-body > .tidy-tools { padding-right: calc(12px + var(--w-tuck)); }
   .tidy-pane > .empty { right: var(--w-tuck); }
-  .tidy-title { padding-right: calc(12px + var(--w-tuck)); }
-  .tidy-row { padding-right: calc(4px + var(--w-tuck)); }
+  .tidy-card, .tidy-cap { right: calc(12px + var(--w-tuck)); }
+  .tidy-place { margin-right: calc(12px + var(--w-tuck)); }
+  .tidy-row { padding-right: var(--w-tuck); }
+  .tidy-acts { right: calc(2px + var(--w-tuck)); }
 }
-.shell[data-moving] .tidy-side[data-edge]::after { width: var(--hem, 8px); }
+.shell[data-moving] .tidy-body::after { width: 12px; }

@@ -40,24 +40,31 @@ async function tidy(app: App, dir = '다운로드') {
   await expect(app.page.locator('.tidy-foot button')).toBeEnabled();
 }
 
-/** 바뀔 이름이 `name`인 줄 */
-const row = (page: Page, name: string) => page.locator('.tidy-row').filter({ has: page.locator(`.tidy-names > [data-tip="${name}"]`) });
-/** 이름 목록에서 한 폴더의 묶음 */
+/** 정리한 뒤의 이름이 `name`인 줄 */
+const row = (page: Page, name: string) => page.locator('.tidy-row').filter({ has: page.locator(`.tidy-to > .name[data-tip="${name}"]`) });
+/** 지금 이름이 `name`인 줄 */
+const rowNow = (page: Page, name: string) => page.locator('.tidy-row').filter({ has: page.locator(`.tidy-from > .name[data-tip="${name}"]`) });
+/** 한 폴더에 들어갈 것들 */
 const section = (page: Page, title: string) => page.locator('.tidy-list section').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
-/** 그림에서 폴더 하나 */
-const card = (page: Page, name: string) => page.locator('.tidy-card').filter({ has: page.locator(`.tidy-head > [data-tip="${name}"]`) });
-/** 묶음마다 든 이름. ‘그대로 두는 것’은 접혀 있다. */
+/** 묶음마다, 지금 이름과 정리한 뒤의 이름. 접혀 있으면 비어 있다. */
 const shown = (page: Page) => page.locator('.tidy-list section').evaluateAll((sections) => Object.fromEntries(sections.map((one) => [
-  one.querySelector('h4')!.textContent, [...one.querySelectorAll('.tidy-names > [data-tip]')].map((name) => name.getAttribute('data-tip')),
+  one.querySelector('h4')!.textContent, [...one.querySelectorAll('.tidy-row')].map((line) => {
+    const name = (side: string) => line.querySelector(`${side} > :is(.name, .cut:not(small))`)!.getAttribute('data-tip');
+    return `${name('.tidy-from')} → ${name('.tidy-to')}`;
+  }),
 ])));
-const names = (page: Page, title: string) => section(page, title).locator('.tidy-names > [data-tip]').evaluateAll((all) => all.map((one) => one.getAttribute('data-tip')));
+/** 한 폴더에 들어갈 것들의 새 이름 */
+const names = (page: Page, title: string) => section(page, title).locator('.tidy-to > .name').evaluateAll((all) => all.map((one) => one.getAttribute('data-tip')));
 
 const PLAN = {
-  다운로드: ['신메뉴 시장 조사.docx'],
-  사진: ['2026-10-18 142233.jpg', '2026-11-20 093312 카톡.jpg'],
-  '카페 하루': ['2026-11-03 카페 하루 견적서.xlsx', '카페 하루 계약서.pdf', '카페 하루 로고.png', '카페 하루 메뉴판.hwp'],
-  회의록: ['2026-11-10 회의록.docx', '회의록 v1.docx', '회의록 v2.docx'],
-  폴더: ['새 폴더 (2)'], 휴지통으로: ['카페 하루 로고 (1).png'], '그대로 두는 것': [],
+  사진: ['IMG_20261018_142233.jpg → 2026-10-18 142233.jpg', 'KakaoTalk_20261120_093312345.jpg → 2026-11-20 093312 카톡.jpg'],
+  '카페 하루': [
+    '카페하루_견적서 20261103.xlsx → 2026-11-03 카페 하루 견적서.xlsx', '카페 하루 계약서 - 복사본.pdf → 카페 하루 계약서.pdf', '카페 하루 로고.png → 카페 하루 로고.png',
+    '카페 하루 메뉴판.hwp → 카페 하루 메뉴판.hwp',
+  ],
+  회의록: ['2026.11.10 회의록.docx → 2026-11-10 회의록.docx', '회의록 최종.docx → 회의록 v1.docx', '회의록 진짜최종.docx → 회의록 v2.docx'],
+  다운로드: ['문서1.docx → 신메뉴 시장 조사.docx'],
+  '바뀌는 폴더': ['새 폴더 (2) → 비어 있어서 없앰'], 휴지통으로: ['카페 하루 로고 (1).png → ‘카페 하루 로고.png’와 똑같음'], '그대로 두는 것': [],
 };
 /** `PLAN`대로 정리한 뒤의 폴더 */
 const TIDIED = [
@@ -67,26 +74,25 @@ const TIDIED = [
   '회의록', '회의록/2026-11-10 회의록.docx', '회의록/회의록 v1.docx', '회의록/회의록 v2.docx',
 ].sort();
 
-test('정리한 뒤의 모습을 먼저 보여 주고, 누르면 그대로 바꾸고, 되돌리면 처음과 똑같다', async ({ app }) => {
+test('어떤 파일이 어느 폴더로 가서 무슨 이름이 되는지 보여 주고, 누르면 그대로 바꾸고, 되돌리면 처음과 똑같다', async ({ app }) => {
   mess(app);
   await app.start();
   const { page } = app;
   const before = inside(app);
   await tidy(app);
 
-  // 지금 모습에서 저절로 정리한 뒤로 넘어간다.
-  await expect(page.getByRole('group', { name: '정리한 뒤의 폴더' })).toBeVisible();
-  await expect(page.locator('.tidy-card')).toHaveCount(6);
-  expect(await page.locator('.tidy-card').evaluateAll((cards) => cards.map((one) => one.getAttribute('aria-label')))).toEqual([
-    '다운로드, 파일 3개', '사진, 새 폴더, 파일 2개', '카페 하루, 새 폴더, 파일 4개', '회의록, 새 폴더, 파일 3개', '그대로 두는 폴더 1개', '휴지통으로, 파일 1개',
-  ]);
-  expect(await shown(page)).toEqual(PLAN);
-  await expect(page.locator('.tidy-foot')).toContainText('파일 12개 가운데 9개를 폴더 3개로 나누고, 이름 8개를 맞춥니다');
-  await expect(page.locator('.tidy-foot')).toContainText('똑같은 파일 1개는 휴지통으로 보내고, 빈 폴더 1개는 없앱니다');
-  await expect(row(page, '회의록 v2.docx').locator('small')).toHaveText('회의록 진짜최종.docx판 번호로');
+  // 새로 생길 폴더부터 나오고, 폴더마다 까닭과 개수가 적혀 있다.
+  const plan = await shown(page);
+  expect(plan).toEqual(PLAN);
+  expect(Object.keys(plan)).toEqual(Object.keys(PLAN));
+  await expect(section(page, '카페 하루').locator('.tidy-title')).toHaveText('이름에 ‘카페 하루’카페 하루새 폴더4개');
+  await expect(section(page, '사진').locator('.tidy-title')).toHaveText('사진과 그림사진새 폴더2개');
+  await expect(section(page, '다운로드').locator('.tidy-title')).toHaveText('이름만 맞춤다운로드1개');
+  await expect(row(page, '회의록 v2.docx').locator('small')).toHaveText('판 번호로');
+  await expect(page.locator('.tidy-foot p')).toHaveText('파일 9개 이동 · 이름 8개 변경');
   await page.getByRole('button', { name: '그대로 두는 것', exact: true }).click();
-  await expect(row(page, 'ChromeSetup.exe').locator('small')).toHaveText('이미 가지런함');
-  expect(await names(page, '그대로 두는 것')).toEqual(['바로 가기.lnk', 'ChromeSetup.exe']);
+  await expect(rowNow(page, 'ChromeSetup.exe').locator('.tidy-to')).toHaveText('이미 가지런함');
+  expect((await shown(page))['그대로 두는 것']).toEqual(['바로 가기.lnk → 바로 가기', 'ChromeSetup.exe → 이미 가지런함', '제주도 → 이미 가지런함'].slice(0, 2));
   // 보는 동안에는 아무것도 바뀌지 않는다.
   expect(inside(app)).toEqual(before);
 
@@ -97,7 +103,7 @@ test('정리한 뒤의 모습을 먼저 보여 주고, 누르면 그대로 바�
 
   // 다시 열면 할 일이 없다.
   await tidy(app);
-  await expect(page.locator('.tidy-foot')).toContainText('이미 가지런합니다. 바꿀 것이 없습니다');
+  await expect(page.locator('.tidy-foot p')).toHaveText('이미 가지런합니다');
   await page.locator('.tidy-foot').getByRole('button', { name: '목록으로' }).click();
   await expect(app.row('카페 하루')).toBeVisible();
 
@@ -171,7 +177,7 @@ test('펼친 이름 규칙과 말로 고치는 칸의 보기는 다른 곳을 �
   const heard = page.locator('.tidy-heard');
   const edge = (await page.locator('.edge[data-side="left"]').boundingBox())!;
   // 경계선은 누름을 혼자 쓰고, 상자는 끌려고 듣고, 탭 줄은 아무것도 하지 않는다.
-  const spots = [{ x: edge.x + 4, y: edge.y + 700 }, { x: 600, y: 640 }, { x: 700, y: 20 }];
+  const spots = [{ x: edge.x + 4, y: edge.y + 700 }, { x: 1100, y: 640 }, { x: 700, y: 20 }];
   for (const spot of spots) {
     await page.getByRole('button', { name: '이름 규칙' }).click();
     await expect(rules).toBeVisible();
@@ -236,7 +242,9 @@ test('바뀔 이름을 손으로 고치고, 뺄 것은 빼고, 마음이 바뀌�
   await expect.poll(() => page.evaluate(() => getSelection()!.toString())).toBe('2026-11-10 회의록');
   await page.keyboard.type('첫 회의');
   await page.keyboard.press('Tab');
-  await expect(row(page, '첫 회의.docx').locator('small')).toHaveText('2026.11.10 회의록.docx직접 고침');
+  await expect(row(page, '첫 회의.docx').locator('small')).toHaveText('직접 고침');
+  await expect(row(page, '첫 회의.docx')).toHaveCount(1);
+  await expect(rowNow(page, '2026.11.10 회의록.docx').locator('.tidy-to > .name')).toHaveText('첫 회의.docx');
   await expect(field).toHaveCount(1);
   await page.keyboard.press('Escape');
   await expect(field).toHaveCount(0);
@@ -246,6 +254,10 @@ test('바뀔 이름을 손으로 고치고, 뺄 것은 빼고, 마음이 바뀌�
   await field.fill('회의: 결론.docx');
   await page.keyboard.press('Enter');
   await expect(page.locator('.tidy-field').getByRole('alert')).toContainText('문자는 쓸 수 없습니다');
+  // 안내는 아랫줄에 가리지 않는다.
+  await field.dblclick();
+  const says = (await page.locator('.tidy-field').getByRole('alert').boundingBox())!;
+  expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.getAttribute('role'), [says.x + says.width / 2, says.y + says.height / 2])).toBe('alert');
   await field.fill('CON');
   await expect(page.locator('.tidy-field').getByRole('alert')).toHaveCount(0);
   await page.keyboard.press('Enter');
@@ -275,10 +287,11 @@ test('바뀔 이름을 손으로 고치고, 뺄 것은 빼고, 마음이 바뀌�
   await page.keyboard.press('Delete');
   await expect.poll(() => shown(page).then((all) => all['회의록'])).toBeUndefined();
   await page.getByRole('button', { name: '그대로 두는 것', exact: true }).click();
-  await expect(row(page, '회의록 진짜최종.docx').locator('small')).toHaveText('빼 둠');
-  await row(page, '회의록 진짜최종.docx').hover();
-  await row(page, '회의록 진짜최종.docx').getByRole('button', { name: '다시 정리에 넣기' }).click();
-  await expect(row(page, '회의록 진짜최종.docx').locator('small')).not.toHaveText('빼 둠');
+  const last = rowNow(page, '회의록 진짜최종.docx');
+  await expect(last.locator('.tidy-to')).toHaveText('빼 둠');
+  await last.hover();
+  await last.getByRole('button', { name: '다시 정리에 넣기' }).click();
+  await expect(last.locator('.tidy-to')).not.toHaveText('빼 둠');
 
   await page.getByRole('button', { name: '이대로 정리하기' }).click();
   await expect(app.toast()).toContainText('정리했습니다');
@@ -290,11 +303,11 @@ test('끌거나 메뉴로 다른 폴더에 보내고, 새 폴더의 이름을 �
   await app.start();
   const { page } = app;
   await tidy(app);
-  await expect(card(page, '회의록')).toBeVisible();
+  await expect(section(page, '회의록')).toBeVisible();
   await app.settled();
 
-  // 그림의 폴더와 목록의 묶음 어느 쪽에나 놓는다.
-  await app.drag(row(page, '신메뉴 시장 조사.docx'), card(page, '회의록'), { before: () => expect(card(page, '회의록')).toHaveAttribute('data-over', '') });
+  // 폴더 상자의 어디에 놓아도 된다.
+  await app.drag(row(page, '신메뉴 시장 조사.docx'), row(page, '회의록 v1.docx'), { before: () => expect(section(page, '회의록')).toHaveAttribute('data-over', '') });
   await expect.poll(() => names(page, '회의록')).toContain('신메뉴 시장 조사.docx');
   await app.settled();
   await app.drag(row(page, '카페 하루 메뉴판.hwp'), section(page, '사진').locator('.tidy-title'));
@@ -313,13 +326,13 @@ test('끌거나 메뉴로 다른 폴더에 보내고, 새 폴더의 이름을 �
   await page.keyboard.type('돈 관계');
   await page.keyboard.press('Enter');
   await expect.poll(() => names(page, '돈 관계')).toEqual(['2026-11-03 카페 하루 견적서.xlsx', '카페 하루 계약서.pdf']);
-  await expect(card(page, '돈 관계')).toHaveAttribute('aria-label', '돈 관계, 새 폴더, 파일 2개');
+  await expect(section(page, '돈 관계').locator('.tidy-place')).toHaveText('돈 관계새 폴더2개');
 
   // 폴더 상자의 메뉴
   const more = async (name: string) => {
     await app.settled();
-    await card(page, name).hover();
-    await card(page, name).getByRole('button', { name: '폴더 바꾸기' }).click();
+    await section(page, name).locator('.tidy-title').hover();
+    await section(page, name).getByRole('button', { name: '폴더 바꾸기' }).click();
   };
   await more('사진');
   await app.menu('이름 바꾸기').click();
@@ -329,11 +342,11 @@ test('끌거나 메뉴로 다른 폴더에 보내고, 새 폴더의 이름을 �
   await more('회의록');
   await app.menu('다른 폴더에 합치기').hover();
   await app.menu('카페 하루').click();
-  await expect(card(page, '회의록')).toHaveCount(0);
+  await expect(section(page, '회의록')).toHaveCount(0);
   await expect.poll(() => names(page, '카페 하루')).toContain('회의록 v2.docx');
   await more('돈 관계');
   await app.menu('이 폴더 만들지 않기').click();
-  await expect(card(page, '돈 관계')).toHaveCount(0);
+  await expect(section(page, '돈 관계')).toHaveCount(0);
 
   // 있던 폴더끼리는 이름이 같을 수 없다. 이름을 바꿀 수 있는 것은 그대로 바뀐다.
   await page.getByRole('button', { name: '이대로 정리하기' }).click();
@@ -351,7 +364,7 @@ test('프로그램과 Windows가 쓰는 폴더는 까닭을 알려 주고 정리
     await expect(alert).toContainText('프로젝트에 든 폴더라 정리하지 않습니다');
   }
   await choose(app, '');
-  await expect(alert).toContainText('여기에는 Windows가 정해 둔 폴더가 모여 있어 정리하지 않습니다');
+  await expect(alert).toContainText('Windows의 폴더가 모인 곳이라 정리하지 않습니다');
   await expect(page.locator('.tidy-ask, .tidy-foot')).toHaveCount(0);
   await alert.getByRole('button', { name: '목록으로' }).click();
   await expect(app.row('앱')).toBeVisible();
@@ -393,22 +406,22 @@ test('다른 곳에 다녀와도 고치던 것이 남고, 그만두면 목록으
   await expect(app.row('회의록 최종.docx')).toBeVisible();
   await page.keyboard.press('Alt+ArrowRight');
   await expect(monthly).toBeVisible();
-  await card(page, '제주도').or(card(page, '2026-10')).first().waitFor();
+  await expect(section(page, '2026-10')).toBeVisible();
   await page.getByRole('button', { name: '폴더 정리 그만두기' }).click();
   await expect(app.row('회의록 최종.docx')).toBeVisible();
   await expect(page.locator('.tidy')).toHaveCount(0);
 });
 
-test('찾고, 키보드로 고르고, 크게 미리 보고, 그림에서 고른 것과 이어진다', async ({ app }) => {
+test('찾고, 키보드로 고르고, 크게 미리 보고, 폴더에 든 것을 한꺼번에 고른다', async ({ app }) => {
   mess(app);
   await app.start();
   const { page } = app;
   await tidy(app);
-  const chosen = () => page.locator('.tidy-row[aria-selected="true"] .tidy-names > [data-tip]').evaluateAll((all) => all.map((one) => one.getAttribute('data-tip')));
+  const chosen = () => page.locator('.tidy-row[aria-selected="true"] .tidy-from > :is(.name, .cut:not(small))').evaluateAll((all) => all.map((one) => one.getAttribute('data-tip')));
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Shift+ArrowDown');
-  await expect.poll(chosen).toEqual(['2026-10-18 142233.jpg', '2026-11-20 093312 카톡.jpg']);
+  await expect.poll(chosen).toEqual(['KakaoTalk_20261120_093312345.jpg', '카페하루_견적서 20261103.xlsx']);
   await page.keyboard.press('Escape');
   await expect.poll(chosen).toEqual([]);
 
@@ -422,15 +435,12 @@ test('찾고, 키보드로 고르고, 크게 미리 보고, 그림에서 고른 
   await page.locator('.tidy').getByRole('button', { name: '검색 지우기' }).click();
   await expect.poll(() => shown(page)).toEqual(PLAN);
 
-  // 폴더 이름을 누르면 든 것을 모두 고른다.
-  await app.settled();
-  await card(page, '회의록').getByRole('button', { name: '회의록' }).click();
-  await expect.poll(chosen).toEqual(PLAN.회의록);
-  // 그림의 아이콘을 누르면 목록에서도 고른다.
-  const box = (await card(page, '사진').boundingBox())!;
-  await page.mouse.click(box.x + 20, box.y + 34 + 8);
-  await expect.poll(chosen).toHaveLength(1);
-  expect(PLAN.사진).toContain((await chosen())[0]);
+  // 폴더의 메뉴에서 든 것을 모두 고른다.
+  await section(page, '회의록').locator('.tidy-title').click({ button: 'right', position: { x: 500, y: 12 } });
+  await app.menu('바뀌는 3개 모두 고르기').click();
+  await expect.poll(chosen).toEqual(['2026.11.10 회의록.docx', '회의록 최종.docx', '회의록 진짜최종.docx']);
+  await rowNow(page, 'IMG_20261018_142233.jpg').click();
+  await expect.poll(chosen).toEqual(['IMG_20261018_142233.jpg']);
   await page.keyboard.press('Space');
   await expect(page.locator('.preview')).toBeVisible();
   await page.keyboard.press('Escape');
@@ -439,34 +449,73 @@ test('찾고, 키보드로 고르고, 크게 미리 보고, 그림에서 고른 
   await expect.poll(async () => (await chosen()).length).toBe(12);
 });
 
-test('좁으면 그림과 이름을 번갈아 보고, 이름이 옆에서 미끄러져 온다', async ({ app }) => {
+test('폴더를 접어 두면 나뉘는 폴더만 한눈에 보이고, 찾는 동안에는 모두 펼친다', async ({ app }) => {
   mess(app);
   await app.start();
   const { page } = app;
-  await page.setViewportSize({ width: 900, height: 700 });
   await tidy(app);
-  const [map, list] = [page.locator('.tidy-side[aria-label="폴더 그림"]'), page.locator('.tidy-side[aria-label="바뀌는 이름"]')];
-  await expect(map).not.toHaveAttribute('inert', /.*/);
-  await expect(list).toHaveAttribute('inert', /.*/);
-  await expect(list).toBeHidden();
-  const width = (await map.boundingBox())!.width;
-  expect(width).toBeCloseTo((await page.locator('.tidy-body').boundingBox())!.width, 0);
+  const turn = (name: string) => section(page, name).locator('.tidy-place > button').first();
+  await turn('사진').click();
+  await expect(turn('사진')).toHaveAttribute('aria-expanded', 'false');
+  await expect(section(page, '사진').locator('.tidy-row')).toHaveCount(0);
+  await expect(section(page, '카페 하루').locator('.tidy-row')).toHaveCount(4);
+  await turn('사진').click();
+  await expect(section(page, '사진').locator('.tidy-row')).toHaveCount(2);
 
-  // 폴더를 눌러 고르고 이름 쪽으로 넘어간다. F2를 누르면 저절로 넘어간다.
+  await page.getByRole('button', { name: '모두 접기' }).click();
+  await expect(page.locator('.tidy-row')).toHaveCount(0);
+  expect(Object.keys(await shown(page))).toEqual(Object.keys(PLAN));
+  await search(page, '회의');
+  await expect(page.locator('.tidy-row')).toHaveCount(3);
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Delete');
+  await expect(page.locator('.tidy-row')).toHaveCount(0);
+  await page.getByRole('button', { name: '모두 펼치기' }).click();
+  await expect.poll(() => shown(page)).toEqual(PLAN);
+});
+
+test('나누는 방법을 바꾸면 파일이 있던 자리에서 새 자리로 흘러간다', async ({ app }) => {
+  mess(app);
+  await app.start();
+  const { page } = app;
+  await tidy(app);
   await app.settled();
-  await card(page, '사진').getByRole('button', { name: '사진' }).click();
-  await page.keyboard.press('F2');
-  await expect(list).toBeVisible();
-  await expect(page.locator('.tidy-field input')).toBeFocused();
-  await page.keyboard.press('Escape');
+  const top = () => rowNow(page, '문서1.docx').evaluate((line) => line.getBoundingClientRect().top);
+  const before = await top();
+  await page.getByRole('button', { name: /^폴더 나누는 방법/ }).click();
+  await app.menu('해마다 나누기').hover();
+  // 바뀐 바로 그 장면에서는 아직 있던 자리에 있다.
+  const first = await page.evaluate(() => new Promise<number>((done) => {
+    const line = () => [...document.querySelectorAll('.tidy-row')].find((one) => one.querySelector('.tidy-from [data-tip="문서1.docx"]'))!;
+    new MutationObserver((_, watcher) => {
+      if (!document.querySelector('.tidy-title [data-tip="2026"]')) return;
+      watcher.disconnect();
+      requestAnimationFrame(() => done(line().getBoundingClientRect().top));
+    }).observe(document.querySelector('.tidy')!, { subtree: true, childList: true });
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]')].find((one) => one.textContent!.includes('해마다'))!.click();
+  }));
   await app.settled();
-  expect((await list.boundingBox())!.x).toBeCloseTo((await page.locator('.tidy-body').boundingBox())!.x, 0);
-  await page.getByRole('group', { name: '볼 것' }).getByRole('button', { name: '폴더' }).click();
-  await expect(list).toBeHidden();
-  await expect(card(page, '사진')).toBeVisible();
-  // 넓어지면 나란히 놓인다.
+  const far = Math.abs((await top()) - before);
+  expect(far).toBeGreaterThan(80);
+  expect(Math.abs(first - before)).toBeLessThan(far / 2);
+  await expect(page.locator('.tidy-ghosts')).toHaveCount(0);
+});
+
+test('좁으면 지금 이름의 아랫줄에 새 이름을 적고, 넓어지면 나란히 놓는다', async ({ app }) => {
+  mess(app);
+  await app.start();
+  const { page } = app;
+  await page.setViewportSize({ width: 720, height: 760 });
+  await tidy(app);
+  await app.settled();
+  const line = row(page, '2026-10-18 142233.jpg');
+  const spots = async () => [(await line.locator('.tidy-from > .name').boundingBox())!, (await line.locator('.tidy-to > .name').boundingBox())!] as const;
+  await expect(page.locator('.tidy-heads')).toHaveCount(0);
+  let [now, after] = await spots();
+  expect(after.y).toBeGreaterThanOrEqual(now.y + now.height);
   await page.setViewportSize({ width: 1280, height: 800 });
-  await expect(list).toBeVisible();
-  await expect(card(page, '사진')).toBeVisible();
-  await expect(page.getByRole('group', { name: '볼 것' })).toHaveCount(0);
+  await expect(page.locator('.tidy-heads')).toHaveText('지금정리한 뒤');
+  [now, after] = await spots();
+  expect(after.y).toBe(now.y);
+  expect(after.x).toBeGreaterThan(now.x + now.width);
 });

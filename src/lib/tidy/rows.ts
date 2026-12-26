@@ -1,4 +1,4 @@
-/** 바뀌는 것을 줄로 놓는다. 정리한 뒤의 폴더마다 모으고, 차례는 그림과 같다. */
+/** 바뀌는 것을 줄로 놓는다. 한 줄이 파일 하나이고, 정리한 뒤에 들어갈 폴더마다 모은다. */
 
 import type { KeptFolder } from '../../bindings/core';
 import { count, quoted, withAnd } from '../format';
@@ -15,10 +15,12 @@ export interface Row {
   isDir: boolean;
   /** 파일의 번호. 폴더면 null */
   at: number | null;
-  /** 정리한 뒤의 이름 */
-  name: string;
-  /** 지금 이름. 그대로면 null */
-  was: string | null;
+  /** 지금 이름 */
+  was: string;
+  /** 다른 폴더로 가는 것이면 지금 든 하위 폴더. ‘여행 › 2025’ */
+  from: string;
+  /** 정리한 뒤의 이름. 없어지거나 그대로 두는 것이면 null */
+  name: string | null;
   /** 까닭 */
   note: string;
   /** 바뀌지 않는 것이면, 다시 정리에 넣을 수 있는 것인지 */
@@ -30,6 +32,9 @@ export interface Section {
   key: string;
   place: Place | null;
   title: string;
+  /** 이름이 바뀌는 폴더면 지금 이름 */
+  was: string | null;
+  /** 왜 여기에 모았는지 */
   note: string;
   rows: Row[];
 }
@@ -87,13 +92,10 @@ export function titleOf(place: Place, at: ReadonlyMap<string, Place>): string {
 function fileRow(change: Change, plan: Plan, facts: Facts): Row {
   const { item, path, same, name, moved, why } = change;
   const { file, at } = item;
-  if (same) {
-    const kept = plan.changes.get(same.at)?.name ?? same.file.name;
-    return { path, isDir: false, at, name: file.name, was: null, note: `${quoted(kept, withAnd)} 똑같음`, out: false };
-  }
-  const from = moved && file.folder ? [`${quoted(facts.look.folders[file.folder]!.path.replaceAll('/', ' › '), (word) => `${word}에서`)}`] : [];
-  const renamed = name !== file.name;
-  return { path, isDir: false, at, name, was: renamed ? file.name : null, note: [...(renamed ? why.map((one) => sayWhy(one, item)) : ['이름 그대로']), ...from].join(' · '), out: false };
+  const row = { path, isDir: false, at, was: file.name, from: '', out: false };
+  if (same) return { ...row, name: null, note: `${quoted(plan.changes.get(same.at)?.name ?? same.file.name, withAnd)} 똑같음` };
+  const from = moved ? facts.look.folders[file.folder]!.path.replaceAll('/', ' › ') : '';
+  return { ...row, from, name, note: name === file.name ? '' : why.map((one) => sayWhy(one, item)).join(' · ') };
 }
 
 const inRows = new WeakMap<Plan, Section[]>();
@@ -111,37 +113,39 @@ function listOf(facts: Facts, plan: Plan, outs: readonly string[]): Section[] {
   const places = treeOf(plan);
   const at = new Map(places.map((place) => [place.key, place]));
   const sections: Section[] = [];
-  const add = (section: Section) => section.rows.length > 0 && sections.push(section);
+  const add = (section: Omit<Section, 'was' | 'note'> & Partial<Section>) => section.rows.length > 0 && sections.push({ was: null, note: '', ...section });
 
-  for (const place of places) {
-    const changed = place.items.flatMap((item) => plan.changes.get(item.at) ?? []);
+  // 어디로 가는지가 먼저 궁금하므로, 자리는 그대로이고 이름만 바뀌는 것은 탐색기에서처럼 폴더 다음에 놓는다.
+  for (const place of [...places.filter(({ parent }) => parent !== null), ...places.filter(({ parent }) => parent === null)]) {
+    const changes = place.items.flatMap((item) => plan.changes.get(item.at) ?? []);
+    const isRoot = place.parent === null;
+    const moves = changes.some(({ moved }) => moved);
     add({
-      key: place.key, place, title: place.parent === null ? facts.name : titleOf(place, at),
-      note: place.parent === null ? '이름만 맞춤' : place.was === null ? place.reason : place.name !== place.was ? `${quoted(place.was, (word) => `${word}에서`)} 바꿈` : '',
-      rows: changed.map((change) => fileRow(change, plan, facts)),
+      key: place.key, place, title: isRoot ? facts.name : titleOf(place, at), was: isRoot || place.was === place.name ? null : place.was,
+      note: place.was === null ? place.reason : !moves ? '이름만 맞춤' : isRoot ? '하위 폴더에서 꺼냄' : '있던 폴더로', rows: changes.map((change) => fileRow(change, plan, facts)),
     });
   }
 
   const first = new Map<string, number>();
   plan.homes.forEach((key, index) => first.has(key) || first.set(key, index));
   add({
-    key: '#folders', place: null, title: '폴더', note: '',
-    rows: places.filter(({ was, name, gone }) => was !== null && (gone || name !== was)).map(({ key, name, was, gone, reason }) => ({
-      path: look.folders[first.get(key)!]!.path, isDir: true, at: null, name, was: gone ? null : was, note: gone ? '비어 있어서 없앰' : reason, out: false,
-    })),
+    key: '#folders', place: null, title: '바뀌는 폴더',
+    rows: places.flatMap(({ key, name, was, gone, reason }) => (was === null || (!gone && name === was) ? [] : [{
+      path: look.folders[first.get(key)!]!.path, isDir: true, at: null, was, from: '', name: gone ? null : name, note: gone ? '비어 있어서 없앰' : reason, out: false,
+    }])),
   });
   add({
-    key: '#bin', place: null, title: '휴지통으로', note: '내용이 똑같은 것은 하나만 남김',
+    key: '#bin', place: null, title: '휴지통으로', note: '내용이 똑같은 파일',
     rows: [...plan.changes.values()].filter(({ same }) => same).map((change) => fileRow(change, plan, facts)),
   });
 
   const out = new Set(outs);
   const stays = (path: string, why: keyof typeof LEFT, index: number | null): Row => ({
-    path, isDir: index === null, at: index, name: path.slice(path.lastIndexOf('/') + 1), was: null, note: LEFT[why], out: out.has(path),
+    path, isDir: index === null, at: index, was: path.slice(path.lastIndexOf('/') + 1), from: '', name: null, note: LEFT[why], out: out.has(path),
   });
   const inScope = ({ file }: Item) => file.folder === 0 || plan.scope !== 'here';
   add({
-    key: '#left', place: null, title: '그대로 두는 것', note: '',
+    key: '#left', place: null, title: '그대로 두는 것',
     rows: [
       ...look.folders.flatMap(({ path, kept }) => (out.has(path) ? [stays(path, 'out', null)] : kept ? [stays(path, kept, null)] : [])),
       ...plan.items.filter((item) => !plan.changes.has(item.at) && (inScope(item) || out.has(paths[item.at]!))).map((item) => {
@@ -157,26 +161,22 @@ function listOf(facts: Facts, plan: Plan, outs: readonly string[]): Section[] {
 export function sift(sections: Section[], query: string): Section[] {
   const wanted = query.trim();
   if (!wanted) return sections;
-  return sections.map((section) => ({ ...section, rows: section.rows.filter(({ name, was }) => matches(name, wanted) || (was !== null && matches(was, wanted))) }))
+  return sections.map((section) => ({ ...section, rows: section.rows.filter(({ name, was }) => matches(was, wanted) || (name !== null && matches(name, wanted))) }))
     .filter(({ rows }) => rows.length > 0);
 }
 
-/** 무엇이 얼마나 바뀌는지. 앞은 큰 줄기이고 뒤는 곁들이는 말이다. 바뀔 것이 없으면 빈 글자 */
-export function sayPlan({ changes, places, total, steps }: Plan): [string, string] {
+/** 무엇이 얼마나 바뀌는지 가장 큰 것만 짧게. 나머지는 목록에 있다. 바뀔 것이 없으면 비어 있다. */
+export function sayPlan({ changes, places, steps }: Plan): string[] {
   const all = [...changes.values()];
-  const moved = all.filter((change) => change.moved && !change.same);
+  const moved = all.filter((change) => change.moved && !change.same).length;
   const renamed = all.filter(({ item, name, same }) => !same && name !== item.file.name).length;
-  const [folders, same] = [new Set(moved.map(({ to }) => to)).size, all.filter((change) => change.same).length];
-  const main = moved.length && renamed ? `파일 ${count(total)}개 가운데 ${count(moved.length)}개를 폴더 ${count(folders)}개로 나누고, 이름 ${count(renamed)}개를 맞춥니다`
-    : moved.length ? `파일 ${count(total)}개 가운데 ${count(moved.length)}개를 폴더 ${count(folders)}개로 나눕니다`
-    : renamed ? `파일 ${count(total)}개 가운데 ${count(renamed)}개의 이름을 맞춥니다` : '';
+  if (moved || renamed) return [moved ? `파일 ${count(moved)}개 이동` : '', renamed ? `이름 ${count(renamed)}개 변경` : ''].filter(Boolean);
+  const same = all.filter((change) => change.same).length;
+  if (same) return [`똑같은 파일 ${count(same)}개를 휴지통으로`];
   const titled = places.filter(({ was, name, gone }) => was !== null && !gone && name !== was && !was.includes(' › ')).length;
+  if (titled) return [`폴더 이름 ${count(titled)}개 변경`];
   const [lifted, emptied] = [steps.lifted.length, steps.emptied.length];
-  const more = [
-    same ? [`똑같은 파일 ${count(same)}개는 휴지통으로 `, '보내고', '보냅니다'] : [], titled ? [`폴더 이름 ${count(titled)}개도 `, '고치고', '고칩니다'] : [],
-    lifted ? [`겹친 폴더 ${count(lifted)}개는 하나로 `, '줄이고', '줄입니다'] : [], emptied ? [`빈 폴더 ${count(emptied)}개는 `, '없애고', '없앱니다'] : [],
-  ].filter((part) => part.length).map(([what, and, end], i, { length }) => `${what}${i < length - 1 ? and : end}`).join(', ');
-  return main ? [main, more] : [more, ''];
+  return lifted ? [`겹친 폴더 ${count(lifted)}개 합침`] : emptied ? [`빈 폴더 ${count(emptied)}개 삭제`] : [];
 }
 
 /** 하나도 바꾸지 않는 계획인지 */

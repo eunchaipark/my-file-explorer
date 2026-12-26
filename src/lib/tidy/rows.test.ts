@@ -12,13 +12,23 @@ const show = (all: Tree, wish: Partial<Wish> = {}) => {
   return { facts, made, sections: rowsOf(facts, made, wish.hand?.out ?? []) };
 };
 
-test('갈 폴더마다 모으고, 이름을 바꾸는 까닭을 적는다', () => {
+test('갈 폴더마다 모으고, 지금 이름과 바뀔 이름과 까닭을 함께 적는다', () => {
   const { sections } = show(tree([...PHOTOS, ...PAPERS]), { split: 'kind' });
   expect(sections.map(({ title }) => title)).toEqual(['문서', '사진']);
   const photo = sections[1]!.rows[0]!;
   expect(photo).toMatchObject({ path: 'IMG_20251203_141530.jpg', was: 'IMG_20251203_141530.jpg', note: '찍은 때로', isDir: false });
   expect(photo.name).toMatch(/^2025-12-03/);
-  expect(sections[0]!.rows.map(({ was, note }) => [was, note])).toContainEqual([null, '이름 그대로']);
+  // 자리만 바뀌는 것도 두 이름을 모두 적는다.
+  expect(sections[0]!.rows).toContainEqual(expect.objectContaining({ was: '계약서.pdf', name: '계약서.pdf', from: '', note: '' }));
+});
+
+test('하위 폴더에서 나오는 것은 어느 폴더에 있었는지 적고, 이름이 바뀌는 폴더는 지금 이름을 적는다', () => {
+  const { sections } = show(tree(['여행 사진/2025/a.jpg', '여행 사진/b.jpg', '보고서.pdf']), { split: 'kind', scope: 'all' });
+  const rows = sections.flatMap((section) => section.rows);
+  expect(rows.find(({ path }) => path === '여행 사진/2025/a.jpg')).toMatchObject({ was: 'a.jpg', from: '여행 사진 › 2025' });
+  const renamed = show(tree(['회의 자료/IMG_20251203_141530.jpg']), { scope: 'names', asks: [{ kind: 'folder', from: '회의 자료', to: '주간 회의' }] }).sections;
+  expect(renamed.map(({ was, title }) => [was, title])).toEqual([['회의 자료', '주간 회의'], [null, '바뀌는 폴더']]);
+  expect(renamed[1]!.rows).toMatchObject([{ path: '회의 자료', was: '회의 자료', name: '주간 회의', isDir: true }]);
 });
 
 test('모든 파일이 어느 줄엔가 나온다', () => {
@@ -47,16 +57,14 @@ test('찾기 칸에 적은 말로 옛 이름과 새 이름을 모두 찾는다',
   expect(sift(sections, ' ')).toBe(sections);
 });
 
-test('무엇이 얼마나 바뀌는지 한 문장으로 말한다', () => {
-  const kind = show(tree([...PHOTOS, ...PAPERS]), { split: 'kind' }).made;
-  expect(sayPlan(kind)[0]).toMatch(/^파일 9개 가운데 9개를 폴더 2개로 나누고, 이름 \d+개를 맞춥니다$/);
-  const names = show(tree(PHOTOS), { split: 'keep' }).made;
-  expect(sayPlan(names)[0]).toBe('파일 4개 가운데 4개의 이름을 맞춥니다');
-  const nothing = show(tree(['계약서.pdf', '제안서.pdf'])).made;
-  expect(isIdle(nothing)).toBe(true);
-  expect(sayPlan(nothing)).toEqual(['', '']);
-  const more = show(tree(['사진/a.jpg', '새 폴더/', '새 폴더 (2)/', '가족 여행.zip', '가족 여행/가족 여행/해변.jpg', '가족 여행/가족 여행/노을.jpg']), { scope: 'names' }).made;
-  expect(sayPlan(more).join(' ')).toMatch(/겹친 폴더 1개는 하나로 줄이고, 빈 폴더 2개는 없앱니다$/);
+test('무엇이 얼마나 바뀌는지 가장 큰 것만 한 줄로 말한다', () => {
+  const say = (all: Tree, wish: Partial<Wish> = {}) => sayPlan(show(all, wish).made).join(' · ');
+  expect(say(tree([...PHOTOS, ...PAPERS]), { split: 'kind' })).toMatch(/^파일 9개 이동 · 이름 \d+개 변경$/);
+  expect(say(tree(['계약서.pdf', '제안서.pdf', 'a.mp3', 'b.mp3']), { split: 'kind' })).toMatch(/^파일 \d개 이동$/);
+  expect(say(tree(PHOTOS), { split: 'keep' })).toBe('이름 4개 변경');
+  expect(say(tree(['계약서.pdf', '사진/a.jpg', '새 폴더/', '새 폴더 (2)/']), { scope: 'names' })).toBe('빈 폴더 2개 삭제');
+  expect(say(tree(['계약서.pdf', '제안서.pdf']))).toBe('');
+  expect(isIdle(show(tree(['계약서.pdf', '제안서.pdf'])).made)).toBe(true);
 });
 
 test('폴더 바로 다음에 그 안의 폴더가 온다', () => {

@@ -4,7 +4,7 @@ import type { KeptFolder, TidyDetail, TidyLook, TidyPlan } from '../../bindings/
 import { compareNames } from '../sort';
 import type { Ask } from './ask';
 import { dayOf as dayAt, type Day } from './dates';
-import { gather, isGiven, isSpoken, itemsOf, matcherOf, readSpot, respelled, spotsOf, titled, type Item, type Left, type Spot } from './items';
+import { gather, isGiven, isSpoken, itemsOf, matcherOf, readSpot, respelled, spotsOf, titled, type Item, type Spot } from './items';
 import { FORBIDDEN, mend, styleOf, type Style } from './names';
 import { describe, isByDate, place, type Fresh, type Split } from './place';
 import { rename, shotAt, spelled, swapped, type Rule, type Why } from './rename';
@@ -93,8 +93,6 @@ export interface Plan {
   items: Item[];
   /** 빼 두었거나 그대로 두라고 부탁한 파일의 번호 */
   outside: ReadonlySet<number>;
-  /** 이름을 맞추거나 옮길 수 있는 파일의 수 */
-  total: number;
   /** 바깥 폴더가 먼저 온다. */
   places: Place[];
   /** 있던 폴더의 번호마다 정리한 뒤의 열쇠. 겹친 폴더의 안쪽은 바깥쪽과 같다. */
@@ -103,8 +101,6 @@ export interface Plan {
   changes: Map<number, Change>;
   /** 규칙마다 바뀌는 수 */
   counts: Partial<Record<Rule, number>>;
-  /** 그대로 두는 파일과 폴더의 수 */
-  left: Partial<Record<Left | KeptFolder | 'out', number>>;
   steps: TidyPlan;
 }
 
@@ -623,17 +619,9 @@ class Draft {
       else if (this.nested.has(index)) add('nested');
       else if (by && by !== 'hand' && by !== 'nested' && name !== was) add(by);
     });
-    const left: Plan['left'] = {};
-    const leave = (why: Left | KeptFolder | 'out') => (left[why] = (left[why] ?? 0) + 1);
-    for (const item of this.items) {
-      if (this.outside.has(item)) leave('out');
-      else if (item.left && !changes.has(item.at)) leave(item.left);
-    }
-    for (const { kept } of look.folders) if (kept) leave(kept);
-    const total = this.items.filter((item) => !item.left && (item.file.folder === 0 || this.scope !== 'here')).length;
     return {
       style: this.style, scope: this.scope, items: this.items, outside: new Set([...this.outside].map(({ at }) => at)),
-      total, places, homes: this.keys, changes, counts, left, steps,
+      places, homes: this.keys, changes, counts, steps,
     };
   }
 }

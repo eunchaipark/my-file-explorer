@@ -9,10 +9,10 @@ import { FIRST_WISH } from '../../lib/tidy/plan';
 import { swapped } from '../../lib/tidy/rename';
 import { keyOf } from '../../lib/tidy/topics';
 import { endTidy, type Pane } from '../../state/tabs';
-import { lookTidy, redoWish, undoWish, wishFor, type Tidying } from '../../state/tidy';
+import { redoWish, undoWish, wishFor, type Tidying } from '../../state/tidy';
 import type { Sheet } from '../../tidy';
 import { Fold } from '../Fold';
-import { IconButton, Segmented } from '../parts';
+import { IconButton } from '../parts';
 import { useOutside } from '../useOutside';
 
 /** 부탁이 닿는 것의 수. 하나도 없으면 하기 전에 알려 준다. */
@@ -26,16 +26,8 @@ function reachOf(ask: Ask, { plan }: Sheet): string {
   }
 }
 
-interface Props {
-  pane: Pane;
-  tidying: Tidying;
-  sheet: Sheet | null;
-  /** 좁아서 그림과 이름을 번갈아 보는지 */
-  turns: boolean;
-}
-
-export function AskBar({ pane, tidying, sheet, turns }: Props) {
-  const { root, wish, side, past, future } = tidying;
+export function AskBar({ pane, tidying, sheet }: { pane: Pane; tidying: Tidying; sheet: Sheet | null }) {
+  const { root, wish, past, future } = tidying;
   const [text, setText] = useState('');
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -53,14 +45,11 @@ export function AskBar({ pane, tidying, sheet, turns }: Props) {
   return (
     <>
       <div ref={box} className="tidy-ask" onBlur={(event) => event.currentTarget.contains(event.relatedTarget) || setOpen(false)}>
-        {turns && (
-          <Segmented label="볼 것" value={side} onChange={(next) => lookTidy(root, { side: next })} options={[{ value: 'map', label: '폴더' }, { value: 'names', label: '이름' }]} />
-        )}
         <div className="tidy-say">
           <WandSparkles size={16} strokeWidth={1.5} />
           <input
             ref={input} className="field" value={text} aria-label="말로 고치기" spellCheck={false} disabled={!sheet}
-            placeholder="바라는 대로 적어 보세요. 예: 월별로 나눠 줘"
+            placeholder="예: 월별로 나눠 줘"
             onChange={(event) => {
               setText(event.target.value);
               setOpen(true);

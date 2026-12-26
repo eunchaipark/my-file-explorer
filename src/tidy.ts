@@ -19,7 +19,7 @@ import { lookTidy, planOf, tidyingAt, useTidy, wishFor, type Tidying } from './s
 import { openMenu, type At } from './state/ui';
 
 /** 정리하는 폴더에서부터 `/`로 적은 자리를 온전한 경로로 */
-export const wholePath = (root: string, path: string) => (path ? path.split('/').reduce(join, root) : root);
+const wholePath = (root: string, path: string) => (path ? path.split('/').reduce(join, root) : root);
 
 const made = new WeakMap<TidyLook, { root: string; files: Entry[]; folders: Map<string, Entry> }>();
 
@@ -50,32 +50,40 @@ export interface Sheet {
   entries: Entry[];
 }
 
-const sheets = new WeakMap<Plan, Sheet & { query: string; open: boolean }>();
+const sheets = new WeakMap<Plan, Sheet & { query: string; turned: readonly string[] }>();
 
-/** ‘그대로 두는 것’은 펼쳐 두었거나 찾는 중일 때만 줄이 있다. */
-export const isShut = ({ key }: Section, open: boolean, query: string) => key === '#left' && !open && !query.trim();
+/** 접혀 있어서 줄이 없는지. ‘그대로 두는 것’은 처음부터 접혀 있고, 찾는 동안에는 모두 펼친다. */
+export const isShut = ({ key }: Section, turned: readonly string[], query: string) => !query.trim() && (key === '#left') !== turned.includes(key);
 
-export function sheetOf({ root, facts, wish, open }: Tidying, query: string): Sheet | null {
+export function sheetOf({ root, facts, wish, turned }: Tidying, query: string): Sheet | null {
   if (!facts) return null;
   const plan = planOf(facts, wish);
   const before = sheets.get(plan);
-  if (before && before.query === query && before.open === open) return before;
+  if (before && before.query === query && before.turned === turned) return before;
   const sections = sift(rowsOf(facts, plan, wish.hand.out), query);
-  const rows = sections.flatMap((section) => (isShut(section, open, query) ? [] : section.rows));
+  const rows = sections.flatMap((section) => (isShut(section, turned, query) ? [] : section.rows));
   const { files, folders } = entriesIn(root, facts.look);
-  const sheet = { facts, plan, sections, rows, entries: rows.map(({ at, path }) => (at === null ? folders.get(path)! : files[at]!)), query, open };
+  const sheet = { facts, plan, sections, rows, entries: rows.map(({ at, path }) => (at === null ? folders.get(path)! : files[at]!)), query, turned };
   sheets.set(plan, sheet);
   return sheet;
 }
 
-export const deskOf = (pane: tabs.Pane): { tidying: Tidying; sheet: Sheet } | null => {
+const deskOf = (pane: tabs.Pane): { tidying: Tidying; sheet: Sheet } | null => {
   const tidying = tidyingAt(useTidy.getState(), tabs.tidyOf(pane));
   const sheet = tidying && sheetOf(tidying, pane.query);
   return sheet ? { tidying, sheet } : null;
 };
 
+/** 묶음을 접거나 편다. */
+export const turnSection = (root: string, turned: readonly string[], key: string) =>
+  lookTidy(root, { turned: turned.includes(key) ? turned.filter((one) => one !== key) : [...turned, key] });
+
+/** 모두 접어 폴더만 보거나, 다시 펼친다. ‘그대로 두는 것’은 바꾸지 않는다. */
+export const turnAll = (root: string, { sections }: Sheet, turned: readonly string[], shut: boolean) =>
+  lookTidy(root, { turned: [...(shut ? sections.map(({ key }) => key).filter((key) => key !== '#left') : []), ...turned.filter((key) => key === '#left')] });
+
 /** 고른 줄 */
-export const chosenRows = (pane: tabs.Pane, { rows, entries }: Sheet): Row[] => rows.filter((_, i) => pane.selected.has(entries[i]!.path));
+const chosenRows = (pane: tabs.Pane, { rows, entries }: Sheet): Row[] => rows.filter((_, i) => pane.selected.has(entries[i]!.path));
 
 // ── 손으로 고치기 ─────────────────────────────────────────────
 
@@ -103,7 +111,7 @@ export function editRow(pane: tabs.Pane, path = pane.cursor) {
   const at = desk?.sheet.entries.findIndex((entry) => entry.path === path) ?? -1;
   const row = desk?.sheet.rows[at];
   if (!desk || !row || isFixed(desk.sheet, row)) return;
-  lookTidy(desk.tidying.root, { editing: { path: row.path }, side: 'names' });
+  lookTidy(desk.tidying.root, { editing: { path: row.path } });
   shownList(pane.id)?.reveal(at);
 }
 
@@ -127,13 +135,13 @@ export function sendRows(root: string, paths: string[], key: string) {
 }
 
 /** 새 폴더를 만들어 보내고, 바로 이름을 적게 한다. */
-function sendToNew(root: string, { plan }: Sheet, paths: string[], side: Tidying['side']) {
+function sendToNew(root: string, { plan }: Sheet, paths: string[]) {
   const names = new Set(plan.places.map(({ name }) => name));
   const key = `+hand:${Date.now().toString(36)}`;
   let name = '새 폴더';
   for (let turn = 2; names.has(name); turn += 1) name = `새 폴더 ${turn}`;
   wishFor(root, (wish) => sendTo(wish, paths, { key, name, parent: '' }));
-  lookTidy(root, { editing: { key, at: side } });
+  lookTidy(root, { editing: { key } });
 }
 
 // ── 메뉴 ──────────────────────────────────────────────────────
@@ -149,25 +157,25 @@ function placesFor({ facts, plan }: Sheet, run: (place: Place) => void, fits: (p
 export function openRowMenu(pane: tabs.Pane, at: At) {
   const desk = deskOf(pane);
   if (!desk) return;
-  const { tidying: { root, wish, side }, sheet } = desk;
+  const { tidying: { root, wish }, sheet } = desk;
   const rows = chosenRows(pane, sheet).filter((row) => !isFixed(sheet, row));
   const [first] = rows;
   if (!first) return;
   const files = rows.filter((row) => row.at !== null);
   const paths = files.map(({ path }) => path);
-  const renamed = files.filter(({ was }) => was !== null);
+  const renamed = files.filter(({ name, was }) => name !== null && name !== was);
   const keys = rows.map((row) => (row.at === null ? keyAt(sheet, row.path) : row.path));
   const whole = wholePath(root, first.path);
   openMenu(at, menu(
     rows.length === 1 && { label: '이름 고치기', icon: Pencil, keys: 'F2', run: () => editRow(pane, whole) },
     renamed.length > 0 && {
-      label: '원래 이름 그대로', icon: Undo2, run: () => wishFor(root, (now) => renamed.reduce((next, { path, was }) => nameFile(next, path, was!), now)),
+      label: '원래 이름 그대로', icon: Undo2, run: () => wishFor(root, (now) => renamed.reduce((next, { path, was }) => nameFile(next, path, was), now)),
     },
     files.length > 0 && {
       label: '다른 폴더로', icon: FolderInput, folders: true,
       items: [
         ...placesFor(sheet, (place) => wishFor(root, (now) => sendTo(now, paths, targetOf(place)))), '-',
-        { label: '새 폴더', icon: FolderPlus, run: () => sendToNew(root, sheet, paths, side) },
+        { label: '새 폴더', icon: FolderPlus, run: () => sendToNew(root, sheet, paths) },
       ],
     },
     rows.every(({ out }) => out) ? { label: '다시 정리에 넣기', icon: CirclePlus, keys: 'Delete', run: () => leaveRows(pane) }
@@ -180,7 +188,7 @@ export function openRowMenu(pane: tabs.Pane, at: At) {
 }
 
 /** 정리한 뒤의 폴더에 든 줄을 모두 고른다. */
-export function pickPlace(pane: tabs.Pane, sheet: Sheet, key: string) {
+function pickPlace(pane: tabs.Pane, sheet: Sheet, key: string) {
   const { sections, rows, entries } = sheet;
   const wanted = new Set(sections.find((section) => section.key === key)?.rows.map(({ path }) => path));
   const paths = entries.filter((_, i) => wanted.has(rows[i]!.path)).map(({ path }) => path);
@@ -188,8 +196,8 @@ export function pickPlace(pane: tabs.Pane, sheet: Sheet, key: string) {
   focusList();
 }
 
-/** 폴더 상자나 묶음 제목의 메뉴 */
-export function openPlaceMenu(pane: tabs.Pane, key: string, at: At, side: Tidying['side']) {
+/** 폴더 상자의 메뉴 */
+export function openPlaceMenu(pane: tabs.Pane, key: string, at: At) {
   const desk = deskOf(pane);
   const place = desk && placeAt(desk.sheet, key);
   if (!place) return;
@@ -199,7 +207,7 @@ export function openPlaceMenu(pane: tabs.Pane, key: string, at: At, side: Tidyin
   const isUnder = (one: Place | undefined): boolean => one !== undefined && (one.key === key || isUnder(placeAt(sheet, one.parent ?? '#')));
   const changes = place.gone || (place.was !== null && place.was !== place.name);
   openMenu(at, menu(
-    !isRoot && !place.kept && !place.gone && { label: '이름 바꾸기', icon: Pencil, run: () => lookTidy(root, { editing: { key, at: side } }) },
+    !isRoot && !place.kept && !place.gone && { label: '이름 바꾸기', icon: Pencil, run: () => lookTidy(root, { editing: { key } }) },
     fresh && {
       label: '다른 폴더에 합치기', icon: FolderInput, folders: true,
       items: placesFor(sheet, (into) => wishFor(root, (now) => mergeFolder(now, key, into.key)), (one) => one.parent !== null && !isUnder(one)),

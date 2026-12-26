@@ -224,22 +224,21 @@ test('파일이 천 개인 폴더도 바로 정리해 보이고, 규칙을 바�
     return timed(page, `menuItem(${JSON.stringify(label)}).click()`, shown);
   };
   const times: Record<string, number> = {};
-  // 바뀔 이름이 먼저 나오고, 그림은 ‘지금’을 잠깐 보인 다음 정리한 모습으로 움직여 간다.
   times['바뀔 이름이 나오기까지'] = await choose('더보기', '폴더 정리', `document.querySelector('.tidy-row')`, '정리와 용량');
-  await expect.poll(() => page.locator('.tidy-card').count()).toBeGreaterThan(2);
+  await expect(page.locator('.tidy-foot button')).toBeEnabled();
   await app.settled();
-  const card = (name: string) => `[...document.querySelectorAll('.tidy-card')].some((card) => card.textContent.includes(${JSON.stringify(name)}))`;
-  times['나누는 방법 바꾸기'] = await choose('폴더 나누는 방법', '해마다 나누기', card('2026새 폴더'));
+  const folder = (name: string) => `[...document.querySelectorAll('.tidy-place')].some((place) => place.textContent.includes(${JSON.stringify(name)}))`;
+  times['나누는 방법 바꾸기'] = await choose('폴더 나누는 방법', '해마다 나누기', folder('2026새 폴더'));
   await app.settled();
-  times['되돌리기'] = await timed(page, press('z', `code: 'KeyZ', ctrlKey: true`), `!(${card('2026새 폴더')})`);
+  times['되돌리기'] = await timed(page, press('z', `code: 'KeyZ', ctrlKey: true`), `!(${folder('2026새 폴더')})`);
   await app.settled();
   await page.getByRole('button', { name: '이름 규칙' }).click();
   await app.settled();
   times['날짜 모양 바꾸기'] = await timed(page, `[...document.querySelectorAll('[role="radio"]')].find((item) => item.textContent.includes('년')).click()`, `/\\d년 \\d/.test(document.querySelector('.tidy-row').textContent)`);
   await page.keyboard.press('Escape');
   await app.settled();
-  const frames = await watchFrames(page, `[...document.querySelectorAll('.tidy button[aria-pressed]')].find((item) => item.textContent === '지금').click()`, 700);
-  console.log(JSON.stringify({ ...times, '지금의 모습으로': frames }, null, 1));
+  const frames = await watchFrames(page, `document.querySelector('.tidy-tools > .icon-button').click()`, 700);
+  console.log(JSON.stringify({ ...times, '모두 접는 동안': frames }, null, 1));
   expect(times['바뀔 이름이 나오기까지']).toBeLessThan(1000);
   for (const name of ['나누는 방법 바꾸기', '되돌리기', '날짜 모양 바꾸기']) expect(times[name], name).toBeLessThan(250);
   expect(frames.worst).toBeLessThan(150);

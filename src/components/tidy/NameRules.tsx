@@ -15,7 +15,7 @@ import { Choices } from '../ViewSettings';
 
 const DAY = { year: 2026, month: 12, day: 3 };
 /** 고른 모양으로 지은 이름의 예 */
-export const sampleOf = (style: Style) => writeName({ title: `회의${style.gap}기록`, day: DAY, version: 'v2' }, style);
+const sampleOf = (style: Style) => writeName({ title: `회의${style.gap}기록`, day: DAY, version: 'v2' }, style);
 
 const SHAPES = Object.entries(SHAPE_SAYS) as [Style['shape'], string][];
 const RULES = Object.entries(RULE_SAYS) as [Rule, string][];

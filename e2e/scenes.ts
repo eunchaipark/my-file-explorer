@@ -1,5 +1,7 @@
 /** 겹침 검사와 눈으로 보는 비교에 함께 쓰는 화면들. 이름은 아주 길게, 상태는 여러 가지로 둔다. */
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import type { AppError, Boot, BuildProgress, Conflict, Job } from '../src/bindings/core';
 import {
@@ -7,6 +9,9 @@ import {
 } from './sample';
 import { item, pick } from './menus';
 import { problem, row } from './windows';
+
+/** 가장 새 버전의 바뀐 점. 진짜 적은 것이 한 줄씩 들어가는지 본다. */
+const NEWEST = readFileSync(join(import.meta.dirname, '../CHANGELOG.md'), 'utf8').split(/^## /m)[1]!.split('\n').filter((line) => line.startsWith('- ')).join('\n');
 
 const visit = (path: string | null, kind = 'folder', open: string[] = []) =>
   ({ visits: [{ place: path === null ? { kind } : { kind, path }, scroll: 0, selected: [], cursor: null }], at: 0, open });
@@ -120,7 +125,7 @@ const packing = async (page: Page) => {
   await expect(page.getByRole('dialog')).toBeVisible();
 };
 
-/** 폴더를 정리하는 모습. 좁으면 그림이 먼저 보인다. */
+/** 폴더를 정리하는 모습 */
 const tidy = (act?: (page: Page) => Promise<unknown>, more: Scene = {}): Scene => ({
   boot: open(`${HOME}\\Downloads`), ...more,
   act: async (page) => {
@@ -129,7 +134,7 @@ const tidy = (act?: (page: Page) => Promise<unknown>, more: Scene = {}): Scene =
     await act?.(page);
   },
 });
-const tidied = (page: Page) => expect(page.getByRole('group', { name: '정리한 뒤의 폴더' })).toBeVisible();
+const tidied = (page: Page) => expect(page.locator('.tidy-row').first()).toBeVisible();
 
 /** 디스크를 정리하는 모습 */
 const clean = (act?: (page: Page) => Promise<unknown>, more: Scene = {}): Scene => ({
@@ -150,13 +155,6 @@ const unfold = (...titles: string[]) => async (page: Page) => {
     await head.click({ position: { x: 200, y: 20 } });
     await expect(head).toHaveAttribute('aria-expanded', 'true');
   }
-};
-/** 좁을 때 그림 대신 이름이 보이게 한다. */
-const toNames = async (page: Page) => {
-  await tidied(page);
-  await page.setViewportSize({ width: 720, height: 760 });
-  await page.getByRole('group', { name: '볼 것' }).getByRole('button', { name: '이름' }).click();
-  await expect(page.locator('.tidy-row').first()).toBeVisible();
 };
 const say = (text: string, sends = false) => async (page: Page) => {
   await tidied(page);
@@ -313,16 +311,17 @@ export const SCENES: Record<string, Scene> = {
   '큰 파일이 없음': { boot: weigh(weighing(`${SITE}\\사진 원본`, true)) },
   '나란히 본 용량': { boot: weigh(weighing('C:\\'), weighing(`${HOME}\\Documents`, true)), answers: halfway(false) },
   '폴더 정리': tidy(tidied),
-  '정리하기 전의 모습': tidy(async (page) => {
+  '폴더를 접어 둔 정리': tidy(async (page) => {
     await tidied(page);
-    await page.getByRole('group', { name: '그림' }).getByRole('button', { name: '지금' }).click();
+    await page.getByRole('button', { name: '모두 접기' }).click();
+    await expect(page.locator('.tidy-row')).toHaveCount(0);
   }),
-  '정리할 이름': tidy(async (page) => {
-    await toNames(page);
+  '정리할 것을 모두 고름': tidy(async (page) => {
+    await tidied(page);
     await page.keyboard.press('Control+a');
   }),
   '정리할 이름을 고치는 중': tidy(async (page) => {
-    await toNames(page);
+    await tidied(page);
     await page.locator('.tidy-row').nth(1).dblclick();
     await page.locator('.tidy-field input').fill(`${LONG}: 사본`);
     await page.keyboard.press('Enter');
@@ -330,7 +329,8 @@ export const SCENES: Record<string, Scene> = {
   }),
   '정리할 폴더의 이름을 고치는 중': tidy(async (page) => {
     await tidied(page);
-    await page.locator('.tidy-card').nth(1).getByRole('button').first().dblclick();
+    await page.locator('.tidy-title').nth(0).getByRole('button', { name: '폴더 바꾸기' }).click();
+    await pick(page, '이름 바꾸기');
     await page.locator('.tidy-field input').fill('a/b');
     await page.keyboard.press('Enter');
     await expect(page.locator('.tidy-field [role="alert"]')).toBeVisible();
@@ -339,13 +339,13 @@ export const SCENES: Record<string, Scene> = {
   '정리해 달라는 말을 모름': tidy(say(LONG)),
   '부탁한 대로 한 정리': tidy(say(`영수증은 ${LONG.slice(0, 40)} 폴더로 모으고 회의를 미팅으로 바꾸고 엑셀은 그대로 둬`, true)),
   '정리하는 이름 규칙': tidy(async (page) => {
-    await toNames(page);
+    await tidied(page);
     await page.getByRole('button', { name: '이름 규칙' }).click();
     await expect(page.getByRole('dialog', { name: '이름 규칙' })).toBeVisible();
   }),
   '정리하지 않는 폴더': tidy((page) => expect(page.locator('.tidy').getByRole('alert')).toBeVisible(), { answers: { tidy_look: () => untidyOf({ folders: [], files: [], refused: 'home' }) } }),
   '정리할 것이 없음': tidy((page) => expect(page.locator('.tidy-foot')).toContainText('이미 가지런합니다'), { answers: { tidy_look: () => untidyOf({ files: [], folders: [{ path: '', kept: null, items: 0 }], cut: true }) } }),
-  '정리하는 동안의 진행 상황과 모아 둔 것': tidy(toNames, {
+  '정리하는 동안의 진행 상황과 모아 둔 것': tidy(tidied, {
     boot: { ...open(`${HOME}\\Downloads`), shelf: SHELF, jobs: [job({ count: 1, firstName: `${LONG}.xlsx` }), job({ id: 2, phase: 'diskFull' })] },
   }),
   '디스크 정리': clean(),
@@ -459,7 +459,7 @@ export const SCENES: Record<string, Scene> = {
   '업데이트가 기다리는 중': { boot: { update: { ...NEWER, phase: 'waiting' } } },
   '업데이트 설치': { boot: { update: { ...NEWER, phase: 'installing' } } },
   '설정의 업데이트': {
-    boot: { update: { ...NEWER, found: { version: '0.3.0', notes: `- ${LONG}\n- ${'https://'.repeat(20)}` } } },
+    boot: { update: { ...NEWER, found: { version: '0.3.0', notes: `${NEWEST}\n- ${'https://'.repeat(20)}` } } },
     act: async (page) => {
       await setting(page);
       await page.getByText('새 버전 자동으로 확인').scrollIntoViewIfNeeded();
@@ -573,8 +573,11 @@ export const SCENES: Record<string, Scene> = {
     await expect(page.locator('.thumb canvas').first()).toBeVisible();
   }),
   '미리보기 · 엑셀': look('xlsx', async (page) => {
-    await page.keyboard.press('Control+a');
-    await expect(page.locator('.pill')).toContainText('평균');
+    // 컴퓨터가 바쁘면 표가 자판을 받기 전에 누르게 된다.
+    await expect(async () => {
+      await page.keyboard.press('Control+a');
+      await expect(page.locator('.pill')).toContainText('평균', { timeout: 1_000 });
+    }).toPass();
     await seek(page, '고객');
   }),
   '미리보기 · 칸이 많은 시트': look('xlsx', async (page) => {
