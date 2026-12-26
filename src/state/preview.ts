@@ -97,10 +97,12 @@ export function openPreview(): boolean {
   return true;
 }
 
-/** 이 파일을 골라 크게 본다. */
-export function previewFile(path: string) {
-  setSelection(activePane().id, [path], path);
-  openPreview();
+/** 이 파일을 골라 크게 본다. 보고 있는 목록에 없으면 거짓 */
+export function previewFile(path: string): boolean {
+  const { id } = activePane();
+  if (!shownList(id)?.entries.some((entry) => entry.path === path)) return false;
+  setSelection(id, [path], path);
+  return openPreview();
 }
 
 export const closePreview = () => setPreview(activePane().id, false);

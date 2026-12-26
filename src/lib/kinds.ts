@@ -83,6 +83,8 @@ export const hasOwnIcon = (name: string) => ['exe', 'lnk', 'msi', 'url'].include
 
 export const isShortcut = (name: string) => extOf(name) === 'lnk';
 export const isProgram = (name: string) => ['exe', 'msi', 'bat', 'cmd'].includes(extOf(name));
+/** 이 앱이 풀 수 있는 압축 파일 */
+export const isZip = (name: string) => extOf(name) === 'zip';
 
 export function locationIcon(location: Location): LucideIcon {
   return { phone: Smartphone, cloud: Cloud, network: Network, linux: SquareTerminal }[location.kind];

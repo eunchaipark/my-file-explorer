@@ -1,3 +1,4 @@
+import { Lock } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Archive as Contents } from '../../bindings/core';
 import { flatten, type Leaf } from '../../lib/archive';
@@ -8,7 +9,8 @@ import { nameOf } from '../../lib/paths';
 import { fold, forms } from '../../lib/search';
 import { placeIn, useAsViewer } from '../../state/preview';
 import { grow, useScale } from '../../state/scale';
-import { Name } from '../parts';
+import { unpack } from '../../zip';
+import { Button, Name } from '../parts';
 import { evenly, scrollToSee, useInView } from '../useInView';
 import { useSize } from '../useSize';
 import { Facts } from './Facts';
@@ -75,11 +77,12 @@ export default function Archive({ entry, on, onReady, onTrouble }: ViewerProps) 
         {contents && (
           <span className="cut">
             {[
-              `파일 ${count(contents.files)}개`, `풀면 ${fileSize(contents.size)}`,
+              `파일 ${count(contents.files)}개`, `풀면 ${fileSize(contents.size)}`, contents.locked && '비밀번호가 걸려 있습니다',
               listed < contents.files && `앞의 ${count(listed)}개만 보입니다`,
             ].filter(Boolean).join(' · ')}
           </span>
         )}
+        {contents && rows.length > 0 && <Button kind="primary" onClick={() => void unpack([entry.path])}>압축 풀기</Button>}
       </Facts>
       <div
         ref={box} className="zip" role="list" aria-label={nameOf(entry.path)}
@@ -103,6 +106,7 @@ function Row({ leaf, y, mark }: { leaf: Leaf; y: number; mark: 'now' | 'found' |
     <div className="zip-row" role="listitem" style={{ top: y, '--depth': leaf.depth } as React.CSSProperties} data-mark={mark}>
       <Icon size={16} strokeWidth={1.5} />
       <Name text={leaf.name} isDir={leaf.isDir} />
+      {leaf.locked && <Lock size={12} strokeWidth={1.5} aria-label="잠김" />}
       <span className="zip-when">{leaf.modified ? when(Date.parse(leaf.modified)) : ''}</span>
       <span className="zip-size">{leaf.isDir ? '' : fileSize(leaf.size)}</span>
     </div>

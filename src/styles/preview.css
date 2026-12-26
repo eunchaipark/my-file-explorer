@@ -41,7 +41,8 @@
 .open-with > .button { padding: 0 var(--s-12); white-space: nowrap; }
 .open-with > .button:first-child { flex: 0 1 auto; min-width: 0; }
 .open-with > .button:first-child:not(:last-child) { border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
-.open-with > .button:not(:first-child) { flex: none; padding: 0 6px; border-left: 1px solid rgba(255,255,255,0.4); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+.open-with > .button:not(:first-child) { flex: none; padding: 0 6px; border-left: 1px solid var(--border); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+.open-with > .button[data-kind="primary"]:not(:first-child) { border-color: rgba(255,255,255,0.4); }
 .open-with > .button:active:not(:disabled) { scale: none; }
 
 /* 파일 하나가 한 겹이다. 다음 것은 준비될 때까지 숨어 있다가 앞의 것과 한 번에 바뀐다. */
@@ -71,6 +72,7 @@
 }
 
 .facts > .cut { flex: 0 1 auto; }
+.facts > .button { flex: none; min-height: 0; margin-left: auto; }
 .facts > .segmented { margin-left: -8px; }
 /* 지금 읽는 방법을 적은 글이면서, 누르면 바꾸는 버튼이다. */
 .fact { position: relative; flex: 0 1 auto; min-width: 3rem; padding: 2px 6px; margin: 0 -6px; border-radius: var(--radius-xs); white-space: nowrap; transition: background var(--t-hover), color var(--t-hover); }

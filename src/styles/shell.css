@@ -296,5 +296,6 @@
 .info > dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px var(--s-16); margin: var(--s-16) 0; font-size: var(--f-12); }
 .info > dl > dt { color: var(--text-secondary); }
 .info > dl > dd { text-align: right; overflow-wrap: anywhere; user-select: text; }
+.info-does { display: flex; flex-wrap: wrap; gap: var(--s-8); }
 :is(.info, .disk-card) .link { color: var(--accent); }
 :is(.info, .disk-card) .link:hover { text-decoration: underline; }

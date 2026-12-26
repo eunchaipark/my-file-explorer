@@ -281,6 +281,8 @@ body:has(.ghost) { background: none; }
 .entry [data-secret] > .field { padding-right: 36px; }
 .entry .icon-button { position: absolute; top: calc(50% - 12px); right: 6px; }
 .entry:not(:first-child), .entry-pair { margin-top: var(--s-16); }
+/* 켜면 나오는 칸. 앞머리를 켠 것의 이름에 맞춘다. */
+.under { padding: var(--s-4) 0 0 calc(16px + var(--s-12)); }
 .entry-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--s-16) var(--s-12); }
 .entry-pair > .entry { margin-top: 0; }
 .checks { margin-top: var(--s-12); }

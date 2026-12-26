@@ -3,7 +3,7 @@
 import type { Connection, Entry, TransferMode } from './bindings/core';
 import { object } from './lib/format';
 import { host, toAppError } from './lib/host';
-import { isShortcut } from './lib/kinds';
+import { isShortcut, isZip } from './lib/kinds';
 import { explain, explainConnect } from './lib/messages';
 import { computerOf, isBin, isInside, isLinux, nameOf, outermost, parentOf, pathKey, samePath } from './lib/paths';
 import { arrange, groupEntries, isVisible } from './lib/sort';
@@ -11,8 +11,8 @@ import { askLogin, mayChange, needsLogin } from './state/connections';
 import { changeSettings, connectionOf, core, diskOf, isFavorite, isRemote, useCore, viewOf } from './state/core';
 import { onRenamed, readDir, useDirs } from './state/dirs';
 import { chosenOne, isBeside, usePanel } from './state/panel';
-import { startMeasuring } from './state/places';
-import { closePreview, isPreviewing } from './state/preview';
+import { isOwnZip, programsOf, startMeasuring } from './state/places';
+import { closePreview, isPreviewing, previewFile } from './state/preview';
 import { shownList } from './state/shown';
 import {
   activateTab, activePane, activeTab, focusPane, fold, folder, folderOf, go, goUp, isBesides, isListed, lineOf, openTab, parentPlace, pathOf,
@@ -35,8 +35,18 @@ const undoAction = { label: '실행 취소', run: undo };
 
 // ── 열기 ──────────────────────────────────────────────────────
 
-/** 폴더는 이 자리에서, 파일은 기본 프로그램으로, 바로 가기는 가리키는 곳을 연다. */
-export async function openEntry(paneId: string, entry: Pick<Entry, 'path' | 'name' | 'isDir'>) {
+type Named = Pick<Entry, 'path' | 'name' | 'isDir'>;
+
+/** 폴더는 이 자리에서, 파일은 기본 프로그램으로, 바로 가기는 가리키는 곳을 연다. zip은 안에 든 것을 보여 준다. */
+export async function openEntry(paneId: string, entry: Named) {
+  if (isZip(entry.name) && !entry.isDir && !isPreviewing()) {
+    const { default: program } = await programsOf(entry.path);
+    if (isOwnZip(entry.name, program) && activePane().id === paneId && previewFile(entry.path)) return;
+  }
+  await openOutside(paneId, entry);
+}
+
+async function openOutside(paneId: string, entry: Named) {
   if (entry.isDir) return go(paneId, folder(entry.path), [], true);
   if (isShortcut(entry.name)) {
     const target = await targetOf(entry.path);
@@ -67,7 +77,7 @@ export async function openEntries(paneId: string, entries: Entry[]) {
   if (entries.length > MANY && !(await confirm({ title: `${entries.length}개를 모두 열까요?`, action: '모두 열기' }))) return;
   for (const entry of entries) {
     if (entry.isDir) openTab(folder(entry.path), { activate: false });
-    else await openEntry(paneId, entry);
+    else await openOutside(paneId, entry);
   }
 }
 

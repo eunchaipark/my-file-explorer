@@ -17,6 +17,7 @@ import { checkFolder, FolderPicker } from './FolderPicker';
 import { LoginDialog } from './LoginDialog';
 import { Notices } from './Notices';
 import { SettingsDialog } from './SettingsDialog';
+import { PackDialog, UnlockDialog } from './ZipDialogs';
 import { Fold } from '../Fold';
 import { Installing } from '../Update';
 import { Button, splitMiddle } from '../parts';
@@ -82,6 +83,10 @@ function One({ dialog }: { dialog: Open }) {
       return <BuildRecord id={dialog.job} />;
     case 'bundle':
       return <BundleDialog {...dialog} />;
+    case 'unlock':
+      return <UnlockDialog key={dialog.zip} {...dialog} />;
+    case 'pack':
+      return <PackDialog {...dialog} />;
     case 'settings':
       return <SettingsDialog />;
     case 'closing':
@@ -147,7 +152,7 @@ function Label({ name, body, hint, done }: Open & { kind: 'label' }) {
   );
 }
 
-function PickFolder({ title, action, start, done, back = closeDialog }: Open & { kind: 'pickFolder' }) {
+function PickFolder({ title, body, action, start, done, back = closeDialog }: Open & { kind: 'pickFolder' }) {
   const [value, setValue] = useState(start ?? '');
   const [problem, setProblem] = useState<string | null>(null);
   const submit = async () => {
@@ -157,7 +162,10 @@ function PickFolder({ title, action, start, done, back = closeDialog }: Open & {
     done(checked.path);
   };
   return (
-    <Dialog title={title} onClose={back} onSubmit={() => void submit()} footer={<><Cancel onClick={back} /><Button type="submit" kind="primary">{action}</Button></>}>
+    <Dialog
+      title={title} body={body} onClose={back} onSubmit={() => void submit()}
+      footer={<><Cancel onClick={back} /><Button type="submit" kind="primary">{action}</Button></>}
+    >
       <FolderPicker value={value} problem={problem} onChange={(next) => { setValue(next); setProblem(null); }} />
     </Dialog>
   );

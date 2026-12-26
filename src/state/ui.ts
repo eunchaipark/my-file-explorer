@@ -1,7 +1,7 @@
 /** 이 창 위에 잠깐 뜨는 것들. 메뉴, 알림, 입력 창 */
 
 import { create } from 'zustand';
-import type { Address, AppError, BuildGoal, BuildPlan, BundleExtras, BundlePlan, Connection, Project } from '../bindings/core';
+import type { Address, AppError, BuildGoal, BuildPlan, BundleExtras, BundlePlan, Connection, PackPlan, Project } from '../bindings/core';
 import type { MenuEntry } from '../lib/menu';
 import { explain } from '../lib/messages';
 import type { Obstacle } from '../lib/projects';
@@ -37,7 +37,7 @@ export type Dialog =
   | { kind: 'editConnection'; connection: Connection }
   | { kind: 'relocate'; path: string }
   /** `back`이 있으면 고르지 않고 닫았을 때 보던 창으로 돌아간다. */
-  | { kind: 'pickFolder'; title: string; action: string; start: string | null; done: (path: string) => void; back?: () => void }
+  | { kind: 'pickFolder'; title: string; body?: string; action: string; start: string | null; done: (path: string) => void; back?: () => void }
   | { kind: 'renameMany'; paths: string[]; name: string }
   | { kind: 'failures'; job: number }
   | { kind: 'askBuild'; plan: BuildPlan }
@@ -46,6 +46,10 @@ export type Dialog =
   | { kind: 'record'; job: number }
   /** 아직 살펴보는 중이면 `plan`이 없다. `task`는 그 일을 그만둘 때 쓰는 번호다. */
   | { kind: 'bundle'; task: number; name: string; plan: BundlePlan | null; extras: BundleExtras }
+  /** `zip`의 비밀번호를 묻는다. `passwords`는 앞의 zip에서 맞은 것이다. */
+  | { kind: 'unlock'; zip: string; paths: string[]; dest: string | null; passwords: string[] }
+  /** 만들 곳을 고르고 돌아왔을 때 적던 것이 그대로 있게, 고친 이름과 건 비밀번호를 함께 둔다. */
+  | { kind: 'pack'; paths: string[]; plan: PackPlan; name: string | null; password: string | null }
   | { kind: 'settings' }
   | { kind: 'notices' }
   | { kind: 'closing' };

@@ -24,6 +24,7 @@ import type {
   LoginDraft,
   Modifiers,
   NewTemplate,
+  PackPlan,
   PictureInfo,
   Programs,
   Project,
@@ -236,6 +237,13 @@ export const host = {
   /** `id`는 그만둘 때 `cancel`에 넘기는 번호다. */
   planBundle: (id: number, path: string) => ask<BundlePlan>('plan_bundle', { id, path }),
   bundle: (path: string, dest: string, extras: BundleExtras) => ask<void>('bundle', { path, dest, extras }),
+
+  // 압축
+  /** 잠긴 zip에 맞는 비밀번호가 없으면 아무것도 풀지 않고 `locked` 오류로 그 zip을 알린다. */
+  unpack: (paths: string[], dest: string | null, passwords: string[]) => ask<void>('unpack', { paths, dest, passwords }),
+  /** `dest`가 없으면 고른 것의 옆이다. 거기에 쓸 수 없으면 다른 폴더를 권한다. */
+  planPack: (paths: string[], dest: string | null) => ask<PackPlan>('plan_pack', { paths, dest }),
+  pack: (paths: string[], dest: string, name: string, password: string | null) => ask<void>('pack', { paths, dest, name, password }),
 
   // 휴지통
   trashEntries: () => invoke<TrashEntry[]>('trash_entries'),

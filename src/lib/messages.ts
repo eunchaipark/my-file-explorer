@@ -118,6 +118,8 @@ const VERB: Record<Job['kind'], [doing: string, done: string]> = {
   redo: ['다시 실행 중', '다시 실행했습니다'],
   build: ['만드는 중', '만들었습니다'],
   bundle: ['묶는 중', '묶었습니다'],
+  unpack: ['압축 푸는 중', '압축을 풀었습니다'],
+  pack: ['압축하는 중', '압축했습니다'],
   tidy: ['정리 중', '정리했습니다'],
   clean: ['비우는 중', '비웠습니다'],
 };
@@ -140,7 +142,7 @@ export function doing(job: Job): [what: string, doing: string] {
     case 'disconnected':
       return ['', '연결이 끊겨 기다리는 중'];
     case 'diskFull':
-      return ['', '공간이 부족해 복사를 멈췄습니다'];
+      return ['', job.kind === 'copy' || job.kind === 'move' ? '공간이 부족해 복사를 멈췄습니다' : '공간이 부족해 멈췄습니다'];
     case 'done':
     case 'cancelled':
       return ['', `${count(job.failures.length)}개를 처리하지 못했습니다`];
@@ -149,6 +151,9 @@ export function doing(job: Job): [what: string, doing: string] {
   }
 }
 
+/** 다른 곳을 가리키는 링크는 푼 자리 밖을 건드릴 수 있어 zip에 넣지도, 풀지도 않는다. */
+export const linksText = (links: number) => `다른 곳을 가리키는 링크 ${count(links)}개는 뺐습니다`;
+
 /** 끝난 뒤의 알림. ‘3개 항목을 휴지통으로 옮겼습니다’ */
 export function finished(job: Job): string {
   const verb = VERB[job.kind][1];
@@ -156,7 +161,9 @@ export function finished(job: Job): string {
   if (isPlain(job) && job.kind !== 'clean') return verb;
   if (job.phase === 'cancelled') return '작업을 그만두었습니다';
   if (job.kind === 'tidy') return `‘${job.firstName.normalize('NFC')}’ 폴더를 ${verb}`;
-  if (job.kind === 'bundle') return `${quoted(nameOf(job.results[0] ?? '').normalize('NFC'), toward)} ${verb}`;
+  const without = job.links ? `. ${linksText(job.links)}` : '';
+  if (job.kind === 'bundle' || job.kind === 'pack') return `${quoted(nameOf(job.results[0] ?? '').normalize('NFC'), toward)} ${verb}${without}`;
   const what = job.count === 1 ? `‘${job.firstName.normalize('NFC')}’` : `${count(job.count)}개`;
+  if (job.kind === 'unpack') return `${what}의 ${verb}${without}`;
   return `${what} 항목을 ${verb}`;
 }

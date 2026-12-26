@@ -67,12 +67,13 @@ describe('문서에 적힌 그림의 자리', () => {
 });
 
 describe('압축 파일의 목록', () => {
-  const file = (path: string, size = 1) => ({ path, isDir: false, size, modified: null });
+  const file = (path: string, size = 1, locked = false) => ({ path, isDir: false, size, modified: null, locked });
 
   it('경로를 폴더 모양으로 늘어놓고, 폴더를 먼저 둔다', () => {
-    const list = flatten([file('b.txt'), file('글/2.txt'), file('글/10.txt', 7), { path: '빈 폴더/', isDir: true, size: 0, modified: null }, file('글/안/속.txt')]);
+    const list = flatten([file('b.txt'), file('글/2.txt'), file('글/10.txt', 7), { path: '빈 폴더/', isDir: true, size: 0, modified: null, locked: false }, file('글/안/속.txt', 1, true)]);
     expect(list.map(({ name, isDir, depth }) => `${'  '.repeat(depth)}${name}${isDir ? '/' : ''}`)).toEqual(['글/', '  안/', '    속.txt', '  2.txt', '  10.txt', '빈 폴더/', 'b.txt']);
     expect(list.find((leaf) => leaf.name === '10.txt')!.size).toBe(7);
+    expect(list.filter((leaf) => leaf.locked).map((leaf) => leaf.name)).toEqual(['속.txt']);
   });
 
   it('이름이 같은 파일과 폴더가 함께 있어도 둘 다 나온다', () => {

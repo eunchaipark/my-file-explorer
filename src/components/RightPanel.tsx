@@ -4,18 +4,19 @@ import * as act from '../actions';
 import type { Disk, Entry } from '../bindings/core';
 import { useCurrentFolder } from './Sidebar';
 import { count, diskSize, fileSize, fullDate, toward, when } from '../lib/format';
-import { diskIcon, isProgram, kindOf } from '../lib/kinds';
+import { diskIcon, isProgram, isZip, kindOf } from '../lib/kinds';
 import { useSoftChange } from '../lib/motion';
 import { extOf, nameOf, parentOf, samePath } from '../lib/paths';
 import { openConnectionMenu, openDiskMenu, openPanelMenu } from '../menus';
 import { canClean } from '../state/clean';
 import { connectionOf, placeName, shownName, useCore } from '../state/core';
 import { chosenOne, usePanel } from '../state/panel';
-import { programsOf, startMeasuring, stopMeasuring, useMeasured, useProgramNames } from '../state/places';
+import { isOwnZip, programsOf, startMeasuring, stopMeasuring, useMeasured, useProgramNames } from '../state/places';
 import { canSurvey, seenBy, useSurvey } from '../state/survey';
 import { activePane, activeTab, folder, go, LEFT, openClean, openSurvey, pathOf, previewed, useTabs } from '../state/tabs';
 import { useUi, type At } from '../state/ui';
 import { isNarrow } from '../state/widths';
+import { unpack } from '../zip';
 import { Bar, Button, FileIcon, levelOf, LevelText } from './parts';
 import { SmallPreview } from './preview/SmallPreview';
 import { useEntry } from './useEntry';
@@ -157,9 +158,12 @@ function Info({ entry }: { entry: Entry }) {
             </>
           )}
         </dl>
-        <Button onClick={() => void act.openEntry(activePane().id, entry)}>
-          {program && !entry.isDir && !isProgram(entry.name) ? `${toward(program.name)} 열기` : '열기'}
-        </Button>
+        <div className="info-does">
+          {!entry.isDir && isZip(entry.name) && <Button kind="primary" onClick={() => void unpack([entry.path])}>압축 풀기</Button>}
+          <Button onClick={() => void act.openEntry(activePane().id, entry)}>
+            {program && !entry.isDir && !isProgram(entry.name) && !isOwnZip(entry.name, program) ? `${toward(program.name)} 열기` : '열기'}
+          </Button>
+        </div>
       </div>
     </>
   );

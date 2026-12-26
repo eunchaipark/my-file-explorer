@@ -6,12 +6,13 @@ import { onBuilt, showResults, sinceNow, type Since } from './build';
 import { stripIndex, useDrag } from './drag';
 import { host, onCore, toAppError } from './lib/host';
 import { finished } from './lib/messages';
-import { parentOf } from './lib/paths';
+import { nameOf, parentOf } from './lib/paths';
 import { wakeCleaning } from './state/clean';
 import { onConnections } from './state/connections';
 import { core, useCore } from './state/core';
 import { onDirsChanged, onListingPart, onMoved } from './state/dirs';
 import { onMeasured, refreshHome, refreshTrash } from './state/places';
+import { isPreviewing } from './state/preview';
 import { applyTextScale } from './state/scale';
 import { wakeSurveys } from './state/survey';
 import { wakeTidying } from './state/tidy';
@@ -54,8 +55,8 @@ function finishJobs(jobs: Job[]) {
     const canUndo = job.kind !== 'delete' && job.kind !== 'undo' && job.kind !== 'redo' && (job.cleaned === null || job.cleaned.moved > 0) && core().history.undo !== null;
     if (job.phase === 'done' || job.filesDone > 0 || job.kind !== 'copy') {
       const undoes = canUndo && job.phase === 'done' ? { label: '실행 취소', run: undo } : undefined;
-      // 묶은 파일은 보통 프로젝트 폴더의 바깥에 생긴다. 보이지 않으면 거기로 데려다준다.
-      const goes = job.kind === 'bundle' && job.results.length > 0 && !isInView(job);
+      // 묶은 파일은 보통 프로젝트 폴더의 바깥에 생기고, 압축은 다른 폴더에 풀기도 한다. 보이지 않으면 거기로 데려다준다.
+      const goes = ['bundle', 'unpack', 'pack'].includes(job.kind) && job.results.length > 0 && !isInView(job);
       notify(finished(job), goes ? { label: '폴더에서 보기', run: () => showResults(job) } : undoes);
     }
     selectResults(job);
@@ -64,15 +65,20 @@ function finishJobs(jobs: Job[]) {
   }
 }
 
-/** 새로 생긴 것이 보고 있는 폴더나 트리에서 펼친 폴더, 옆 단에 나와 있는 폴더에 있는지 */
-function isInView({ results }: Job): boolean {
-  const dir = parentOf(results[0] ?? '');
-  return dir !== null && (isListed(activePane(), dir) || isBesides(activePane(), dir));
+/** 푼 zip을 아직 크게 들여다보고 있는지. 그러면 목록으로 돌아가 푼 것을 보여 준다. */
+const isLookingIn = ({ kind, count, firstName }: Job) =>
+  kind === 'unpack' && count === 1 && nameOf(activePane().cursor ?? '') === firstName;
+
+/** 새로 생긴 것이 보고 있는 폴더나 트리에서 펼친 폴더, 옆 단에 나와 있는 폴더에 있는지. 크게 미리 보는 동안에는 목록이 보이지 않는다. */
+function isInView(job: Job): boolean {
+  const dir = parentOf(job.results[0] ?? '');
+  return dir !== null && (isListed(activePane(), dir) || isBesides(activePane(), dir)) && (!isPreviewing() || isLookingIn(job));
 }
 
 function selectResults(job: Job) {
   // 정리한 것은 여러 폴더에 흩어져 있어 하나만 골라 줄 까닭이 없다.
   if (['trash', 'tidy', 'clean'].includes(job.kind) || !isInView(job)) return;
+  if (isPreviewing()) return showResults(job);
   const dir = parentOf(job.results[0]!)!;
   selectWhenListed(dir, job.results.filter((path) => parentOf(path) === dir), begun.get(job.id)!.since.picks);
 }
