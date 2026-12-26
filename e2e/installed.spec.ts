@@ -914,14 +914,15 @@ if (previous) {
       else tool('unzip', '-q', '받은 것.zip', '-d', others);
       await same('푼 곳/다른 것/제주 여행');
       if (!WINDOWS) return;
-      if (unzipByExplorer(at('받은 것.zip'), app.path('푼 곳/탐색기'), 2)) {
+      const names = ['제주 여행', '메모.txt'];
+      if (unzipByExplorer(at('받은 것.zip'), app.path('푼 곳/탐색기'), names)) {
         await same('푼 곳/탐색기/제주 여행');
         expect(app.read('푼 곳/탐색기/메모.txt')).toBe('우유, 달걀');
         return;
       }
       // 여기서 만든 zip이 잘못되어 못 푼 것이면 7-Zip으로 만든 것은 풀린다.
-      tool(SEVEN, 'a', '-tzip', '-mcu=on', '견줄 것.zip', '제주 여행', '메모.txt');
-      expect(unzipByExplorer(at('견줄 것.zip'), app.path('푼 곳/견줄 것'), 2)).toBe(false);
+      tool(SEVEN, 'a', '-tzip', '-mcu=on', '견줄 것.zip', ...names);
+      expect(unzipByExplorer(at('견줄 것.zip'), app.path('푼 곳/견줄 것'), names)).toBe(false);
       console.log('이 Windows의 탐색기는 7-Zip으로 만든 것도 풀지 못했습니다');
     });
   });

@@ -1,7 +1,7 @@
 /** 진짜 Windows에서 사람 대신 키와 마우스를 누르고, 화면에 무엇이 떠 있는지 본다. 설치해서 켜 보는 시험만 쓴다. */
 
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 export const SHOTS = join(import.meta.dirname, '../node_modules/.installed');
@@ -24,6 +24,13 @@ export function powershell(script: string): string {
 }
 const lines = (text: string) => text.split(/\r?\n/).filter(Boolean);
 
+/** 날짜까지 그대로 베낀다. node의 `cpSync`는 영어 Windows에서 한글 경로를 만나면 시험하던 프로그램째 죽거나, 깨진 이름으로 베낀다. */
+function copyAll(from: string, to: string) {
+  if (!statSync(from).isDirectory()) return copyFileSync(from, to);
+  mkdirSync(to, { recursive: true });
+  for (const name of readdirSync(from)) copyAll(join(from, name), join(to, name));
+}
+
 /** 원래 탐색기는 그 Windows의 글자로 적을 수 없는 이름을 압축하지 않는다. GitHub의 Windows는 영어라서, 경로까지 모두 영어인 폴더를 빌려 쓴다. */
 function inPlainFolder(work: (dir: string) => void) {
   const dir = mkdtempSync('C:\\zip-');
@@ -41,7 +48,7 @@ function inPlainFolder(work: (dir: string) => void) {
 export function zipByExplorer(from: string[], zip: string): boolean {
   let done = false;
   inPlainFolder((dir) => {
-    for (const path of from) cpSync(path, join(dir, basename(path)), { recursive: true, preserveTimestamps: true });
+    for (const path of from) copyAll(path, join(dir, basename(path)));
     const made = join(dir, 'made.zip');
     done = powershell(`
       [IO.File]::WriteAllBytes('${made}', [byte[]](0x50, 0x4B, 5, 6 + ,0 * 18))
@@ -61,8 +68,8 @@ export function zipByExplorer(from: string[], zip: string): boolean {
   return done;
 }
 
-/** 원래 탐색기로 푼다. `count`개가 나올 때까지 기다리고, 나오지 않으면 `false` */
-export function unzipByExplorer(zip: string, to: string, count: number): boolean {
+/** 원래 탐색기로 푼다. `names`가 모두 나올 때까지 기다리고, 그 이름대로 나오지 않으면 `false` */
+export function unzipByExplorer(zip: string, to: string, names: string[]): boolean {
   inPlainFolder((dir) => {
     const [box, out] = [join(dir, 'box.zip'), join(dir, 'out')];
     copyFileSync(zip, box);
@@ -70,11 +77,11 @@ export function unzipByExplorer(zip: string, to: string, count: number): boolean
     powershell(`
       $shell = New-Object -ComObject Shell.Application
       $shell.NameSpace('${out}').CopyHere($shell.NameSpace('${box}').Items(), 0x614)
-      for ($i = 0; $i -lt 200 -and @(Get-ChildItem -LiteralPath '${out}').Count -lt ${count}; $i++) { Start-Sleep -Milliseconds 100 }
+      for ($i = 0; $i -lt 200 -and @(Get-ChildItem -LiteralPath '${out}').Count -lt ${names.length}; $i++) { Start-Sleep -Milliseconds 100 }
       Start-Sleep -Milliseconds 500`);
-    cpSync(out, to, { recursive: true, preserveTimestamps: true });
+    copyAll(out, to);
   });
-  return existsSync(to) && readdirSync(to).length === count;
+  return names.every((name) => existsSync(join(to, name)));
 }
 
 /** 바탕화면째로 찍는다. 화면이 없는 컴퓨터에서는 찍지 못한다. */
