@@ -48,7 +48,7 @@ async function plan() {
 function publish() {
   // 여기까지는 열쇠 없이도 옴. 그래서 만들고 설치해 보는 데에서 난 문제를 먼저 볼 수 있음
   if (!process.env.TAURI_SIGNING_PRIVATE_KEY) {
-    stop('저장소에 TAURI_SIGNING_PRIVATE_KEY 비밀 값이 없어 배포하지 못했습니다. README의 ‘처음 한 번’을 따라 넣은 다음 이 작업을 다시 돌리세요.');
+    stop('저장소에 TAURI_SIGNING_PRIVATE_KEY 비밀 값이 없어 배포하지 못했습니다. docs/개발.md의 ‘처음 한 번’을 따라 넣은 다음 이 작업을 다시 돌리세요.');
   }
   const built = 'src-tauri/target/release/bundle/nsis';
   const name = readdirSync(built).find((file) => file.endsWith(`_${version}_x64-setup.exe`));
