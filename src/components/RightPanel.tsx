@@ -13,7 +13,7 @@ import { connectionOf, placeName, shownName, useCore } from '../state/core';
 import { chosenOne, usePanel } from '../state/panel';
 import { isOwnArchive, programsOf, startMeasuring, stopMeasuring, useMeasured, useProgramNames } from '../state/places';
 import { canSurvey, seenBy, useSurvey } from '../state/survey';
-import { activePane, activeTab, folder, go, isBesides, LEFT, openClean, openSurvey, pathOf, previewed, useTabs } from '../state/tabs';
+import { activePane, folder, go, isBesides, LEFT, openClean, openSurvey, pathOf, previewed, useTabs } from '../state/tabs';
 import { useUi, type At } from '../state/ui';
 import { isNarrow } from '../state/widths';
 import { unpack } from '../zip';
@@ -57,7 +57,7 @@ function usePanelShown(): boolean {
   const over = useUi((state) => state.panelOver);
   const beside = useCore((state) => state.settings.rightPanel);
   const held = usePanel((state) => state.held);
-  const alone = useTabs((state) => state.tabs.length > 0 && activeTab(state).panes.length < 2 && previewed(state) === null);
+  const alone = useTabs((state) => state.tabs.length > 0 && state.shown.length < 2 && previewed(state) === null);
   return alone && (narrow ? over : beside || held);
 }
 

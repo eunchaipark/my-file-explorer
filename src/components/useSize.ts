@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState, type RefObject } from 'react';
 import { slotWidth, useSlotWidth } from '../state/panel';
-import { activeTab, useTabs } from '../state/tabs';
+import { useTabs } from '../state/tabs';
 
 /** 안쪽 크기. 창이나 옆 칸이 바뀌면 다시 잼 */
 export function useSize(ref: RefObject<HTMLElement | null>) {
@@ -31,7 +31,7 @@ export const roomOf = (element: HTMLElement) => element.offsetWidth - Number.par
 export function useRoom(ref: RefObject<HTMLElement | null>, follows: boolean) {
   const [size, setSize] = useState({ width: 0, height: 0, slot: 0 });
   const slot = useSlotWidth();
-  const many = useTabs((state) => (state.tabs.length ? activeTab(state).panes.length : 1));
+  const many = useTabs((state) => state.shown.length || 1);
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;

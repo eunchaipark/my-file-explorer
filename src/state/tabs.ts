@@ -105,11 +105,11 @@ export interface Pane {
   shut: string[];
 }
 
+export type Side = 0 | 1;
 export interface Tab {
   id: string;
-  /** 왼쪽부터 하나 또는 둘 */
-  panes: string[];
-  /** 지금 쓰는 쪽 */
+  side: Side;
+  /** 이 탭의 탐색 기록과 선택을 담은 Pane */
   focus: string;
   pinned: boolean;
 }
@@ -117,8 +117,10 @@ export interface Tab {
 interface Tabs {
   tabs: Tab[];
   active: string;
+  /** 왼쪽, 오른쪽에서 각각 선택한 Pane. 한쪽만 남으면 왼쪽으로 합침 */
+  shown: string[];
   panes: Record<string, Pane>;
-  closed: { tab: SavedTab; index: number }[];
+  closed: { tab: SavedTab; index: number; side: Side }[];
 }
 
 /** 저장하거나 다른 창으로 넘길 때의 모습 */
@@ -128,7 +130,7 @@ export interface SavedTab {
   pinned: boolean;
 }
 
-export const useTabs = create<Tabs>()(() => ({ tabs: [], active: '', panes: {}, closed: [] }));
+export const useTabs = create<Tabs>()(() => ({ tabs: [], active: '', shown: [], panes: {}, closed: [] }));
 
 const state = () => useTabs.getState();
 const NOTHING: ReadonlySet<string> = new Set();
@@ -163,8 +165,33 @@ export const samePlace = (a: Place, b: Place) =>
 export const activeTab = (tabs = state()): Tab => tabs.tabs.find((tab) => tab.id === tabs.active)!;
 export const activePane = (tabs = state()): Pane => tabs.panes[activeTab(tabs).focus]!;
 export const tabPane = (tab: Tab, tabs = state()): Pane => tabs.panes[tab.focus]!;
-/** 지금 보는 탭에 있는 칸인지 */
-export const isShown = (paneId: string, tabs = state()) => tabs.tabs.length > 0 && activeTab(tabs).panes.includes(paneId);
+export const isShown = (paneId: string, tabs = state()) => tabs.shown.includes(paneId);
+export const currentSide = (): Side => activeTab()?.side ?? 0;
+export const sideTabs = (side = currentSide()) => state().tabs.filter((tab) => tab.side === side);
+
+// 한쪽에서만 탭을 바꿔도 반대쪽 선택은 그대로 둠
+function layout(tabs: Tab[], active: string, preferred = state().shown) {
+  if (!tabs.some((tab) => tab.side === 0)) {
+    tabs = tabs.map((tab) => ({ ...tab, side: 0 }));
+    preferred = preferred.slice(1);
+  }
+  const shown: string[] = [];
+  for (const side of [0, 1] as const) {
+    const group = tabs.filter((tab) => tab.side === side);
+    const selected = group.find((tab) => tab.id === active) ?? group.find((tab) => tab.focus === preferred[side]) ?? group[0];
+    if (selected) shown.push(selected.focus);
+  }
+  return { tabs, active, shown };
+}
+
+function placed(tab: Tab, wanted: number) {
+  const rest = state().tabs.filter((other) => other.id !== tab.id);
+  const group = rest.filter((other) => other.side === tab.side);
+  const edge = group.filter((other) => other.pinned).length;
+  group.splice(tab.pinned ? Math.min(wanted, edge) : Math.max(wanted, edge), 0, tab);
+  const opposite = rest.filter((other) => other.side !== tab.side);
+  return tab.side ? [...opposite, ...group] : [...group, ...opposite];
+}
 
 /** 작업 영역을 덮고 있는 큰 미리보기의 파일. 미리 보는 중이 아니면 null */
 export function previewed(tabs = state()): string | null {
@@ -199,41 +226,35 @@ const MAX_CHOSEN = 200;
 const MAX_BACK = 100;
 
 export function saveTab(tab: Tab): SavedTab {
-  const panes = tab.panes.map((paneId) => {
-    const pane = leave(state().panes[paneId]!);
-    const from = Math.max(0, pane.at - MAX_VISITS + 1);
-    const visits = pane.visits.slice(from, from + MAX_VISITS).map((item) => (item.selected.length > MAX_CHOSEN ? { ...item, selected: [] } : item));
-    return { visits, at: pane.at - from, open: pane.open, shut: pane.shut };
-  });
-  return { panes, focus: tab.panes.indexOf(tab.focus), pinned: tab.pinned };
+  const pane = leave(state().panes[tab.focus]!);
+  const from = Math.max(0, pane.at - MAX_VISITS + 1);
+  const visits = pane.visits.slice(from, from + MAX_VISITS).map((item) => (item.selected.length > MAX_CHOSEN ? { ...item, selected: [] } : item));
+  return { panes: [{ visits, at: pane.at - from, open: pane.open, shut: pane.shut }], focus: 0, pinned: tab.pinned };
 }
 
-/** 고정한 탭은 늘 앞에 모여 있음. `quiet`이면 등록한 주소라도 아직 접속하지 않음 */
-function insertTab(from: SavedTab, wanted: number, activate: boolean, quiet = false): Tab {
-  const edge = state().tabs.filter((tab) => tab.pinned).length;
-  const index = from.pinned ? Math.min(wanted, edge) : Math.max(wanted, edge);
-  const panes = from.panes.map(makePane);
-  const tab: Tab = {
-    id: id(), panes: panes.map((pane) => pane.id), focus: (panes[from.focus] ?? panes[0]!).id, pinned: from.pinned,
-  };
-  const { tabs, active } = state();
+function insertTab(from: SavedTab, wanted: number, activate: boolean, side = currentSide(), quiet = false): Tab {
+  const pane = makePane(from.panes[from.focus] ?? from.panes[0]!);
+  const tab: Tab = { id: id(), side, focus: pane.id, pinned: from.pinned };
   useTabs.setState({
-    tabs: [...tabs.slice(0, index), tab, ...tabs.slice(index)],
-    active: activate || !active ? tab.id : active,
-    panes: { ...state().panes, ...Object.fromEntries(panes.map((pane) => [pane.id, pane])) },
+    ...layout(placed(tab, wanted), activate || !state().active ? tab.id : state().active),
+    panes: { ...state().panes, [pane.id]: pane },
   });
-  for (const pane of panes) load(pane, quiet);
+  load(pane, quiet);
   return tab;
 }
 
 const saveAll = () => {
-  const { tabs, active } = state();
-  return { tabs: tabs.map(saveTab), active: tabs.findIndex((tab) => tab.id === active) };
+  const { tabs, active, shown } = state();
+  return {
+    tabs: tabs.map(saveTab), active: tabs.findIndex((tab) => tab.id === active),
+    rightStart: tabs.findIndex((tab) => tab.side === 1),
+    selected: shown.map((pane) => tabs.findIndex((tab) => tab.focus === pane)),
+  };
 };
 
 /** 핵심이 건네준 탭으로 창을 채움 */
 export function restoreTabs(from: unknown) {
-  const given = (from ?? {}) as { tabs?: SavedTab[]; active?: number; tab?: SavedTab; folder?: string };
+  const given = (from ?? {}) as { tabs?: SavedTab[]; active?: number; rightStart?: number; selected?: number[]; tab?: SavedTab; folder?: string };
   const start = core().settings.startFolder;
   const list = given.tabs?.length ? given.tabs
     : given.tab ? [given.tab]
@@ -244,7 +265,19 @@ export function restoreTabs(from: unknown) {
   const rested = (tab: SavedTab): SavedTab => ({
     ...tab, panes: tab.panes.map((pane) => ({ ...pane, visits: pane.visits.map((item) => ({ ...item, survey: undefined, tidy: undefined, clean: undefined })) })),
   });
-  list.forEach((tab, index) => insertTab(quiet ? rested(tab) : tab, index, index === (given.active ?? 0), quiet));
+  // 이전 버전의 한 탭에 저장된 두 폴더도 각각 독립된 탭으로 살림
+  const selected: string[] = [];
+  let active = '';
+  list.forEach((saved, index) => {
+    const tab = quiet ? rested(saved) : saved;
+    tab.panes.forEach((pane, i) => {
+      const side: Side = i > 0 || (given.rightStart && given.rightStart > 0 && index >= given.rightStart) ? 1 : 0;
+      const made = insertTab({ ...tab, panes: [pane], focus: 0 }, Infinity, false, side, quiet);
+      if (given.selected?.[side] === index || index === (given.active ?? 0)) selected[side] = made.focus;
+      if (index === (given.active ?? 0) && i === tab.focus) active = made.id;
+    });
+  });
+  useTabs.setState(layout(state().tabs, active || state().active, selected));
 
   useTabs.subscribe((now, before) => {
     if (now.tabs !== before.tabs || now.panes !== before.panes) watchShown();
@@ -306,145 +339,110 @@ function watchShown() {
 
 // ── 탭 ────────────────────────────────────────────────────────
 
-export function openTab(place: Place, options: { activate?: boolean; index?: number; select?: string[] } = {}) {
-  const { tabs, active } = state();
-  const after = tabs.findIndex((tab) => tab.id === active) + 1;
-  return insertTab(tabFor(place, options.select), options.index ?? after, options.activate ?? true);
+export function openTab(place: Place, options: { activate?: boolean; index?: number; select?: string[]; side?: Side } = {}) {
+  const side = options.side ?? currentSide();
+  const group = sideTabs(side);
+  const after = group.findIndex((tab) => isShown(tab.focus)) + 1;
+  return insertTab(tabFor(place, options.select), options.index ?? after, options.activate ?? true, side);
 }
 
-export function receiveTab(tab: SavedTab, index: number) {
-  insertTab({ ...tab, pinned: false }, index, true);
+export function receiveTab(tab: SavedTab, index: number, side = currentSide()) {
+  insertTab({ ...tab, pinned: false }, index, true, side);
 }
 
 export function activateTab(tabId: string) {
-  const tab = state().tabs.find((other) => other.id === tabId);
-  if (!tab || state().active === tabId) return;
-  const panes = { ...state().panes };
-  // 탭을 바꿀 때 내용은 움직임 없이 바로 바뀜
-  for (const id of tab.panes) panes[id] = { ...panes[id]!, motion: null };
-  useTabs.setState({ active: tabId, panes });
-  for (const id of tab.panes) {
-    const path = pathOf(panes[id]);
-    if (path !== null && useDirs.getState()[pathKey(path)]?.error?.code === 'notConnected') load(panes[id]!);
-  }
+  const { tabs, active, panes } = state();
+  const tab = tabs.find((other) => other.id === tabId);
+  if (!tab || active === tabId) return;
+  const pane = panes[tab.focus]!;
+  useTabs.setState({
+    ...layout(tabs, tabId),
+    panes: pane.motion ? { ...panes, [pane.id]: { ...pane, motion: null } } : panes,
+  });
+  const path = pathOf(pane);
+  if (path !== null && useDirs.getState()[pathKey(path)]?.error?.code === 'notConnected') load(pane);
 }
 
 export function stepTab(step: number) {
-  const { tabs, active } = state();
-  const at = tabs.findIndex((tab) => tab.id === active);
+  const tabs = sideTabs();
+  const at = tabs.findIndex((tab) => tab.id === state().active);
   activateTab(tabs[(at + step + tabs.length) % tabs.length]!.id);
 }
 
-/** 탭을 뺌. 다른 창으로 옮긴 탭은 ‘방금 닫은 탭’에 넣지 않음 */
+/** 다른 창으로 옮긴 탭은 ‘방금 닫은 탭’에 넣지 않음 */
 export function removeTab(tabId: string, remember: boolean) {
-  const { tabs, active, panes, closed } = state();
-  const index = tabs.findIndex((tab) => tab.id === tabId);
-  const tab = tabs[index];
+  const { tabs, active, panes, closed, shown } = state();
+  const tab = tabs.find((other) => other.id === tabId);
   if (!tab) return;
-  if (tabs.length === 1) {
-    void closeWindow();
-    return;
-  }
-  const rest = tabs.filter((other) => other !== tab);
-  const kept = { ...panes };
-  for (const pane of tab.panes) {
-    stopSearch(kept[pane]);
-    delete kept[pane];
-  }
+  if (tabs.length === 1) return void closeWindow();
+  const group = sideTabs(tab.side);
+  const index = group.indexOf(tab);
+  const next = group[index + 1] ?? group[index - 1] ?? tabs.find((other) => other !== tab && isShown(other.focus))!;
+  const preferred = [...shown];
+  if (isShown(tab.focus)) preferred[tab.side] = next.focus;
+  stopSearch(panes[tab.focus]);
+  const { [tab.focus]: _, ...kept } = panes;
   useTabs.setState({
-    tabs: rest,
-    active: active === tabId ? (rest[index] ?? rest[index - 1])!.id : active,
+    ...layout(tabs.filter((other) => other !== tab), active === tabId ? next.id : active, preferred),
     panes: kept,
-    closed: remember ? [...closed.slice(-19), { tab: saveTab(tab), index }] : closed,
+    closed: remember ? [...closed.slice(-19), { tab: saveTab(tab), index, side: tab.side }] : closed,
   });
 }
 
 export const closeTab = (tabId: string) => removeTab(tabId, true);
 
 export function closeOthers(tabId: string) {
-  for (const tab of state().tabs) if (tab.id !== tabId && !tab.pinned) closeTab(tab.id);
   activateTab(tabId);
+  for (const tab of sideTabs()) if (tab.id !== tabId && !tab.pinned) closeTab(tab.id);
 }
 
 export function reopenTab() {
-  const { closed, tabs } = state();
+  const { closed } = state();
   const last = closed.at(-1);
   if (!last) return;
   useTabs.setState({ closed: closed.slice(0, -1) });
-  insertTab(last.tab, Math.min(last.index, tabs.length), true);
+  insertTab(last.tab, last.index, true, last.side);
 }
 
-/** 같은 탭을 하나 더 열기. 자리를 정하지 않으면 바로 옆 */
-export function duplicateTab(tabId: string, at?: number) {
-  const index = state().tabs.findIndex((tab) => tab.id === tabId);
-  const tab = state().tabs[index];
-  if (tab) insertTab({ ...saveTab(tab), pinned: false }, at ?? index + 1, true);
+export function duplicateTab(tabId: string, at?: number, side?: Side) {
+  const tab = state().tabs.find((other) => other.id === tabId);
+  if (tab) insertTab({ ...saveTab(tab), pinned: false }, at ?? sideTabs(tab.side).indexOf(tab) + 1, true, side ?? tab.side);
 }
 
 export function pinTab(tabId: string, pinned: boolean) {
-  const { tabs } = state();
-  const tab = tabs.find((other) => other.id === tabId);
-  if (!tab) return;
-  const rest = tabs.filter((other) => other !== tab);
-  const edge = rest.filter((other) => other.pinned).length;
-  useTabs.setState({ tabs: [...rest.slice(0, edge), { ...tab, pinned }, ...rest.slice(edge)] });
+  const tab = state().tabs.find((other) => other.id === tabId);
+  if (tab) useTabs.setState({ tabs: placed({ ...tab, pinned }, pinned ? Infinity : 0) });
 }
 
-/** 고정한 탭은 고정한 것끼리만 자리를 바꿈 */
-export function moveTab(tabId: string, to: number) {
-  const { tabs } = state();
-  const tab = tabs.find((other) => other.id === tabId);
+export function moveTab(tabId: string, to: number, side?: Side) {
+  const tab = state().tabs.find((other) => other.id === tabId);
   if (!tab) return;
-  const rest = tabs.filter((other) => other !== tab);
-  const edge = rest.filter((other) => other.pinned).length;
-  const index = tab.pinned ? Math.min(to, edge) : Math.max(to, edge);
-  if (tabs.indexOf(tab) !== index) useTabs.setState({ tabs: [...rest.slice(0, index), tab, ...rest.slice(index)] });
+  const moving = side !== undefined && side !== tab.side;
+  const tabs = placed(moving ? { ...tab, side } : tab, to);
+  if (tabs.some((item, i) => item !== state().tabs[i])) useTabs.setState(layout(tabs, moving ? tabId : state().active));
 }
 
-const changeTab = (tabId: string, change: Partial<Tab>) =>
-  useTabs.setState({ tabs: state().tabs.map((tab) => (tab.id === tabId ? { ...tab, ...change } : tab)) });
-
-// ── 나란히 보기 ───────────────────────────────────────────────
-
-/** 지금 탭의 오른쪽에 하나를 더 열기. 이미 나란히 보고 있으면 오른쪽을 바꿈 */
 export function splitWith(place: Place) {
-  const tab = activeTab();
-  if (tab.panes.length > 1) return go(tab.panes[1]!, place);
-  const pane: Pane = { ...makePane({ visits: [visit(place)], at: 0 }), motion: 'forward' };
-  useTabs.setState({ panes: { ...state().panes, [pane.id]: pane } });
-  changeTab(tab.id, { panes: [...tab.panes, pane.id], focus: pane.id });
-  load(pane);
+  openTab(place, { side: currentSide() ? 0 : 1, index: Infinity });
 }
 
-/** 끌어 온 탭을 지금 탭의 오른쪽에 붙임 */
 export function splitWithTab(tabId: string) {
-  const { tabs, active } = state();
-  const dragged = tabs.find((tab) => tab.id === tabId);
-  const target = tabs.find((tab) => tab.id === active && tab.id !== tabId);
-  if (!dragged) return;
-  if (!target) return splitWith(placeOf(tabPane(dragged)));
-  if (target.panes.length > 1 || dragged.panes.length > 1) return;
-  useTabs.setState({
-    tabs: tabs.filter((tab) => tab !== dragged).map((tab) =>
-      tab === target ? { ...tab, panes: [...tab.panes, dragged.focus], focus: dragged.focus } : tab),
-    panes: { ...state().panes, [dragged.focus]: { ...tabPane(dragged), motion: 'forward' } },
-  });
+  const tab = state().tabs.find((other) => other.id === tabId);
+  if (!tab || state().shown.length > 1) return;
+  if (tab.id === state().active) return splitWith(placeOf(tabPane(tab)));
+  moveTab(tabId, 0, 1);
 }
 
-export function closePane(paneId: string) {
-  const tab = state().tabs.find((other) => other.panes.includes(paneId));
-  if (!tab) return;
-  if (tab.panes.length === 1) return closeTab(tab.id);
-  const rest = tab.panes.filter((other) => other !== paneId);
-  stopSearch(state().panes[paneId]);
-  changeTab(tab.id, { panes: rest, focus: rest[0]! });
-  const { [paneId]: _, ...panes } = state().panes;
-  useTabs.setState({ panes });
+export function mergePanels() {
+  const tabs = state().tabs.map((tab): Tab => ({ ...tab, side: 0 }));
+  tabs.sort((a, b) => Number(b.pinned) - Number(a.pinned));
+  useTabs.setState(layout(tabs, state().active));
 }
 
 export function focusPane(paneId: string) {
-  const tab = activeTab();
-  if (tab.focus !== paneId && tab.panes.includes(paneId)) changeTab(tab.id, { focus: paneId });
+  if (!isShown(paneId)) return;
+  const tab = state().tabs.find((item) => item.focus === paneId);
+  if (tab) activateTab(tab.id);
 }
 
 /** 이 창에서 보던 폴더. 탭을 바꿔 본 것도 들어가고, 방금 보던 것이 앞에 옴 */

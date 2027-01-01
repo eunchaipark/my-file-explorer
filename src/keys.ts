@@ -397,7 +397,7 @@ function byNumber(event: KeyboardEvent): boolean {
     return true;
   }
   if (event.ctrlKey && !event.altKey && n < 9) {
-    const { tabs: all } = tabs.useTabs.getState();
+    const all = tabs.sideTabs();
     // 탐색기처럼 Ctrl+9는 마지막 탭
     const tab = n === 8 ? all.at(-1) : all[n];
     if (tab) tabs.activateTab(tab.id);

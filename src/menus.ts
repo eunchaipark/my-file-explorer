@@ -594,7 +594,7 @@ export async function openMoreMenu(paneId: string, at: At) {
 async function moreItems(pane: Pane, jump?: MenuItem): Promise<MenuEntry[]> {
   const place = tabs.placeOf(pane);
   const dir = tabs.folderOf(pane);
-  const tab = tabs.activeTab();
+  const split = tabs.useTabs.getState().shown.length > 1;
   const { top, rest } = dir === null ? handy() : hereBasics(dir);
   return menu(
     ...top,
@@ -618,8 +618,8 @@ async function moreItems(pane: Pane, jump?: MenuItem): Promise<MenuEntry[]> {
     place.kind === 'network' && inExplorer(place.path),
     '-',
     jump,
-    tab.panes.length > 1
-      ? { label: '나란히 보기 끝내기', icon: Columns2, run: () => tabs.closePane(tab.panes[1]!) }
+    split
+      ? { label: '나란히 보기 끝내기', icon: Columns2, run: tabs.mergePanels }
       : { label: '나란히 보기', icon: Columns2, run: () => tabs.splitWith(place) },
     drawer(
       '창', AppWindow,
@@ -967,7 +967,7 @@ function tabItems(tab: Tab, beside: MenuItem | false = false): MenuEntry[] {
   const { tabs: all, closed } = tabs.useTabs.getState();
   const last = all.length === 1;
   return menu(
-    { label: '새 탭', icon: Plus, keys: 'Ctrl+T', run: () => void tabs.openTab(tabs.HOME) },
+    { label: '새 탭', icon: Plus, keys: 'Ctrl+T', run: () => void tabs.openTab(tabs.HOME, { side: tab.side }) },
     { label: '복제', icon: CopyPlus, keys: 'Ctrl+끌기', run: () => tabs.duplicateTab(tab.id) },
     tab.pinned
       ? { label: '고정 풀기', icon: PinOff, run: () => tabs.pinTab(tab.id, false) }
@@ -976,15 +976,17 @@ function tabItems(tab: Tab, beside: MenuItem | false = false): MenuEntry[] {
     { label: '새 창으로 떼기', icon: AppWindow, disabled: last, run: () => void detach(tab) },
     '-',
     { label: '닫기', icon: X, keys: 'Ctrl+W', run: () => tabs.closeTab(tab.id) },
-    { label: '다른 탭 모두 닫기', disabled: last, run: () => tabs.closeOthers(tab.id) },
+    { label: '다른 탭 모두 닫기', disabled: tabs.sideTabs(tab.side).length === 1, run: () => tabs.closeOthers(tab.id) },
     { label: '방금 닫은 탭 열기', icon: Undo2, keys: 'Ctrl+Shift+T', disabled: !closed.length, run: tabs.reopenTab },
   );
 }
 
 export function openTabMenu(tab: Tab, at: At) {
   const place = tabs.placeOf(tabs.tabPane(tab));
-  openMenu(at, tabItems(tab, tab.id === tabs.useTabs.getState().active
-    ? { label: '나란히 보기', icon: Columns2, disabled: tab.panes.length > 1, run: () => tabs.splitWith(place) }
+  openMenu(at, tabItems(tab, tabs.useTabs.getState().shown.length > 1
+    ? { label: '나란히 보기 끝내기', icon: Columns2, run: tabs.mergePanels }
+    : tab.id === tabs.useTabs.getState().active
+    ? { label: '나란히 보기', icon: Columns2, run: () => tabs.splitWith(place) }
     : { label: '지금 탭과 나란히 보기', icon: Columns2, run: () => tabs.splitWithTab(tab.id) }));
 }
 

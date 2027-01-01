@@ -1,11 +1,11 @@
-import { Columns2, Copy, Minus, Pin, Plus, Square, SquarePlus, AppWindow, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Copy, Minus, Pin, Plus, Square, SquarePlus, AppWindow, X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useDrag, watchDrag } from '../drag';
 import { appWindow, host } from '../lib/host';
 import { fadeAway, squeezeAway, useMark, useSlide } from '../lib/motion';
 import { openTabMenu } from '../menus';
 import { useCore } from '../state/core';
-import { activateTab, closeTab, closeWindow, HOME, openTab, placeOf, tabPane, titleOf, useTabs, type Tab } from '../state/tabs';
+import { activateTab, closeTab, closeWindow, HOME, openTab, placeOf, tabPane, titleOf, useTabs, type Side, type Tab } from '../state/tabs';
 import { useUi } from '../state/ui';
 import { IconButton } from './parts';
 
@@ -14,10 +14,10 @@ function TabView({ tab, active }: { tab: Tab; active: boolean }) {
   const state = useCore();
   const { name, icon: Icon } = titleOf(state, place);
   const dragging = useDrag(({ payload, stripAt }) => payload?.kind === 'tab' && payload.id === tab.id && stripAt === null);
-  const Mark = tab.pinned ? Pin : tab.panes.length > 1 ? Columns2 : Icon;
+  const Mark = tab.pinned ? Pin : Icon;
   return (
     <div
-      ref={squeezeAway} className="tab" role="tab" aria-selected={active} data-pinned={tab.pinned || undefined} data-dragging={dragging || undefined}
+      ref={squeezeAway} className="tab" role="tab" aria-label={name} aria-selected={active} data-pinned={tab.pinned || undefined} data-dragging={dragging || undefined}
       data-drop-tab={tab.id} data-tip={name} data-tip-short={tab.pinned ? '' : undefined}
       onPointerDown={(event) => {
         if (event.button !== 0 || (event.target as Element).closest('button')) return;
@@ -28,6 +28,8 @@ function TabView({ tab, active }: { tab: Tab; active: boolean }) {
       onAuxClick={(event) => event.button === 1 && closeTab(tab.id)}
       onContextMenu={(event) => {
         event.preventDefault();
+        // macOS에서 Ctrl을 누르고 끌기 시작할 때 뜨는 메뉴는 복제를 가리지 않게 함
+        if (event.ctrlKey && event.button === 0) return;
         openTabMenu(tab, { x: event.clientX, y: event.clientY });
       }}
     >
@@ -41,10 +43,23 @@ function TabView({ tab, active }: { tab: Tab; active: boolean }) {
 }
 
 export function TitleBar() {
-  const tabs = useTabs((state) => state.tabs);
-  const active = useTabs((state) => state.active);
+  const split = useTabs((state) => state.shown.length > 1);
+  return (
+    <header className="title" data-tauri-drag-region data-drop-strip="" data-split={split || undefined}>
+      <TabStrip side={0} split={split} />
+      {split && <TabStrip side={1} split />}
+      <WindowButtons />
+    </header>
+  );
+}
+
+function TabStrip({ side, split }: { side: Side; split: boolean }) {
+  const all = useTabs((state) => state.tabs);
+  const tabs = useMemo(() => all.filter((tab) => tab.side === side), [all, side]);
+  const selected = useTabs((state) => state.shown[side]);
+  const active = tabs.find((tab) => tab.focus === selected)?.id;
   const payload = useDrag((state) => state.payload);
-  const stripAt = useDrag((state) => state.stripAt);
+  const stripAt = useDrag((state) => state.stripSide === side ? state.stripAt : null);
   const strip = useRef<HTMLDivElement>(null);
   const reveal = () => {
     strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -54,12 +69,12 @@ export function TitleBar() {
   const mark = useMark(strip, '[aria-selected="true"]', [tabs, active, stripAt]);
   useSlide(strip, '.tab', 'x', tabs.map((tab) => tab.id).join('|'), { hugs: true, settle: reveal });
 
-  const folders = payload?.kind === 'files' && payload.allFolders;
+  const folders = payload?.kind === 'files' && payload.allFolders && (!split || stripAt !== null);
   const gap = (index: number) => stripAt === index && <i key={`gap${index}`} className="tab-gap" />;
   return (
-    <header className="title" data-tauri-drag-region data-drop-strip="">
+    <div className="tab-strip" data-side={side} data-tauri-drag-region>
       <div
-        ref={strip} className="tabs" role="tablist" aria-label="탭"
+        ref={strip} className="tabs" role="tablist" aria-label={split ? (side ? '오른쪽 탭' : '왼쪽 탭') : '탭'}
         onWheel={(event) => void (event.currentTarget.scrollLeft += event.deltaY || event.deltaX)}
       >
         {mark && <i className="tab-mark" {...mark} />}
@@ -72,11 +87,10 @@ export function TitleBar() {
           <span data-drop-window=""><AppWindow size={16} strokeWidth={1.5} />새 창</span>
         </div>
       ) : (
-        <IconButton icon={Plus} label="새 탭" keys="Ctrl+T" className="tab-new" onClick={() => void openTab(HOME, { index: tabs.length })} />
+        <IconButton icon={Plus} label="새 탭" keys="Ctrl+T" className="tab-new" onClick={() => void openTab(HOME, { side, index: tabs.length })} />
       )}
-      <div className="title-space" data-tauri-drag-region />
-      <WindowButtons />
-    </header>
+      {side === 0 && <div className="title-space" data-tauri-drag-region />}
+    </div>
   );
 }
 

@@ -12,7 +12,7 @@ import { crumbs, nameOf, parentOf, pathKey } from './lib/paths';
 import { commands } from './menus';
 import { core } from './state/core';
 import { closePreview } from './state/preview';
-import { activePane, activeTab, activateTab, focusPane, folder, go, HOME, lately, openSearch, openTab, placeOf, searchDeep, setQuery, TRASH, useTabs, type Place } from './state/tabs';
+import { activePane, activeTab, activateTab, folder, go, HOME, lately, openSearch, openTab, placeOf, searchDeep, setQuery, TRASH, useTabs, type Place } from './state/tabs';
 import { notify, report } from './state/ui';
 
 export interface Goal extends Findable {
@@ -96,13 +96,10 @@ export function placesToGo(): Goal[] {
   const now = add(placeOf(here), HERE);
   const { tabs, panes } = useTabs.getState();
   for (const tab of [activeTab(), ...tabs]) {
-    for (const id of tab.panes) {
-      add(placeOf(panes[id]!), '열린 탭', () => {
-        activateTab(tab.id);
-        focusPane(id);
-        closePreview();
-      });
-    }
+    add(placeOf(panes[tab.focus]!), '열린 탭', () => {
+      activateTab(tab.id);
+      closePreview();
+    });
   }
   for (const { path } of favorites.filter((favorite) => favorite.isDir)) add(folder(path), '즐겨찾기');
   for (const { path } of connections) add(folder(path), '연결');

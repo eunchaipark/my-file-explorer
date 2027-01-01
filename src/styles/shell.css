@@ -18,6 +18,8 @@
   display: flex;
   min-width: 0;
 }
+.tab-strip { display: flex; min-width: 0; flex: 1; }
+.title[data-split] .tab-strip:first-child { flex: 0 0 calc(50% - 4px); }
 /* 탭이 많아도 창을 잡고 옮길 자리는 남김 */
 .title-space { flex: 1 1 48px; min-width: 48px; }
 /* 입력 창이 떠 있어도 창을 옮기고, 내리고, 닫을 수 있게 막 위로 올림 */
@@ -32,6 +34,9 @@
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
+  /* 처음과 끝 탭의 테두리가 스크롤 영역에 잘리지 않게 여유를 둠 */
+  padding-inline: 2px;
+  scroll-padding-inline: 2px;
 }
 .tab-mark {
   position: absolute;

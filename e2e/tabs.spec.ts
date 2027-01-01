@@ -103,7 +103,8 @@ test('나란히 보고, 사이에서 끌어 옮긴다', async ({ app }) => {
   });
   const panes = page.locator('.pane');
   await expect(panes).toHaveCount(2);
-  await expect.poll(() => titles(page).then((all) => all.length)).toBe(2);
+  await expect.poll(() => titles(page)).toEqual(['A', 'B', 'C']);
+  await expect(page.getByRole('tablist', { name: '오른쪽 탭' }).getByRole('tab')).toHaveCount(1);
   await expect(panes.nth(1).locator('.row')).toHaveCount(1);
   await app.drag(panes.nth(1).locator('.row').first(), panes.nth(0).locator('.scroller'), {
     before: () => expect(page.locator('.drag-label')).toContainText('1개 이동 ·'),
@@ -123,11 +124,11 @@ test('나란히 보고, 사이에서 끌어 옮긴다', async ({ app }) => {
   await expect.poll(() => app.has('C/다.txt')).toBe(true);
   await expect(moved).toHaveCount(0);
 
-  // 우클릭으로도 열림. 한쪽을 닫으면 다시 하나
-  await tabs(page).filter({ has: page.locator('svg') }).first().click({ button: 'right' });
-  await expect(app.menu('나란히 보기')).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(page.locator('.menu')).toHaveCount(0);
+  // 합쳐도 두 쪽에서 열었던 탭이 모두 남음
+  await tabs(page).first().click({ button: 'right' });
+  await app.menu('나란히 보기 끝내기').click();
+  await expect(panes).toHaveCount(1);
+  await expect.poll(() => titles(page)).toEqual(['A', 'B', 'C']);
 });
 
 test('파일을 끈 채 다른 탭 위에 머물면 그 탭이 열리고 놓을 수 있다', async ({ app }) => {

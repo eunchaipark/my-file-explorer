@@ -7,7 +7,7 @@
 import { create } from 'zustand';
 import { isMark } from '../lib/clean';
 import { core, useCore } from './core';
-import { activePane, activeTab, LEFT, lineOf, listKind, tidyOf, useTabs } from './tabs';
+import { activePane, LEFT, lineOf, listKind, tidyOf, useTabs } from './tabs';
 import { useUi } from './ui';
 import { isNarrow, useWidths } from './widths';
 
@@ -50,7 +50,7 @@ export const isBeside = () => usePanel.getState().held || (core().settings.right
  * 크게 미리 보는 동안에는 덮인 목록이 그 자리에 있어 비워 둔 그대로(styles/preview.css)
  */
 const slotOf = (beside: boolean, panes: number, width: number) => (beside && panes < 2 && !isNarrow() ? width : 8);
-const panesIn = (tabs: ReturnType<typeof useTabs.getState>) => (tabs.tabs.length ? activeTab(tabs).panes.length : 1);
+const panesIn = (tabs: ReturnType<typeof useTabs.getState>) => tabs.shown.length || 1;
 export const slotWidth = () => slotOf(isBeside(), panesIn(useTabs.getState()), useWidths.getState().right);
 export const useSlotWidth = () => slotOf(useBeside(), useTabs(panesIn), useWidths((state) => state.right));
 

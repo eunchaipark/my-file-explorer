@@ -17,7 +17,7 @@ import { isOwnArchive, programsOf, startMeasuring, usePlaces } from './state/pla
 import { closePreview, isPreviewing } from './state/preview';
 import { shownList } from './state/shown';
 import {
-  activateTab, activePane, activeTab, focusPane, fold, folder, folderOf, go, goUp, isBesides, isListed, lineOf, openTab, parentPlace, pathOf,
+  activateTab, activePane, activeTab, fold, folder, folderOf, go, goUp, isBesides, isListed, lineOf, openTab, parentPlace, pathOf,
   pickCount, placeOf, samePlace, searchDeep, selectFor, setQuery, setSelection, showFlat, showLargest, step, tabFor, unfold, unfolded, useTabs,
   type Opening, type Pane, type Place,
 } from './state/tabs';
@@ -139,10 +139,9 @@ export function showFolder(path: string) {
   const place = folder(path);
   const { tabs, panes } = useTabs.getState();
   const isThere = (id: string) => samePlace(placeOf(panes[id]!), place);
-  const tab = [activeTab(), ...tabs].find((tab) => tab.panes.some(isThere));
+  const tab = [activeTab(), ...tabs].find((tab) => isThere(tab.focus));
   if (!tab) return void openTab(place);
   activateTab(tab.id);
-  focusPane(tab.panes.find(isThere)!);
   closePreview();
 }
 

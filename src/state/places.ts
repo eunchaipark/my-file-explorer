@@ -37,8 +37,8 @@ function refresher(kind: Place['kind'], read: () => Promise<void>) {
     }
   };
   return (soon = false) => {
-    const { tabs, active, panes } = useTabs.getState();
-    const visible = tabs.find((tab) => tab.id === active)?.panes.some((id) => placeOf(panes[id]!).kind === kind);
+    const { shown, panes } = useTabs.getState();
+    const visible = shown.some((id) => placeOf(panes[id]!).kind === kind);
     if (!visible) return;
     clearTimeout(timer);
     timer = window.setTimeout(run, soon ? 0 : 200);

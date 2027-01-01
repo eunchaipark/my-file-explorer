@@ -25,7 +25,8 @@ export function App({ onReady }: { onReady: () => void }) {
   const beside = useBeside();
   const panelOver = useUi((state) => state.panelOver);
   const draggingTab = useDrag((state) => state.payload?.kind === 'tab' && !state.outside);
-  const split = (tab?.panes.length ?? 0) > 1;
+  const shown = useTabs((state) => state.shown);
+  const split = shown.length > 1;
   const previewing = useTabs((state) => previewed(state) !== null);
   // 나란히 보거나 크게 미리 보는 동안에는 고른 것이 있어도 오른쪽 패널을 접음
   const alone = !split && !previewing;
@@ -34,7 +35,7 @@ export function App({ onReady }: { onReady: () => void }) {
   useEffect(() => void (document.title = title), [title]);
 
   const main = useRef<HTMLElement>(null);
-  useWiden(main, tab?.id, tab?.panes);
+  useWiden(main, tab?.id, shown);
 
   // 목록 위에 뜬 패널은 다른 곳을 누르면 들어감. 다른 파일을 누르면 그 파일을 보여 줌
   // 위에 뜬 메뉴와 입력 창은 다른 곳이 아님
@@ -49,12 +50,12 @@ export function App({ onReady }: { onReady: () => void }) {
   if (!tab) return null;
   return (
     <div className="app">
-      <Shell open={beside && alone} over={panelOver && alone} keeps={beside && !split} panes={tab.panes.join()}>
+      <Shell open={beside && alone} over={panelOver && alone} keeps={beside && !split} panes={shown.join()}>
         <TitleBar />
         <Sidebar />
         <Edge side="left" />
         <main ref={main} className="main" data-drop-main="">
-          {tab.panes.map((id) => <PaneView key={id} id={id} split={split} covered={previewing} />)}
+          {shown.map((id) => <PaneView key={id} id={id} split={split} covered={previewing} />)}
           <Preview />
           {draggingTab && !split && <SplitZone />}
           <Dock />

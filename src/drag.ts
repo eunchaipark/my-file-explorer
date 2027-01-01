@@ -35,6 +35,7 @@ interface Drag {
   label: string;
   /** 놓으면 탭 줄의 여기에 새 탭이 생김 */
   stripAt: number | null;
+  stripSide: tabs.Side;
   /** 즐겨찾기에서 끼워 넣을 자리 */
   favoriteAt: number | null;
   /** 연결한 주소 사이에서 끼워 넣을 자리 */
@@ -45,7 +46,7 @@ interface Drag {
   outside: boolean;
 }
 
-const IDLE: Drag = { payload: null, label: '', stripAt: null, favoriteAt: null, connectionAt: null, split: false, outside: false };
+const IDLE: Drag = { stripSide: 0, payload: null, label: '', stripAt: null, favoriteAt: null, connectionAt: null, split: false, outside: false };
 
 export const useDrag = create<Drag>()(() => IDLE);
 
@@ -56,7 +57,7 @@ type Target =
   /** 아래에 나오는, 모아 둘 자리 */
   | { kind: 'shelf'; element: Element }
   /** 탭 줄의 `at`번째 자리. 머무르면 그 자리에 있는 탭(`over`)이 열림 */
-  | { kind: 'strip'; at: number; over?: { element: Element; open: () => void } }
+  | { kind: 'strip'; side: tabs.Side; at: number; over?: { element: Element; open: () => void } }
   | { kind: 'window'; element: Element }
   | { kind: 'favorite'; at: number }
   | { kind: 'connection'; at: number }
@@ -89,9 +90,14 @@ export function placeLabel() {
 
 // ── 놓을 자리 ─────────────────────────────────────────────────
 
+export function stripSide(x: number): tabs.Side {
+  const right = document.querySelector('.tab-strip[data-side="1"]');
+  return right && x >= right.getBoundingClientRect().left ? 1 : 0;
+}
+
 /** 탭 줄의 이 자리에 끼워 넣으면 몇 번째인지. 자리를 바꾸는 것이면(`moves`) 끄는 탭은 빼고 셈 */
 export function stripIndex(x: number, moves = false): number {
-  const strip = document.querySelector('.tabs')!;
+  const strip = document.querySelector(`.tab-strip[data-side="${stripSide(x)}"] .tabs`)!;
   const all = [...strip.querySelectorAll<HTMLElement>(moves ? '.tab:not([data-dragging])' : '.tab')];
   // 자리를 옮기며 미끄러지는 중이어도 다 옮긴 자리로 셈함
   const inside = x - strip.getBoundingClientRect().left + strip.scrollLeft;
@@ -100,7 +106,7 @@ export function stripIndex(x: number, moves = false): number {
 }
 
 /** 새 탭이 들어갈 자리. 고정한 탭 사이에는 넣지 않음 */
-const newTabAt = (x: number) => Math.max(stripIndex(x), tabs.useTabs.getState().tabs.filter((tab) => tab.pinned).length);
+const newTabAt = (x: number) => Math.max(stripIndex(x), tabs.sideTabs(stripSide(x)).filter((tab) => tab.pinned).length);
 
 function targetAt(payload: Payload, x: number, y: number): Target | null {
   const element = document.elementFromPoint(x, y);
@@ -110,9 +116,9 @@ function targetAt(payload: Payload, x: number, y: number): Target | null {
   if (payload.kind === 'tab') {
     // 탭 줄은 창의 맨 위 한 줄 전체. 다른 창에서 끌어 온 탭도 그렇게 받음
     const strip = document.querySelector('[data-drop-strip]')!.getBoundingClientRect();
-    if (y < strip.bottom) return { kind: 'strip', at: keys.ctrl ? newTabAt(x) : stripIndex(x, true) };
+    if (y < strip.bottom) return { kind: 'strip', side: stripSide(x), at: keys.ctrl ? newTabAt(x) : stripIndex(x, true) };
     const main = closest('main')?.getBoundingClientRect();
-    return main && x > main.right - main.width * 0.3 ? { kind: 'split' } : null;
+    return tabs.useTabs.getState().shown.length === 1 && main && x > main.right - main.width * 0.3 ? { kind: 'split' } : null;
   }
 
   if (payload.kind === 'tidy') {
@@ -144,7 +150,7 @@ function targetAt(payload: Payload, x: number, y: number): Target | null {
     if (part > 0.75) return { kind: 'favorite', at: index + 1 };
   }
 
-  if (payload.kind === 'place') return closest('strip') ? { kind: 'strip', at: newTabAt(x) } : null;
+  if (payload.kind === 'place') return closest('strip') ? { kind: 'strip', side: stripSide(x), at: newTabAt(x) } : null;
 
   const away = closest('window');
   if (away) return { kind: 'window', element: away };
@@ -162,13 +168,13 @@ function targetAt(payload: Payload, x: number, y: number): Target | null {
       // 가운데에 놓으면 그 탭이 보던 폴더로 들어가고, 가장자리에 놓으면 그 사이에 새 탭으로 열림
       const box = tab.getBoundingClientRect();
       const part = (x - box.left) / box.width;
-      if (part < 0.25 || part > 0.75) return { kind: 'strip', at: newTabAt(x) };
+      if (part < 0.25 || part > 0.75) return { kind: 'strip', side: stripSide(x), at: newTabAt(x) };
       // 넣을 수 없는 탭이면 가운데에 놓아도 새 탭. 그 폴더를 보고 있던 탭일 때
-      if (!path || !actionFor(payload, path)) return { kind: 'strip', at: newTabAt(x), over };
+      if (!path || !actionFor(payload, path)) return { kind: 'strip', side: stripSide(x), at: newTabAt(x), over };
     }
     return { kind: 'folder', path: path ?? '', name: null, ...over };
   }
-  if (closest('strip')) return payload.shelf ? null : { kind: 'strip', at: newTabAt(x) };
+  if (closest('strip')) return payload.shelf ? null : { kind: 'strip', side: stripSide(x), at: newTabAt(x) };
   const dir = closest('dir');
   if (dir) {
     const path = value(dir, 'dir');
@@ -247,9 +253,9 @@ function update(x: number, y: number) {
   }
   if (next?.kind === 'favorite' && !(payload.kind === 'place' && payload.favorite)) text = '즐겨찾기에 등록';
   if (next?.kind === 'window') text = '새 창으로 열기';
-  const stripAt = next?.kind === 'strip' && (payload.kind !== 'tab' || keys.ctrl) ? next.at : null;
+  const stripAt = next?.kind === 'strip' && (payload.kind !== 'tab' || keys.ctrl || next.side !== tabs.currentSide()) ? next.at : null;
   if (stripAt !== null) {
-    text = payload.kind === 'tab' ? `복제 · ${payload.name}`
+    text = payload.kind === 'tab' ? `${keys.ctrl ? '복제' : '이동'} · ${payload.name}`
       : payload.kind === 'files' && !payload.allFolders ? '새 탭에서 위치 열기' : '새 탭으로 열기';
   }
 
@@ -257,6 +263,7 @@ function update(x: number, y: number) {
   useDrag.setState({
     label: text,
     stripAt,
+    stripSide: next?.kind === 'strip' ? next.side : 0,
     favoriteAt: next?.kind === 'favorite' ? next.at : null,
     connectionAt: next?.kind === 'connection' ? next.at : null,
     split: next?.kind === 'split',
@@ -320,13 +327,14 @@ function drop() {
     case 'files':
       return dropFiles(payload, to, at);
     case 'place':
-      if (to.kind === 'strip') tabs.openTab(payload.place, { index: to.at });
+      if (to.kind === 'strip') tabs.openTab(payload.place, { side: to.side, index: to.at });
       if (to.kind === 'favorite') dropFavorite(payload, to.at);
       if (to.kind === 'connection') reorder(core().connections, payload.connection!, to.at, host.moveConnection);
       return;
     case 'tab':
       if (to.kind === 'split') tabs.splitWithTab(payload.id);
-      if (to.kind === 'strip' && keys.ctrl) tabs.duplicateTab(payload.id, to.at);
+      if (to.kind === 'strip' && keys.ctrl) tabs.duplicateTab(payload.id, to.at, to.side);
+      else if (to.kind === 'strip' && to.side !== tabs.currentSide()) tabs.moveTab(payload.id, to.at, to.side);
       return;
     case 'tidy':
       if (to.kind === 'tidy') sendRows(payload.root, payload.paths, to.key);
@@ -355,10 +363,10 @@ function dropFiles(payload: Payload & { kind: 'files' }, to: Target, at: { x: nu
       for (const path of paths) void act.openWindow(tabs.folder(path));
       return;
     case 'strip': {
-      if (payload.allFolders) return paths.forEach((path, i) => void tabs.openTab(tabs.folder(path), { index: to.at + i }));
+      if (payload.allFolders) return paths.forEach((path, i) => void tabs.openTab(tabs.folder(path), { side: to.side, index: to.at + i }));
       // 파일은 들어 있는 폴더를 열고 그 파일을 고름
       const dir = parentOf(paths[0]!);
-      if (dir) tabs.openTab(tabs.folder(dir), { index: to.at, select: paths.filter((path) => parentOf(path) === dir) });
+      if (dir) tabs.openTab(tabs.folder(dir), { side: to.side, index: to.at, select: paths.filter((path) => parentOf(path) === dir) });
     }
   }
 }
@@ -408,7 +416,8 @@ export function watchDrag(event: ReactPointerEvent, payload: () => Payload | nul
       const made = payload();
       if (!made) return stop();
       started = dragged = true;
-      const { tabs: all, active } = tabs.useTabs.getState();
+      const { active } = tabs.useTabs.getState();
+      const all = tabs.sideTabs();
       frontTab = active;
       if (made.kind === 'tab') home = all.findIndex((tab) => tab.id === made.id);
       root.setPointerCapture(pointerId);
@@ -440,10 +449,11 @@ export function watchDrag(event: ReactPointerEvent, payload: () => Payload | nul
   /** 탭 줄 안에서는 바로 자리를 바꾸고, 벗어나면 뒤에 있던 탭을 보여 줌. Ctrl을 누르면 제자리에 둠 */
   const followTab = (id: string) => {
     if (target?.kind === 'strip') {
-      tabs.moveTab(id, keys.ctrl ? home : target.at);
+      tabs.moveTab(id, keys.ctrl || target.side !== tabs.currentSide() ? home : target.at);
       tabs.activateTab(id);
     } else {
-      const { tabs: all, active } = tabs.useTabs.getState();
+      const { active } = tabs.useTabs.getState();
+      const all = tabs.sideTabs();
       if (active === id && all.length > 1) {
         const index = all.findIndex((tab) => tab.id === id);
         const before = frontTab !== id && all.some((tab) => tab.id === frontTab) ? frontTab : null;

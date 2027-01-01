@@ -21,7 +21,7 @@ export interface Reply {
   body: Buffer;
 }
 
-function install(label: string) {
+export function install(label: string) {
   type Handler = (value: unknown) => void;
   const callbacks = new Map<number, Handler>();
   const listeners = new Map<string, Set<number>>();

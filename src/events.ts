@@ -3,7 +3,7 @@
 import { onClipboard, selectWhenListed, showFolder, skipped, undo } from './actions';
 import type { CoreEvent, EditedFile, Job, MaxButton } from './bindings/core';
 import { onBuilt, showResults, sinceNow, type Since } from './build';
-import { stripIndex, useDrag } from './drag';
+import { stripIndex, stripSide, useDrag } from './drag';
 import { host, onCore, toAppError } from './lib/host';
 import { finished } from './lib/messages';
 import { nameOf, parentOf } from './lib/paths';
@@ -189,10 +189,10 @@ function handle(event: CoreEvent) {
     case 'shelf':
       return useCore.setState({ shelf: event.data });
     case 'tabOver':
-      return useDrag.setState({ stripAt: event.data === null ? null : stripIndex(event.data / devicePixelRatio) });
+      return useDrag.setState({ stripSide: event.data === null ? 0 : stripSide(event.data / devicePixelRatio), stripAt: event.data === null ? null : stripIndex(event.data / devicePixelRatio) });
     case 'tabDrop':
       useDrag.setState({ stripAt: null });
-      return receiveTab(event.data.tab as SavedTab, stripIndex(event.data.x / devicePixelRatio));
+      return receiveTab(event.data.tab as SavedTab, stripIndex(event.data.x / devicePixelRatio), stripSide(event.data.x / devicePixelRatio));
     case 'maxButton':
       return onMaxButton(event.data);
     case 'ghost':
